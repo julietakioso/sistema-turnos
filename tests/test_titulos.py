@@ -1,0 +1,211 @@
+"""Pruebas de normalización de títulos, colores, bloqueos y verificación (RF14-RF18)."""
+
+from datetime import time
+
+import pytest
+
+from turnos.modelos import Clienta, Empleada, FranjaHoraria, MotivoVerificacion
+from turnos.titulos import (
+    TipoEventoCalendar,
+    es_titulo_libre,
+    formatear_titulo_estandar,
+    interpretar_evento_calendar,
+    separar_nombre_apellido,
+)
+
+
+def _empleadas() -> list[Empleada]:
+    franja = {1: FranjaHoraria(time(15, 0), time(19, 30))}
+    return [
+        Empleada(id=1, nombre="Elena", color_id="1", bloque_habitual_min=90, horarios_por_dia=franja),
+        Empleada(id=2, nombre="Paula", color_id="3", bloque_habitual_min=60, horarios_por_dia=franja),
+    ]
+
+
+def _clientas() -> list[Clienta]:
+    return [
+        Clienta(id=10, nombre="María", apellido="Pérez", telefono="5491122334455"),
+        Clienta(id=11, nombre="Lucía", apellido="Gómez", telefono=None),
+        Clienta(id=12, nombre="Camila", apellido="Peralta", telefono="5491144556677"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "titulo",
+    ["LIBRE", "libre", "Turno libre", "TURNO LIBRE", "  turno   libre  ", "LIBRE - Elena"],
+)
+def test_detecta_variaciones_de_libre(titulo: str) -> None:
+    assert es_titulo_libre(titulo, empleadas=_empleadas()) is True
+
+
+def test_detecta_bloqueos_por_convencion_y_protege_cierre_global() -> None:
+    emps = _empleadas()
+    cl = _clientas()
+
+    # Globales del local (solo CERRADO / FERIADO)
+    res_local = interpretar_evento_calendar("CERRADO", None, emps, cl)
+    assert res_local.tipo == TipoEventoCalendar.BLOQUEO
+    assert res_local.empleada is None
+
+    res_cerrado_texto = interpretar_evento_calendar("Cerrado por inventario", None, emps, cl)
+    assert res_cerrado_texto.tipo == TipoEventoCalendar.BLOQUEO
+    assert res_cerrado_texto.empleada is None
+
+    # Bloqueo individual válido
+    res_emp = interpretar_evento_calendar("FRANCO - Elena", "1", emps, cl)
+    assert res_emp.tipo == TipoEventoCalendar.BLOQUEO
+    assert res_emp.empleada is not None and res_emp.empleada.id == 1
+
+    res_no_disp = interpretar_evento_calendar("No disponible - Paula", None, emps, cl)
+    assert res_no_disp.tipo == TipoEventoCalendar.BLOQUEO
+    assert res_no_disp.empleada is not None and res_no_disp.empleada.id == 2
+
+    # Bloqueo individual SIN empleada identificable -> NUNCA se convierte en cierre global
+    res_franco_sin_emp = interpretar_evento_calendar("FRANCO", None, emps, cl)
+    assert res_franco_sin_emp.tipo == TipoEventoCalendar.TURNO
+    assert res_franco_sin_emp.requiere_verificacion is True
+    assert MotivoVerificacion.SIN_COLOR in res_franco_sin_emp.motivos_verificacion
+
+    res_vacaciones_typo = interpretar_evento_calendar("NO DISPONIBLE - Pau", None, emps, cl)
+    assert res_vacaciones_typo.tipo == TipoEventoCalendar.TURNO
+    assert res_vacaciones_typo.requiere_verificacion is True
+
+    # Bloqueo individual con conflicto color != nombre -> verificación
+    res_conf = interpretar_evento_calendar("FRANCO - Paula", "1", emps, cl)
+    assert res_conf.tipo == TipoEventoCalendar.TURNO
+    assert MotivoVerificacion.CONFLICTO_EMPLEADA in res_conf.motivos_verificacion
+    assert res_conf.empleada is not None and res_conf.empleada.id == 1
+    assert res_conf.empleada_conflicto is not None and res_conf.empleada_conflicto.id == 2
+
+
+def test_solo_nombre_apellido_y_color_completa_empleada_y_normaliza() -> None:
+    res = interpretar_evento_calendar("maria perez", "1", _empleadas(), _clientas())
+    assert res.tipo == TipoEventoCalendar.TURNO
+    assert not res.requiere_verificacion
+    assert res.empleada is not None and res.empleada.id == 1
+    assert res.clienta_exacta is not None and res.clienta_exacta.id == 10
+    assert res.titulo_normalizado == "María Pérez - Elena"
+    assert res.requiere_normalizar_calendar is True
+
+
+def test_guion_sin_espacios_antes_de_empleada_y_apellido_compuesto_con_guion() -> None:
+    res = interpretar_evento_calendar("María Pérez-Elena", "1", _empleadas(), _clientas())
+    assert not res.requiere_verificacion
+    assert res.titulo_normalizado == "María Pérez - Elena"
+    assert res.requiere_normalizar_calendar is True
+
+    # Apellido compuesto con guión NO debe partirse cuando hay separadores espaciados
+    clientas = [*_clientas(), Clienta(id=13, nombre="Ana", apellido="Pérez-Gómez", telefono=None)]
+    res_comp = interpretar_evento_calendar("Ana Pérez-Gómez - Elena", "1", _empleadas(), clientas)
+    assert not res_comp.requiere_verificacion
+    assert res_comp.clienta_exacta is not None and res_comp.clienta_exacta.id == 13
+    assert res_comp.servicio is None
+    assert res_comp.titulo_normalizado == "Ana Pérez-Gómez - Elena"
+    assert res_comp.requiere_normalizar_calendar is False
+
+
+def test_sin_color_pero_empleada_en_titulo_completa_color_automaticamente() -> None:
+    res = interpretar_evento_calendar("Lucia Gomez - Manos - Paula", None, _empleadas(), _clientas())
+    assert not res.requiere_verificacion
+    assert res.empleada is not None and res.empleada.id == 2
+    assert res.color_id_esperado == "3"
+    assert res.titulo_normalizado == "Lucía Gómez - Manos - Paula"
+    assert res.requiere_normalizar_calendar is True
+
+
+def test_sin_color_ni_empleada_va_a_verificacion_sin_color() -> None:
+    res = interpretar_evento_calendar("Lucía Gómez", None, _empleadas(), _clientas())
+    assert MotivoVerificacion.SIN_COLOR in res.motivos_verificacion
+    assert res.requiere_normalizar_calendar is False
+
+
+def test_conflicto_color_y_nombre_empleada_expone_ambas_para_descuento_provisorio() -> None:
+    # Color de Elena (1), pero título dice Paula (2)
+    res = interpretar_evento_calendar("María Pérez - Paula", "1", _empleadas(), _clientas())
+    assert MotivoVerificacion.CONFLICTO_EMPLEADA in res.motivos_verificacion
+    assert res.empleada is not None and res.empleada.id == 1
+    assert res.empleada_conflicto is not None and res.empleada_conflicto.id == 2
+    assert res.requiere_normalizar_calendar is False
+
+
+def test_no_adivina_con_dos_empleadas_en_titulo_ni_apodo_ni_sin_guion() -> None:
+    emps = _empleadas()
+    cl = _clientas()
+
+    # Dos empleadas en el título -> conflicto, NO toma la segunda como servicio
+    res_dos = interpretar_evento_calendar("María Pérez - Elena - Paula", "1", emps, cl)
+    assert MotivoVerificacion.CONFLICTO_EMPLEADA in res_dos.motivos_verificacion
+    assert res_dos.requiere_normalizar_calendar is False
+
+    # Apodo 'Elen' en lugar de servicio -> verificación, NO normaliza 'María Pérez - Elen - Elena'
+    res_apodo = interpretar_evento_calendar("María Pérez - Elen", "1", emps, cl)
+    assert res_apodo.requiere_verificacion is True
+    assert res_apodo.requiere_normalizar_calendar is False
+
+    # Sin guion: 'María Pérez Elena' -> NO reescribe 'María Pérez Elena - Elena'
+    res_sin_guion = interpretar_evento_calendar("María Pérez Elena", "1", emps, cl)
+    assert res_sin_guion.requiere_verificacion is True
+    assert res_sin_guion.requiere_normalizar_calendar is False
+
+
+def test_clienta_con_mismo_nombre_que_otra_empleada_prioriza_ultimo_segmento() -> None:
+    # Clienta 'Elena' atendida por 'Paula' (color de Paula = 3) -> NO falso conflicto
+    res = interpretar_evento_calendar("Elena - Paula", "3", _empleadas(), _clientas())
+    assert MotivoVerificacion.CONFLICTO_EMPLEADA not in res.motivos_verificacion
+    assert res.empleada is not None and res.empleada.id == 2
+    assert res.nombre_clienta_detectado == "Elena"
+
+
+def test_clientas_homonimas_van_a_verificacion_con_todas_las_opciones() -> None:
+    homonimas = [
+        Clienta(id=20, nombre="Ana", apellido="López", telefono="5491122334455"),
+        Clienta(id=21, nombre="Ana", apellido="López", telefono="5491166778899"),
+    ]
+    res = interpretar_evento_calendar("Ana López - Elena", "1", _empleadas(), homonimas)
+    assert res.clienta_exacta is None
+    assert res.requiere_verificacion is True
+    assert {c.id for c in res.clientas_sugeridas} == {20, 21}
+
+
+def test_clienta_nueva_no_cambia_nombre_pero_si_normaliza_formato_y_extrae_telefono() -> None:
+    res = interpretar_evento_calendar("Valentina Ruiz 11 6677 8899", "1", _empleadas(), _clientas())
+    assert res.telefono_extraido == "5491166778899"
+    assert res.clienta_exacta is None
+    assert MotivoVerificacion.NOMBRE_DESCONOCIDO in res.motivos_verificacion
+    assert res.titulo_normalizado == "Valentina Ruiz - Elena"
+    assert res.requiere_normalizar_calendar is True
+
+
+def test_telefono_en_calendar_que_ya_existe_sugiere_vincular_y_bloquea_normalizacion() -> None:
+    # Caso A: nombre no coincide exactamente pero el teléfono ya existe
+    res = interpretar_evento_calendar("Mari Perez 11 2233 4455", "1", _empleadas(), _clientas())
+    assert res.telefono_extraido == "5491122334455"
+    assert res.clienta_por_telefono is not None and res.clienta_por_telefono.id == 10
+    assert MotivoVerificacion.TELEFONO_EXISTENTE in res.motivos_verificacion
+    assert res.clientas_sugeridas[0].id == 10
+    assert res.requiere_normalizar_calendar is False
+
+    # Caso B: nombre coincide con Lucía (11), pero el teléfono pertenece a María (10)
+    res_conf = interpretar_evento_calendar("Lucía Gómez 11 2233 4455", "1", _empleadas(), _clientas())
+    assert MotivoVerificacion.TELEFONO_EXISTENTE in res_conf.motivos_verificacion
+    assert any(c.id == 10 for c in res_conf.clientas_sugeridas)
+    assert res_conf.requiere_normalizar_calendar is False
+
+
+def test_nombre_compuesto_ambiguo_marca_motivo_y_no_normaliza_solo() -> None:
+    res = interpretar_evento_calendar("María José Pérez García - Elena", "1", _empleadas(), _clientas())
+    assert MotivoVerificacion.NOMBRE_COMPUESTO in res.motivos_verificacion
+    assert res.nombre_sugerido == "María José"
+    assert res.apellido_sugerido == "Pérez García"
+    assert res.requiere_normalizar_calendar is False
+
+
+def test_separar_nombre_apellido() -> None:
+    assert separar_nombre_apellido("Ana López") == ("Ana", "López", False)
+    assert separar_nombre_apellido("Ana") == ("Ana", "", True)
+    assert separar_nombre_apellido("María José Pérez García") == ("María José", "Pérez García", True)
+
+
+def test_formatear_titulo_estandar() -> None:
+    assert formatear_titulo_estandar("Ana López", "Elena") == "Ana López - Elena"
+    assert formatear_titulo_estandar("Ana López", "Elena", "Manos") == "Ana López - Manos - Elena"

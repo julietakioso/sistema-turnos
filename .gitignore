@@ -1,0 +1,41 @@
+# Entorno virtual y cachés de Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Configuración real, secretos y credenciales (RNF1 / RNF2)
+config.json
+credenciales/
+secrets/
+*.credentials.json
+*service_account*.json
+credentials*.json
+client_secret*.json
+token.json
+.env
+.env.*
+*.pem
+*.key
+
+# Bases de datos, copias de seguridad, logs y exportaciones (RNF1 / RNF2)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+instance/
+backups/
+exportaciones/
+*.xlsx
+*.csv
+*.log
+
+# Editores y sistema operativo
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

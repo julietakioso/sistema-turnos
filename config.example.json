@@ -1,0 +1,49 @@
+{
+  "zona_horaria": "America/Argentina/Buenos_Aires",
+  "fecha_implementacion": "2026-12-01",
+  "modo_solo_lectura": true,
+  "calendario_id": "ejemplo_calendario_prueba@group.calendar.google.com",
+  "hoja_sheets_id": "EJEMPLO_ID_HOJA_GOOGLE_SHEETS",
+  "credenciales_path": "credenciales/service_account.json",
+  "password_local": "cambiar-en-produccion",
+  "semanas_libre_adelante": 6,
+  "empleadas": [
+    {
+      "id": 1,
+      "nombre": "EmpleadaUno",
+      "color_id": "1",
+      "bloque_habitual_min": 90,
+      "horarios_por_dia": {
+        "martes": { "inicio": "15:00", "fin": "19:30" },
+        "miercoles": { "inicio": "15:00", "fin": "19:30" },
+        "jueves": { "inicio": "15:00", "fin": "19:30" },
+        "viernes": { "inicio": "15:00", "fin": "19:30" },
+        "sabado": { "inicio": "09:00", "fin": "13:30" }
+      }
+    },
+    {
+      "id": 2,
+      "nombre": "EmpleadaDos",
+      "color_id": "3",
+      "bloque_habitual_min": 60,
+      "horarios_por_dia": {
+        "martes": { "inicio": "14:00", "fin": "19:00" },
+        "miercoles": { "inicio": "14:00", "fin": "19:00" },
+        "jueves": { "inicio": "14:00", "fin": "19:00" },
+        "viernes": { "inicio": "14:00", "fin": "19:00" },
+        "sabado": { "inicio": "10:00", "fin": "14:00" }
+      }
+    },
+    {
+      "id": 3,
+      "nombre": "EmpleadaTres",
+      "color_id": "6",
+      "bloque_habitual_min": 90,
+      "horarios_por_dia": {
+        "lunes": { "inicio": "10:00", "fin": "16:00" },
+        "miercoles": { "inicio": "10:00", "fin": "16:00" },
+        "viernes": { "inicio": "10:00", "fin": "16:00" }
+      }
+    }
+  ]
+}

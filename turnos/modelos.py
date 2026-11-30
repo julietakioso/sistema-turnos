@@ -1,0 +1,190 @@
+"""Modelos de dominio puros para el sistema de turnos."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime, time
+from enum import Enum
+from zoneinfo import ZoneInfo
+
+
+class EstadoTurno(str, Enum):
+    ACTIVO = "activo"
+    CANCELADO = "cancelado"
+    IGNORADO = "ignorado"
+
+
+class EstadoVerificacion(str, Enum):
+    PENDIENTE = "pendiente"
+    RESUELTA = "resuelta"
+    IGNORADA = "ignorada"
+
+
+class MotivoVerificacion(str, Enum):
+    NOMBRE_DESCONOCIDO = "nombre_desconocido"
+    NOMBRE_COMPUESTO = "nombre_compuesto"
+    CONFLICTO_EMPLEADA = "conflicto_empleada"
+    SIN_COLOR = "sin_color"
+    TITULO_INVALIDO = "titulo_invalido"
+    CAMBIO_TURNO_SEGUIDO = "cambio_turno_seguido"
+    TELEFONO_EXISTENTE = "telefono_existente"
+
+
+@dataclass(frozen=True)
+class FranjaHoraria:
+    inicio: time
+    fin: time
+
+    def __post_init__(self) -> None:
+        if self.inicio >= self.fin:
+            raise ValueError(
+                f"La hora de inicio ({self.inicio}) debe ser menor que la de fin ({self.fin})."
+            )
+
+
+@dataclass(frozen=True)
+class Intervalo:
+    inicio: datetime
+    fin: datetime
+
+    def __post_init__(self) -> None:
+        if self.inicio >= self.fin:
+            raise ValueError(
+                f"El inicio ({self.inicio}) debe ser menor que el fin ({self.fin})."
+            )
+
+    @property
+    def duracion_min(self) -> int:
+        return int((self.fin - self.inicio).total_seconds() // 60)
+
+    def se_superpone_con(self, otro: Intervalo) -> bool:
+        return self.inicio < otro.fin and otro.inicio < self.fin
+
+
+@dataclass(frozen=True)
+class Empleada:
+    id: int
+    nombre: str
+    color_id: str
+    bloque_habitual_min: int
+    # Clave: día de la semana de datetime.date.weekday() (0 = lunes ... 6 = domingo)
+    horarios_por_dia: dict[int, FranjaHoraria] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.nombre.strip():
+            raise ValueError("El nombre de la empleada no puede estar vacío.")
+        if not self.color_id.strip():
+            raise ValueError(f"La empleada '{self.nombre}' debe tener un color_id.")
+        if self.bloque_habitual_min <= 0 or self.bloque_habitual_min % 15 != 0:
+            raise ValueError(
+                f"bloque_habitual_min debe ser múltiplo positivo de 15 (recibido: {self.bloque_habitual_min})."
+            )
+
+    def franja_para_fecha(self, fecha: date, tz: ZoneInfo) -> Intervalo | None:
+        franja = self.horarios_por_dia.get(fecha.weekday())
+        if franja is None:
+            return None
+        return Intervalo(
+            inicio=datetime.combine(fecha, franja.inicio, tzinfo=tz),
+            fin=datetime.combine(fecha, franja.fin, tzinfo=tz),
+        )
+
+
+@dataclass
+class Clienta:
+    id: int
+    nombre: str
+    apellido: str
+    telefono: str | None = None
+    fecha_alta: date | None = None
+
+    @property
+    def nombre_completo(self) -> str:
+        return f"{self.nombre} {self.apellido}".strip()
+
+
+@dataclass
+class Turno:
+    inicio: datetime
+    fin: datetime
+    id: int | None = None
+    clienta_id: int | None = None
+    empleada_id: int | None = None
+    evento_google_id: str | None = None
+    servicio: str | None = None
+    estado: EstadoTurno = EstadoTurno.ACTIVO
+    grupo_id: str | None = None
+    # Segunda empleada a descontar provisoriamente mientras un conflicto RF17 espera confirmación
+    empleada_conflicto_id: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.inicio >= self.fin:
+            raise ValueError("El inicio del turno debe ser anterior a su fin.")
+
+    @property
+    def intervalo(self) -> Intervalo:
+        return Intervalo(self.inicio, self.fin)
+
+    def afecta_a_empleada(self, empleada_id: int) -> bool:
+        return self.empleada_id == empleada_id or self.empleada_conflicto_id == empleada_id
+
+
+@dataclass(frozen=True)
+class BloqueLibre:
+    empleada_id: int
+    inicio: datetime
+    fin: datetime
+    id: int | None = None
+    evento_google_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.inicio >= self.fin:
+            raise ValueError("El inicio del bloque LIBRE debe ser anterior a su fin.")
+
+    @property
+    def intervalo(self) -> Intervalo:
+        return Intervalo(self.inicio, self.fin)
+
+
+@dataclass(frozen=True)
+class Bloqueo:
+    inicio: datetime
+    fin: datetime
+    empleada_id: int | None = None  # None = bloquea todo el local (ej. feriado)
+    id: int | None = None
+    evento_google_id: str | None = None
+    motivo: str = ""
+
+    def __post_init__(self) -> None:
+        if self.inicio >= self.fin:
+            raise ValueError("El inicio del bloqueo debe ser anterior a su fin.")
+
+    @property
+    def intervalo(self) -> Intervalo:
+        return Intervalo(self.inicio, self.fin)
+
+    def aplica_a_empleada(self, empleada_id: int) -> bool:
+        return self.empleada_id is None or self.empleada_id == empleada_id
+
+
+@dataclass
+class Verificacion:
+    titulo_original: str
+    motivo: MotivoVerificacion
+    id: int | None = None
+    turno_id: int | None = None
+    clienta_sugerida_id: int | None = None
+    estado: EstadoVerificacion = EstadoVerificacion.PENDIENTE
+
+
+@dataclass(frozen=True)
+class ConfigSistema:
+    zona_horaria: ZoneInfo
+    fecha_implementacion: date
+    modo_solo_lectura: bool
+    calendario_id: str
+    hoja_sheets_id: str
+    credenciales_path: str
+    password_local: str
+    semanas_libre_adelante: int
+    empleadas: tuple[Empleada, ...]
