@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 import unicodedata
 from datetime import date, time
 from pathlib import Path
@@ -20,6 +22,11 @@ DIAS_SEMANA: dict[str, int] = {
     "sabado": 5,
     "domingo": 6,
 }
+
+NOMBRE_DIA_POR_INDICE: dict[int, str] = {v: k for k, v in DIAS_SEMANA.items()}
+INTERVALO_SYNC_DEFECTO_SEG = 15
+INTERVALO_SYNC_MIN_SEG = 10
+INTERVALO_SYNC_MAX_SEG = 300
 
 
 class ConfigError(ValueError):
@@ -61,12 +68,21 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
             f"fecha_implementacion inválida: {data.get('fecha_implementacion')!r} (usar YYYY-MM-DD)."
         ) from exc
 
-    try:
-        semanas = int(data.get("semanas_libre_adelante", 6))
-    except (TypeError, ValueError) as exc:
-        raise ConfigError("semanas_libre_adelante debe ser un número entero.") from exc
+    semanas_raw = data.get("semanas_libre_adelante", 6)
+    if isinstance(semanas_raw, bool) or not isinstance(semanas_raw, int):
+        raise ConfigError("semanas_libre_adelante debe ser un número entero.")
+    semanas = semanas_raw
     if not (1 <= semanas <= 12):
         raise ConfigError("semanas_libre_adelante debe estar entre 1 y 12.")
+
+    intervalo_raw = data.get("intervalo_sync_segundos", INTERVALO_SYNC_DEFECTO_SEG)
+    if isinstance(intervalo_raw, bool) or not isinstance(intervalo_raw, int):
+        raise ConfigError("intervalo_sync_segundos debe ser un número entero.")
+    intervalo_sync = intervalo_raw
+    if not (INTERVALO_SYNC_MIN_SEG <= intervalo_sync <= INTERVALO_SYNC_MAX_SEG):
+        raise ConfigError(
+            f"intervalo_sync_segundos debe estar entre {INTERVALO_SYNC_MIN_SEG} y {INTERVALO_SYNC_MAX_SEG}."
+        )
 
     empleadas_raw = data.get("empleadas")
     if not isinstance(empleadas_raw, list) or not empleadas_raw:
@@ -105,7 +121,7 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
         if not isinstance(horarios_raw, dict) or not horarios_raw:
             raise ConfigError(f"La empleada '{nombre}' debe tener horarios_por_dia.")
 
-        horarios: dict[int, FranjaHoraria] = {}
+        horarios: dict[int, tuple[FranjaHoraria, ...]] = {}
         for dia_str, franja_raw in horarios_raw.items():
             dia_norm = _normalizar_clave(str(dia_str))
             if dia_norm not in DIAS_SEMANA:
@@ -113,16 +129,44 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
             dia_idx = DIAS_SEMANA[dia_norm]
             if dia_idx in horarios:
                 raise ConfigError(f"Día '{dia_str}' repetido para '{nombre}'.")
-            if not isinstance(franja_raw, dict) or "inicio" not in franja_raw or "fin" not in franja_raw:
+
+            if isinstance(franja_raw, dict):
+                franjas_lista_raw = [franja_raw]
+            elif isinstance(franja_raw, list) and franja_raw:
+                franjas_lista_raw = franja_raw
+            else:
                 raise ConfigError(
-                    f"La franja de {nombre}.{dia_str} debe incluir 'inicio' y 'fin'."
+                    f"La franja de {nombre}.{dia_str} debe ser un objeto con 'inicio' y 'fin' o una lista de franjas."
                 )
-            inicio = _parsear_hora(franja_raw["inicio"], f"{nombre}.{dia_str}.inicio")
-            fin = _parsear_hora(franja_raw["fin"], f"{nombre}.{dia_str}.fin")
-            try:
-                horarios[dia_idx] = FranjaHoraria(inicio=inicio, fin=fin)
-            except ValueError as exc:
-                raise ConfigError(f"Franja inválida en {nombre}.{dia_str}: {exc}") from exc
+
+            franjas_dia: list[FranjaHoraria] = []
+            for f_idx, item in enumerate(franjas_lista_raw):
+                if not isinstance(item, dict) or "inicio" not in item or "fin" not in item:
+                    raise ConfigError(
+                        f"La franja {f_idx + 1} de {nombre}.{dia_str} debe incluir 'inicio' y 'fin'."
+                    )
+                inicio = _parsear_hora(item["inicio"], f"{nombre}.{dia_str}[{f_idx}].inicio")
+                fin = _parsear_hora(item["fin"], f"{nombre}.{dia_str}[{f_idx}].fin")
+                try:
+                    franjas_dia.append(FranjaHoraria(inicio=inicio, fin=fin))
+                except ValueError as exc:
+                    raise ConfigError(f"Franja inválida en {nombre}.{dia_str}: {exc}") from exc
+
+            franjas_dia.sort(key=lambda f: (f.inicio, f.fin))
+            unidas_dia: list[FranjaHoraria] = [franjas_dia[0]]
+            for curr in franjas_dia[1:]:
+                prev = unidas_dia[-1]
+                if curr.inicio < prev.fin:
+                    raise ConfigError(
+                        f"Franjas superpuestas en {nombre}.{dia_str}: "
+                        f"{prev.inicio.strftime('%H:%M')}-{prev.fin.strftime('%H:%M')} y "
+                        f"{curr.inicio.strftime('%H:%M')}-{curr.fin.strftime('%H:%M')}."
+                    )
+                if curr.inicio == prev.fin:
+                    unidas_dia[-1] = FranjaHoraria(inicio=prev.inicio, fin=curr.fin)
+                else:
+                    unidas_dia.append(curr)
+            horarios[dia_idx] = tuple(unidas_dia)
 
         try:
             empleadas.append(
@@ -147,7 +191,78 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
         password_local=str(data.get("password_local", "")),
         semanas_libre_adelante=semanas,
         empleadas=tuple(empleadas),
+        intervalo_sync_segundos=intervalo_sync,
     )
+
+
+def config_a_dict(config: ConfigSistema) -> dict[str, Any]:
+    """Serializa ConfigSistema a un diccionario JSON-compatible."""
+    return {
+        "zona_horaria": config.zona_horaria.key,
+        "fecha_implementacion": config.fecha_implementacion.isoformat(),
+        "modo_solo_lectura": config.modo_solo_lectura,
+        "calendario_id": config.calendario_id,
+        "hoja_sheets_id": config.hoja_sheets_id,
+        "credenciales_path": config.credenciales_path,
+        "password_local": config.password_local,
+        "semanas_libre_adelante": config.semanas_libre_adelante,
+        "intervalo_sync_segundos": config.intervalo_sync_segundos,
+        "empleadas": [
+            {
+                "id": emp.id,
+                "nombre": emp.nombre,
+                "color_id": emp.color_id,
+                "bloque_habitual_min": emp.bloque_habitual_min,
+                "horarios_por_dia": {
+                    NOMBRE_DIA_POR_INDICE[dia_idx]: (
+                        {
+                            "inicio": franjas[0].inicio.strftime("%H:%M"),
+                            "fin": franjas[0].fin.strftime("%H:%M"),
+                        }
+                        if len(franjas) == 1
+                        else [
+                            {
+                                "inicio": f.inicio.strftime("%H:%M"),
+                                "fin": f.fin.strftime("%H:%M"),
+                            }
+                            for f in franjas
+                        ]
+                    )
+                    for dia_idx, franjas in sorted(emp.horarios_por_dia.items())
+                    if franjas
+                },
+            }
+            for emp in config.empleadas
+        ],
+    }
+
+
+def guardar_config(config: ConfigSistema, ruta: str | Path) -> None:
+    """Valida y guarda la configuración en disco de forma atómica (por ejemplo al editar horarios en Nosotras)."""
+    data = config_a_dict(config)
+    cargar_config_desde_dict(data)
+    path = Path(ruta)
+    contenido = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    tmp_path: Path | None = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = Path(fh.name)
+            fh.write(contenido)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+    except OSError as exc:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise ConfigError(f"No se pudo guardar el archivo de configuración: {exc}") from exc
 
 
 def cargar_config(ruta: str | Path) -> ConfigSistema:

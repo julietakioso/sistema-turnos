@@ -137,8 +137,8 @@ def calcular_tramos_libres_dia(
     - Descuenta turnos en conflicto RF17 donde esta empleada es principal o secundaria.
     - Descuenta bloqueos de esta empleada y bloqueos de todo el local (empleada_id=None).
     """
-    franja = empleada.franja_para_fecha(fecha, tz)
-    if franja is None:
+    franjas = empleada.franjas_para_fecha(fecha, tz)
+    if not franjas:
         return []
 
     ocupados: list[Intervalo] = []
@@ -154,7 +154,10 @@ def calcular_tramos_libres_dia(
             continue
         ocupados.append(bloqueo.intervalo)
 
-    return restar_intervalos(franja, ocupados)
+    libres: list[Intervalo] = []
+    for franja in franjas:
+        libres.extend(restar_intervalos(franja, ocupados))
+    return libres
 
 
 def obtener_huecos_cortos(
@@ -327,10 +330,10 @@ def verificar_fuera_de_franja(
     fin_local = intervalo.fin.astimezone(tz)
     if inicio_local.date() != fin_local.date():
         return True
-    franja = empleada.franja_para_fecha(inicio_local.date(), tz)
-    if franja is None:
+    franjas = empleada.franjas_para_fecha(inicio_local.date(), tz)
+    if not franjas:
         return True
-    return inicio_local < franja.inicio or fin_local > franja.fin
+    return not any(f.inicio <= inicio_local and fin_local <= f.fin for f in franjas)
 
 
 def verificar_choque_empleada(
@@ -521,3 +524,30 @@ def detectar_turnos_afectados_por_bloqueo(
     ]
     afectados.sort(key=lambda t: t.inicio)
     return afectados
+
+
+def empleadas_disponibles_para_reasignar(
+    turno: Turno,
+    empleadas: Sequence[Empleada],
+    turnos: Sequence[Turno],
+    bloqueos: Sequence[Bloqueo],
+    tz: ZoneInfo,
+) -> list[Empleada]:
+    """Devuelve las demás empleadas que pueden cubrir exactamente ese turno sin chocar ni salir de su franja (RF7/RF16)."""
+    disponibles: list[Empleada] = []
+    for emp in empleadas:
+        if turno.afecta_a_empleada(emp.id):
+            continue
+        if verificar_fuera_de_franja(emp, turno.inicio, turno.fin, tz):
+            continue
+        choque = verificar_choque_empleada(
+            emp.id,
+            turno.inicio,
+            turno.fin,
+            turnos,
+            bloqueos,
+            excluir_turno_id=turno.id,
+        )
+        if not choque.hay_choque:
+            disponibles.append(emp)
+    return disponibles

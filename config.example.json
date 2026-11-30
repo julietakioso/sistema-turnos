@@ -7,6 +7,7 @@
   "credenciales_path": "credenciales/client_secret.json",
   "password_local": "cambiar-en-produccion",
   "semanas_libre_adelante": 6,
+  "intervalo_sync_segundos": 15,
   "empleadas": [
     {
       "id": 1,
@@ -41,7 +42,10 @@
       "bloque_habitual_min": 90,
       "horarios_por_dia": {
         "lunes": { "inicio": "10:00", "fin": "16:00" },
-        "miercoles": { "inicio": "10:00", "fin": "16:00" },
+        "miercoles": [
+          { "inicio": "09:00", "fin": "13:00" },
+          { "inicio": "15:30", "fin": "19:30" }
+        ],
         "viernes": { "inicio": "10:00", "fin": "16:00" }
       }
     }

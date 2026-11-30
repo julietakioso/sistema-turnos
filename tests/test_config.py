@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from turnos.config import ConfigError, cargar_config, cargar_config_desde_dict
+from turnos.config import ConfigError, cargar_config, cargar_config_desde_dict, guardar_config
 
 
 def _config_valida() -> dict:
@@ -49,13 +49,21 @@ def test_cargar_config_example_json() -> None:
     assert cfg.zona_horaria == ZoneInfo("America/Argentina/Buenos_Aires")
     assert cfg.fecha_implementacion == date(2026, 12, 1)
     assert cfg.modo_solo_lectura is True
+    assert cfg.intervalo_sync_segundos == 15
     assert cfg.credenciales_path == "credenciales/client_secret.json"
     assert len(cfg.empleadas) == 3
     emp1 = cfg.empleadas[0]
     assert emp1.nombre == "EmpleadaUno"
-    assert emp1.horarios_por_dia[1].inicio == time(15, 0)  # martes
-    assert emp1.horarios_por_dia[5].inicio == time(9, 0)  # sábado
+    assert emp1.horarios_por_dia[1][0].inicio == time(15, 0)  # martes
+    assert emp1.horarios_por_dia[5][0].inicio == time(9, 0)  # sábado
     assert 6 not in emp1.horarios_por_dia  # domingo libre
+    # EmpleadaTres tiene horario cortado los miércoles (mañana y tarde)
+    emp3 = cfg.empleadas[2]
+    assert len(emp3.horarios_por_dia[2]) == 2
+    assert emp3.horarios_por_dia[2][0].inicio == time(9, 0)
+    assert emp3.horarios_por_dia[2][0].fin == time(13, 0)
+    assert emp3.horarios_por_dia[2][1].inicio == time(15, 30)
+    assert emp3.horarios_por_dia[2][1].fin == time(19, 30)
 
 
 def test_acepta_24_colores_estandar_y_tildes_en_dias() -> None:
@@ -108,3 +116,64 @@ def test_errores_formato_config_lanzan_config_error(tmp_path: Path) -> None:
     json_roto.write_text("{json invalido", encoding="utf-8")
     with pytest.raises(ConfigError, match="JSON válido"):
         cargar_config(json_roto)
+
+
+def test_intervalo_sync_y_guardar_config_roundtrip(tmp_path: Path) -> None:
+    for invalido in (5, 301, True, 15.5, "15"):
+        data = _config_valida()
+        data["intervalo_sync_segundos"] = invalido
+        with pytest.raises(ConfigError, match="intervalo_sync_segundos"):
+            cargar_config_desde_dict(data)
+
+    cfg = cargar_config_desde_dict(_config_valida())
+    assert cfg.intervalo_sync_segundos == 15
+    destino = tmp_path / "config_guardado.json"
+    guardar_config(cfg, destino)
+    recargada = cargar_config(destino)
+    assert recargada == cfg
+
+    # Si falla la validación al guardar, no sobrescribe el archivo existente
+    from dataclasses import replace
+
+    cfg_rota = replace(cfg, intervalo_sync_segundos=1)
+    with pytest.raises(ConfigError, match="intervalo_sync_segundos"):
+        guardar_config(cfg_rota, destino)
+    assert cargar_config(destino) == cfg
+
+
+def test_horario_cortado_multiples_franjas_roundtrip_y_rechaza_superpuestas(tmp_path: Path) -> None:
+    data = _config_valida()
+    data["empleadas"][0]["horarios_por_dia"]["martes"] = [
+        {"inicio": "15:30", "fin": "19:30"},
+        {"inicio": "09:00", "fin": "13:00"},
+    ]
+    cfg = cargar_config_desde_dict(data)
+    # Se ordenan cronológicamente
+    franjas = cfg.empleadas[0].horarios_por_dia[1]
+    assert [(f.inicio, f.fin) for f in franjas] == [
+        (time(9, 0), time(13, 0)),
+        (time(15, 30), time(19, 30)),
+    ]
+    destino = tmp_path / "cortado.json"
+    guardar_config(cfg, destino)
+    assert cargar_config(destino) == cfg
+
+    # Franjas contiguas sin pausa (09:00-13:00 + 13:00-17:00) se fusionan en 09:00-17:00
+    data_cont = _config_valida()
+    data_cont["empleadas"][0]["horarios_por_dia"]["martes"] = [
+        {"inicio": "09:00", "fin": "13:00"},
+        {"inicio": "13:00", "fin": "17:00"},
+    ]
+    cfg_cont = cargar_config_desde_dict(data_cont)
+    assert [(f.inicio, f.fin) for f in cfg_cont.empleadas[0].horarios_por_dia[1]] == [
+        (time(9, 0), time(17, 0)),
+    ]
+
+    # Superpuestas -> ConfigError
+    data_bad = _config_valida()
+    data_bad["empleadas"][0]["horarios_por_dia"]["martes"] = [
+        {"inicio": "09:00", "fin": "13:30"},
+        {"inicio": "13:00", "fin": "18:00"},
+    ]
+    with pytest.raises(ConfigError, match="Franjas superpuestas"):
+        cargar_config_desde_dict(data_bad)

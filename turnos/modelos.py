@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from enum import Enum
+import unicodedata
 from zoneinfo import ZoneInfo
 
 
@@ -28,6 +30,7 @@ class MotivoVerificacion(str, Enum):
     TITULO_INVALIDO = "titulo_invalido"
     CAMBIO_TURNO_SEGUIDO = "cambio_turno_seguido"
     TELEFONO_EXISTENTE = "telefono_existente"
+    CONFLICTO_BLOQUEO = "conflicto_bloqueo"
 
 
 @dataclass(frozen=True)
@@ -68,7 +71,8 @@ class Empleada:
     color_id: str
     bloque_habitual_min: int
     # Clave: día de la semana de datetime.date.weekday() (0 = lunes ... 6 = domingo)
-    horarios_por_dia: dict[int, FranjaHoraria] = field(default_factory=dict)
+    # Valor: una o más franjas horarias ordenadas y sin superposición (admite horario cortado).
+    horarios_por_dia: dict[int, tuple[FranjaHoraria, ...]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.nombre.strip():
@@ -79,14 +83,44 @@ class Empleada:
             raise ValueError(
                 f"bloque_habitual_min debe ser múltiplo positivo de 15 (recibido: {self.bloque_habitual_min})."
             )
+        normalizados: dict[int, tuple[FranjaHoraria, ...]] = {}
+        for dia_idx, valor in self.horarios_por_dia.items():
+            if isinstance(dia_idx, bool) or not isinstance(dia_idx, int) or not (0 <= dia_idx <= 6):
+                raise ValueError(
+                    f"Día de semana inválido ({dia_idx!r}) para '{self.nombre}' (debe estar entre 0 y 6)."
+                )
+            if isinstance(valor, FranjaHoraria):
+                lista = [valor]
+            else:
+                lista = list(valor)
+            if not lista:
+                continue
+            lista.sort(key=lambda f: (f.inicio, f.fin))
+            unidas: list[FranjaHoraria] = [lista[0]]
+            for curr in lista[1:]:
+                prev = unidas[-1]
+                if curr.inicio < prev.fin:
+                    raise ValueError(
+                        f"Franjas superpuestas para '{self.nombre}' en día {dia_idx}: "
+                        f"{prev.inicio.strftime('%H:%M')}-{prev.fin.strftime('%H:%M')} y "
+                        f"{curr.inicio.strftime('%H:%M')}-{curr.fin.strftime('%H:%M')}."
+                    )
+                if curr.inicio == prev.fin:
+                    # Franjas contiguas sin pausa se fusionan en un único tramo continuo
+                    unidas[-1] = FranjaHoraria(inicio=prev.inicio, fin=curr.fin)
+                else:
+                    unidas.append(curr)
+            normalizados[dia_idx] = tuple(unidas)
+        object.__setattr__(self, "horarios_por_dia", normalizados)
 
-    def franja_para_fecha(self, fecha: date, tz: ZoneInfo) -> Intervalo | None:
-        franja = self.horarios_por_dia.get(fecha.weekday())
-        if franja is None:
-            return None
-        return Intervalo(
-            inicio=datetime.combine(fecha, franja.inicio, tzinfo=tz),
-            fin=datetime.combine(fecha, franja.fin, tzinfo=tz),
+    def franjas_para_fecha(self, fecha: date, tz: ZoneInfo) -> tuple[Intervalo, ...]:
+        franjas = self.horarios_por_dia.get(fecha.weekday(), ())
+        return tuple(
+            Intervalo(
+                inicio=datetime.combine(fecha, f.inicio, tzinfo=tz),
+                fin=datetime.combine(fecha, f.fin, tzinfo=tz),
+            )
+            for f in franjas
         )
 
 
@@ -101,6 +135,21 @@ class Clienta:
     @property
     def nombre_completo(self) -> str:
         return f"{self.nombre} {self.apellido}".strip()
+
+
+def _clave_alfabetica(texto: str) -> str:
+    sin_tildes = "".join(
+        c for c in unicodedata.normalize("NFD", texto) if unicodedata.category(c) != "Mn"
+    )
+    return " ".join(sin_tildes.lower().split())
+
+
+def ordenar_clientas_alfabeticamente(clientas: Sequence[Clienta]) -> list[Clienta]:
+    """Ordena la lista de clientas alfabéticamente sin distinguir mayúsculas ni tildes (RF18)."""
+    return sorted(
+        clientas,
+        key=lambda c: (_clave_alfabetica(c.nombre), _clave_alfabetica(c.apellido), c.id),
+    )
 
 
 @dataclass
@@ -188,3 +237,4 @@ class ConfigSistema:
     password_local: str
     semanas_libre_adelante: int
     empleadas: tuple[Empleada, ...]
+    intervalo_sync_segundos: int = 15

@@ -8,6 +8,7 @@ from turnos.agenda import (
     calcular_tramos_libres_dia,
     detectar_turnos_afectados_por_bloqueo,
     diff_bloques_libre,
+    empleadas_disponibles_para_reasignar,
     horarios_otros,
     obtener_huecos_cortos,
     sugerir_horarios,
@@ -19,11 +20,13 @@ from turnos.agenda import (
 from turnos.modelos import (
     BloqueLibre,
     Bloqueo,
+    Clienta,
     Empleada,
     EstadoTurno,
     FranjaHoraria,
     Intervalo,
     Turno,
+    ordenar_clientas_alfabeticamente,
 )
 
 TZ = ZoneInfo("America/Argentina/Buenos_Aires")
@@ -354,3 +357,93 @@ def test_bloqueos_parciales_multidia_y_globales_no_borran_turnos() -> None:
     feriado = Bloqueo(inicio=_dt(MARTES, 0, 0), fin=_dt(MARTES, 23, 59), empleada_id=None, motivo="Feriado")
     assert calcular_bloques_libre_dia(elena, MARTES, [], [feriado], TZ) == []
     assert detectar_turnos_afectados_por_bloqueo(feriado, [turno_tomado]) == [turno_tomado]
+
+
+def test_horario_cortado_genera_libres_por_franja_y_detecta_mediodia_fuera_de_franja() -> None:
+    valen = Empleada(
+        id=3,
+        nombre="Valen",
+        color_id="4",
+        bloque_habitual_min=60,
+        horarios_por_dia={
+            1: (
+                FranjaHoraria(time(9, 0), time(12, 0)),
+                FranjaHoraria(time(15, 0), time(18, 0)),
+            )
+        },
+    )
+    bloques = calcular_bloques_libre_dia(valen, MARTES, [], [], TZ)
+    assert [(b.inicio.hour, b.fin.hour) for b in bloques] == [
+        (9, 10),
+        (10, 11),
+        (11, 12),
+        (15, 16),
+        (16, 17),
+        (17, 18),
+    ]
+    # Mediodía (12:00-15:00) o cruzar el corte (11:30-12:30) cuenta como fuera de franja
+    assert verificar_fuera_de_franja(valen, _dt(MARTES, 10, 0), _dt(MARTES, 11, 0), TZ) is False
+    assert verificar_fuera_de_franja(valen, _dt(MARTES, 15, 0), _dt(MARTES, 16, 0), TZ) is False
+    assert verificar_fuera_de_franja(valen, _dt(MARTES, 13, 0), _dt(MARTES, 14, 0), TZ) is True
+    assert verificar_fuera_de_franja(valen, _dt(MARTES, 11, 30), _dt(MARTES, 12, 30), TZ) is True
+
+
+def test_empleadas_disponibles_para_reasignar_tras_bloqueo() -> None:
+    elena = _elena()  # Martes 15:00-19:30
+    paula = _paula()  # Martes 14:00-19:00
+    cami = Empleada(
+        id=3,
+        nombre="Cami",
+        color_id="5",
+        bloque_habitual_min=60,
+        horarios_por_dia={1: FranjaHoraria(time(15, 0), time(19, 0))},
+    )
+    turno_afectado = Turno(
+        id=1, empleada_id=1, clienta_id=10, inicio=_dt(MARTES, 15, 0), fin=_dt(MARTES, 16, 0)
+    )
+    # Cami está ocupada 15:30-16:30, Paula está libre
+    turno_cami = Turno(
+        id=2, empleada_id=3, clienta_id=11, inicio=_dt(MARTES, 15, 30), fin=_dt(MARTES, 16, 30)
+    )
+    bloqueo_elena = Bloqueo(
+        id=1, empleada_id=1, inicio=_dt(MARTES, 15, 0), fin=_dt(MARTES, 17, 0), motivo="Turno médico"
+    )
+    disponibles = empleadas_disponibles_para_reasignar(
+        turno_afectado, [elena, paula, cami], [turno_afectado, turno_cami], [bloqueo_elena], TZ
+    )
+    assert [e.nombre for e in disponibles] == ["Paula"]
+
+    # Si el turno está en conflicto RF17 con Paula, tampoco la ofrece; y un bloqueo global excluye a todas
+    turno_conflicto = Turno(
+        id=3,
+        empleada_id=1,
+        empleada_conflicto_id=2,
+        clienta_id=10,
+        inicio=_dt(MARTES, 15, 0),
+        fin=_dt(MARTES, 16, 0),
+    )
+    assert (
+        empleadas_disponibles_para_reasignar(
+            turno_conflicto, [elena, paula, cami], [turno_conflicto, turno_cami], [bloqueo_elena], TZ
+        )
+        == []
+    )
+    feriado = Bloqueo(inicio=_dt(MARTES, 0, 0), fin=_dt(MARTES, 23, 59), empleada_id=None, motivo="Feriado")
+    assert (
+        empleadas_disponibles_para_reasignar(
+            turno_afectado, [elena, paula, cami], [turno_afectado], [feriado], TZ
+        )
+        == []
+    )
+
+
+def test_ordenar_clientas_alfabeticamente_sin_tildes_ni_mayusculas() -> None:
+    clientas = [
+        Clienta(id=1, nombre="Valentina", apellido="Ruiz"),
+        Clienta(id=2, nombre="álvaro", apellido="Zeta"),
+        Clienta(id=3, nombre="Ana", apellido="López"),
+        Clienta(id=4, nombre="Lucía", apellido="Gómez"),
+        Clienta(id=5, nombre="Camila", apellido="Peralta"),
+    ]
+    ordenadas = ordenar_clientas_alfabeticamente(clientas)
+    assert [c.nombre for c in ordenadas] == ["álvaro", "Ana", "Camila", "Lucía", "Valentina"]
