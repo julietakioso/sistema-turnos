@@ -16,7 +16,7 @@ def _config_valida() -> dict:
         "modo_solo_lectura": True,
         "calendario_id": "cal-prueba",
         "hoja_sheets_id": "sheet-prueba",
-        "credenciales_path": "credenciales/service_account.json",
+        "credenciales_path": "credenciales/client_secret.json",
         "password_local": "secreto",
         "semanas_libre_adelante": 6,
         "empleadas": [
@@ -49,7 +49,7 @@ def test_cargar_config_example_json() -> None:
     assert cfg.zona_horaria == ZoneInfo("America/Argentina/Buenos_Aires")
     assert cfg.fecha_implementacion == date(2026, 12, 1)
     assert cfg.modo_solo_lectura is True
-    assert cfg.credenciales_path == "credenciales/service_account.json"
+    assert cfg.credenciales_path == "credenciales/client_secret.json"
     assert len(cfg.empleadas) == 3
     emp1 = cfg.empleadas[0]
     assert emp1.nombre == "EmpleadaUno"

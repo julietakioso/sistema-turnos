@@ -4,7 +4,7 @@
   "modo_solo_lectura": true,
   "calendario_id": "ejemplo_calendario_prueba@group.calendar.google.com",
   "hoja_sheets_id": "EJEMPLO_ID_HOJA_GOOGLE_SHEETS",
-  "credenciales_path": "credenciales/service_account.json",
+  "credenciales_path": "credenciales/client_secret.json",
   "password_local": "cambiar-en-produccion",
   "semanas_libre_adelante": 6,
   "empleadas": [
