@@ -19,6 +19,7 @@ from turnos.modelos import (
 DURACION_MINIMA_MIN = 15
 DURACION_MAXIMA_MIN = 120
 PASO_MIN = 15
+HUECO_CORTO_MAX_MIN = 30  # Hueco corto: únicamente 15 min o 30 min (RF4)
 MAX_SERVICIOS_SIMULTANEOS_CLIENTA = 2
 
 
@@ -160,10 +161,10 @@ def obtener_huecos_cortos(
     tramos_libres: Sequence[Intervalo],
     bloque_habitual_min: int,
 ) -> list[Intervalo]:
-    """Devuelve todos los huecos menores al bloque habitual (visibles en la app, no en Calendar, RF4/RF9).
+    """Devuelve únicamente los huecos cortos de 15 o 30 minutos (visibles en la app, no en Calendar, RF4).
 
-    Incluye tanto tramos enteros más cortos que `bloque_habitual_min` como el resto sobrante
-    al final de un tramo largo luego de ubicar los bloques LIBRE de tamaño habitual.
+    Un resto mayor a 30 min (por ejemplo 45 o 60 min en una empleada de 90 min) sigue siendo
+    tiempo libre agenable en la app, pero no se clasifica como hueco corto.
     """
     paso = timedelta(minutes=bloque_habitual_min)
     cortos: list[Intervalo] = []
@@ -171,7 +172,9 @@ def obtener_huecos_cortos(
         bloques_enteros = tramo.duracion_min // bloque_habitual_min
         inicio_resto = tramo.inicio + paso * bloques_enteros
         if inicio_resto < tramo.fin:
-            cortos.append(Intervalo(inicio_resto, tramo.fin))
+            resto = Intervalo(inicio_resto, tramo.fin)
+            if DURACION_MINIMA_MIN <= resto.duracion_min <= HUECO_CORTO_MAX_MIN:
+                cortos.append(resto)
     return cortos
 
 
@@ -257,6 +260,7 @@ def sugerir_horarios(
     tramos = calcular_tramos_libres_dia(empleada, fecha, turnos, bloqueos, tz=tz)
     duracion = timedelta(minutes=duracion_min)
     salto_habitual = timedelta(minutes=empleada.bloque_habitual_min)
+    max_hueco_corto = timedelta(minutes=HUECO_CORTO_MAX_MIN)
     sugerencias: list[HorarioSugerido] = []
 
     for tramo in tramos:
@@ -269,8 +273,8 @@ def sugerir_horarios(
 
         while cursor + duracion <= tramo.fin:
             if ahora is None or cursor >= ahora:
-                # Es hueco corto si desde este inicio ya no entra un bloque LIBRE de tamaño habitual
-                es_hueco_corto = (tramo.fin - cursor) < salto_habitual
+                # Hueco corto aplica únicamente cuando el espacio restante es de 15 o 30 minutos (RF4)
+                es_hueco_corto = (tramo.fin - cursor) <= max_hueco_corto
                 sugerencias.append(
                     HorarioSugerido(
                         inicio=cursor,
@@ -309,6 +313,24 @@ def horarios_otros(
             cursor += paso
 
     return opciones
+
+
+def verificar_fuera_de_franja(
+    empleada: Empleada,
+    inicio: datetime,
+    fin: datetime,
+    tz: ZoneInfo,
+) -> bool:
+    """Devuelve True si el horario cae fuera de la franja habitual de la empleada o en un día que no atiende (RF5)."""
+    intervalo = Intervalo(inicio, fin)
+    inicio_local = intervalo.inicio.astimezone(tz)
+    fin_local = intervalo.fin.astimezone(tz)
+    if inicio_local.date() != fin_local.date():
+        return True
+    franja = empleada.franja_para_fecha(inicio_local.date(), tz)
+    if franja is None:
+        return True
+    return inicio_local < franja.inicio or fin_local > franja.fin
 
 
 def verificar_choque_empleada(

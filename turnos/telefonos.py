@@ -168,6 +168,23 @@ def extraer_telefono_de_texto(texto: str, pais: str = "AR") -> tuple[str | None,
     return normalizado, " ".join(restante.split())
 
 
+def formatear_telefono_visual(telefono_normalizado: str | None) -> str | None:
+    """Formatea un teléfono normalizado ('5491122334455') para mostrar en pantalla ('+54 9 11 2233-4455')."""
+    if telefono_normalizado is None:
+        return None
+    limpio = telefono_normalizado.strip()
+    if not limpio:
+        return None
+    con_mas = limpio if limpio.startswith("+") else f"+{limpio}"
+    try:
+        numero = phonenumbers.parse(con_mas, None)
+    except NumberParseException:
+        return con_mas
+    if not phonenumbers.is_valid_number(numero):
+        return con_mas
+    return phonenumbers.format_number(numero, PhoneNumberFormat.INTERNATIONAL)
+
+
 def generar_link_whatsapp(telefono_normalizado: str, mensaje: str) -> str:
     """Construye el link de WhatsApp (`wa.me`) con mensaje preescrito (RF21)."""
     if not telefono_normalizado or not telefono_normalizado.isdigit():

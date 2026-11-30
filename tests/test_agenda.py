@@ -13,6 +13,7 @@ from turnos.agenda import (
     sugerir_horarios,
     sugerir_turnos_seguidos,
     verificar_choque_empleada,
+    verificar_fuera_de_franja,
     verificar_simultaneos_clienta,
 )
 from turnos.modelos import (
@@ -73,15 +74,22 @@ def test_dias_laborables_franja_distinta_y_franja_no_multiplo() -> None:
         (12, 0, 13, 30),
     ]
 
-    # Miércoles 15:00-19:00 (4h) con bloque 90m -> 15:00-16:30, 16:30-18:00 y hueco corto 18:00-19:00
+    # Miércoles 15:00-19:00 (4h) con bloque 90m -> 15:00-16:30, 16:30-18:00 en Calendar.
+    # El resto 18:00-19:00 es de 60 min (1h), por lo tanto NO es hueco corto (solo 15m/30m son huecos cortos).
     bloques_mier = calcular_bloques_libre_dia(elena, MIERCOLES, [], [], TZ)
     assert [(b.inicio.hour, b.inicio.minute, b.fin.hour, b.fin.minute) for b in bloques_mier] == [
         (15, 0, 16, 30),
         (16, 30, 18, 0),
     ]
     tramos_mier = calcular_tramos_libres_dia(elena, MIERCOLES, [], [], TZ)
-    cortos_mier = obtener_huecos_cortos(tramos_mier, elena.bloque_habitual_min)
-    assert cortos_mier == [Intervalo(_dt(MIERCOLES, 18, 0), _dt(MIERCOLES, 19, 0))]
+    assert obtener_huecos_cortos(tramos_mier, elena.bloque_habitual_min) == []
+    # Al pedir un turno de 1h el miércoles, 18:00 se sugiere normalmente sin marcarlo como hueco corto
+    sugs_mier_1h = sugerir_horarios(elena, MIERCOLES, 60, [], [], TZ)
+    assert [(s.inicio.hour, s.inicio.minute, s.es_hueco_corto) for s in sugs_mier_1h] == [
+        (15, 0, False),
+        (16, 30, False),
+        (18, 0, False),
+    ]
 
 
 def test_recalculo_libre_pegado_al_turno_y_huecos_cortos_incluyendo_resto_final() -> None:
@@ -105,6 +113,24 @@ def test_recalculo_libre_pegado_al_turno_y_huecos_cortos_incluyendo_resto_final(
         (17, 30, False),
         (19, 0, True),
     ]
+
+    # Umbrales exactos de hueco corto: 10m no, 15m sí, 30m sí, 45m no
+    tramos_umbral = [
+        Intervalo(_dt(MARTES, 15, 0), _dt(MARTES, 15, 10)),  # 10m -> no agendable
+        Intervalo(_dt(MARTES, 15, 30), _dt(MARTES, 15, 45)),  # 15m -> hueco corto
+        Intervalo(_dt(MARTES, 16, 0), _dt(MARTES, 16, 45)),  # 45m -> NO hueco corto
+    ]
+    assert obtener_huecos_cortos(tramos_umbral, 90) == [
+        Intervalo(_dt(MARTES, 15, 30), _dt(MARTES, 15, 45))
+    ]
+
+
+def test_verificar_fuera_de_franja_sobreturno() -> None:
+    elena = _elena()  # Martes 15:00-19:30, Domingo no atiende
+    assert verificar_fuera_de_franja(elena, _dt(MARTES, 15, 0), _dt(MARTES, 16, 30), TZ) is False
+    assert verificar_fuera_de_franja(elena, _dt(MARTES, 14, 0), _dt(MARTES, 15, 0), TZ) is True
+    assert verificar_fuera_de_franja(elena, _dt(MARTES, 19, 0), _dt(MARTES, 20, 0), TZ) is True
+    assert verificar_fuera_de_franja(elena, _dt(DOMINGO, 10, 0), _dt(DOMINGO, 11, 0), TZ) is True
 
 
 def test_libre_no_se_corre_cuando_avanza_la_tarde_despues_de_un_turno() -> None:

@@ -7,6 +7,7 @@ from turnos.telefonos import (
     TelefonoDuplicadoError,
     TelefonoInvalidoError,
     extraer_telefono_de_texto,
+    formatear_telefono_visual,
     generar_link_whatsapp,
     normalizar_telefono,
     validar_telefono_unico,
@@ -93,6 +94,14 @@ def test_extraer_telefono_de_texto(
     tel, limpio = extraer_telefono_de_texto(titulo, pais="AR")
     assert tel == tel_esperado
     assert limpio == texto_esperado
+
+
+def test_formatear_telefono_visual() -> None:
+    assert formatear_telefono_visual("5491122334455") == "+54 9 11 2233-4455"
+    assert formatear_telefono_visual("5493512345678") == "+54 9 351 234-5678"
+    assert formatear_telefono_visual("59899123456") == "+598 99 123 456"
+    assert formatear_telefono_visual(None) is None
+    assert formatear_telefono_visual("") is None
 
 
 def test_generar_link_whatsapp() -> None:
