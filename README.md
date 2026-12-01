@@ -16,21 +16,20 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
   - `turnos/titulos.py`: normalización de títulos y colores (RF14–RF17), detección de `LIBRE`/`Turno libre` y bloqueos por convención, conflictos color vs. empleada, homónimas, nombres compuestos y teléfono ya existente.
   - `turnos/agenda.py`: tramos libres reales (incluyendo horario cortado), sugerencias pegadas, opción OTROS cada 15m, **huecos cortos (únicamente 15m o 30m)**, sobreturnos y verificación fuera de franja, hasta 2 servicios en simultáneo por clienta, turnos seguidos con 2 empleadas, bloqueos sin borrar turnos tomados + `empleadas_disponibles_para_reasignar` y recálculo/diff de `LIBRE`.
   - `tests/`: suite completa con `pytest` (78 pruebas cubriendo todas las reglas anteriores).
-
-### En curso
-- [ ] **Etapa 2 — Conexión con Google Calendar** (probada con Google real; falta repetir `prueba` con etiquetas y resolver el modo Producción)
+- [x] **Etapa 2 — Conexión con Google Calendar (COMPLETADA, probada con Google real el 01/12/2026)**
   - `turnos/sesion_google.py`: inicio de sesión con Google (OAuth 2.0, cliente "App de escritorio"), token en `credenciales/token.json` que se renueva solo, aviso si faltan permisos, cierre de sesión con revocación y errores con mensajes claros (`SesionRequeridaError`, `SinConexionError`, `ErrorTemporalGoogleError`).
   - `turnos/calendario_google.py`: `ClienteCalendar` para listar (`singleEvents=true`, con paginación), leer, crear (con horario o de día completo), actualizar y borrar eventos en hora de Argentina; lee y escribe colores tanto con etiquetas del calendario (`eventLabelId`, sistema de Google de 2026) como con el `colorId` clásico; respeta `modo_solo_lectura`.
     - **Sin duplicados:** cada evento nuevo lleva un ID generado por el sistema, así un reintento no crea el turno dos veces.
     - **Sin pisar cambios ajenos (RF12):** las ediciones y borrados pueden mandar el `etag` leído; si una empleada cambió el evento desde el celular en el medio, Google rechaza la escritura y el sistema recibe `EventoCambiadoError` con la versión actual.
-  - `turnos/cli_google.py`: comandos de consola para conectar y probar (`login`, `calendarios`, `colores`, `eventos`, `prueba`, `logout`). Ver [Etapa 2: conectar Google Calendar](#etapa-2-conectar-google-calendar-calendario-de-prueba).
-  - `tests/`: 77 pruebas nuevas contra un Google Calendar falso en memoria (`tests/conftest.py`), sin internet.
+  - `turnos/cli_google.py`: comandos de consola para conectar y probar (`login`, `calendarios`, `colores`, `asignar-color`, `eventos`, `prueba`, `logout`). Ver [Etapa 2: conectar Google Calendar](#etapa-2-conectar-google-calendar-calendario-de-prueba).
+  - `tests/`: 101 pruebas nuevas contra un Google Calendar falso en memoria (`tests/conftest.py`), sin internet (179 en total).
   - Pruebas con la cuenta de Julieta:
     - [x] Proyecto y cliente OAuth en Google Cloud (app en modo Prueba).
     - [x] `login` y `calendarios`.
     - [x] `prueba` con "Todo OK" en el calendario de prueba (incluida la protección con `etag`).
     - [x] `colores` y `eventos` en el calendario principal: los eventos nuevos usan etiquetas.
-    - [ ] Repetir `prueba` para verificar las etiquetas (pasos "Poner color con etiqueta" y "Cambiar el título sin perder la etiqueta").
+    - [x] `prueba` con etiquetas: "Poner color con etiqueta" y "Cambiar el título sin perder la etiqueta" dieron OK.
+  - Para las pruebas de las próximas etapas se usa el calendario principal de la cuenta personal de Julieta, igual que en el local, donde los turnos también están en el calendario principal. Julieta confirmó que el sistema puede escribir en él.
 
 > **Colores de Google (verificado el 01/12/2026):** desde junio de 2026 Google guarda los 24 colores de eventos como *etiquetas* de cada calendario (`labelProperties.eventLabels`, con IDs largos tipo UUID) y los eventos con color traen `eventLabelId` en lugar de `colorId`. La paleta clásica de `colors.get` sigue teniendo 11 colores. El `color_id` de cada empleada en `config.json` puede ser el ID de su etiqueta o un colorId clásico, y se asigna con `python -m turnos.cli_google asignar-color NOMBRE COMIENZO_DE_LA_ETIQUETA`. Las etiquetas tienen IDs distintos en cada calendario. Por eso, en la Etapa 7 hay que volver a asignar los colores con el calendario del local y revisar con `colores` si los `LIBRE` viejos del local traen colorId clásico. Si para una misma empleada conviven etiqueta y colorId, hay que soportar los dos.
 
