@@ -17,8 +17,25 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
   - `turnos/agenda.py`: tramos libres reales (incluyendo horario cortado), sugerencias pegadas, opción OTROS cada 15m, **huecos cortos (únicamente 15m o 30m)**, sobreturnos y verificación fuera de franja, hasta 2 servicios en simultáneo por clienta, turnos seguidos con 2 empleadas, bloqueos sin borrar turnos tomados + `empleadas_disponibles_para_reasignar` y recálculo/diff de `LIBRE`.
   - `tests/`: suite completa con `pytest` (78 pruebas cubriendo todas las reglas anteriores).
 
+### En curso
+- [ ] **Etapa 2 — Conexión con Google Calendar** (código y pruebas listos; falta probarla con el calendario de prueba real)
+  - `turnos/sesion_google.py`: inicio de sesión con Google (OAuth 2.0, cliente "App de escritorio"), token en `credenciales/token.json` que se renueva solo, aviso si faltan permisos, cierre de sesión con revocación y errores con mensajes claros (`SesionRequeridaError`, `SinConexionError`, `ErrorTemporalGoogleError`).
+  - `turnos/calendario_google.py`: `ClienteCalendar` para listar (`singleEvents=true`, con paginación), leer, crear (con horario o de día completo), actualizar y borrar eventos en hora de Argentina; lee la paleta de colores (`colors.get`, sin límite fijo) y las etiquetas de color del calendario; respeta `modo_solo_lectura`.
+    - **Sin duplicados:** cada evento nuevo lleva un ID generado por el sistema, así un reintento no crea el turno dos veces.
+    - **Sin pisar cambios ajenos (RF12):** las ediciones y borrados pueden mandar el `etag` leído; si una empleada cambió el evento desde el celular en el medio, Google rechaza la escritura y el sistema recibe `EventoCambiadoError` con la versión actual.
+  - `turnos/cli_google.py`: comandos de consola para conectar y probar (`login`, `calendarios`, `colores`, `eventos`, `prueba`, `logout`). Ver [Etapa 2: conectar Google Calendar](#etapa-2-conectar-google-calendar-calendario-de-prueba).
+  - `tests/`: 77 pruebas nuevas contra un Google Calendar falso en memoria (`tests/conftest.py`), sin internet.
+  - Falta (lo hace Julieta con su cuenta):
+    - [ ] Crear el proyecto y el cliente OAuth en Google Cloud.
+    - [ ] `login` y `calendarios` con la cuenta personal y el calendario de prueba.
+    - [ ] `prueba` terminando en "Todo OK".
+    - [ ] `colores` para resolver el primer punto abierto de abajo.
+
+> **Punto abierto (colores de Google, junio 2026):** Google pasó de 11 a 24 colores por defecto para eventos y sumó colores personalizados mediante *etiquetas* del calendario (campo `eventLabelId`, que según la documentación de la API reemplaza a `colorId`). La lógica actual identifica a cada empleada por `colorId`. `python -m turnos.cli_google colores` muestra cuántos colores devuelve `colors.get` y si los eventos usan etiquetas. Si aparecen eventos con etiqueta, hay que adaptar la identificación de empleadas antes de la Etapa 3. Conviene repetirlo en la Etapa 7 con el calendario del local.
+
+> **Punto abierto (modo Producción de Google, RNF3):** para pasar la app de **Prueba** a **En producción**, Google ahora exige en la página de marca (*Branding*) una URL de página principal y una URL de política de privacidad válidas (públicas, de un dominio autorizado). En modo Prueba la sesión vence cada 7 días: sirve para el calendario de prueba, pero no para la PC del local. Opciones a decidir antes de la Etapa 7: (1) publicar con dos páginas simples en GitHub Pages desde un repositorio público aparte (el de este proyecto es privado), o (2) usar una cuenta de servicio de Google con el calendario y la hoja compartidos con ella, que no requiere iniciar sesión ni publicar la app (cambia RNF3).
+
 ### Pendiente de implementar
-- [ ] **Etapa 2:** Conexión con Google Calendar mediante **inicio de sesión con Google (OAuth 2.0 en modo Producción)** (`credenciales/client_secret.json` y `credenciales/token.json`), lectura de los 24 colores estándar (`colors.get`) y CRUD de eventos en zona horaria de Argentina.
 - [ ] **Etapa 3:** Base local **SQLite** (modo WAL) + proceso único de sincronización rápida cada **15 segundos** (configurable, con backoff ante errores de red/cuota e inmediata tras cada cambio local) + prueba de migración única de series `LIBRE` repetidas (independizando primero turnos futuros sobreescritos antes de cortar la serie).
 - [ ] **Etapa 4:** Pantalla web en Flask + gestión local de clientas, teléfonos y verificaciones (respetando el diseño validado abajo).
 - [ ] **Etapa 5:** Importación histórica automática de clientas en el primer arranque y actualización a demanda en un solo sentido (`Sistema → Google Sheets`).
@@ -51,7 +68,7 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
 
 ## Cómo levantar el entorno en otra computadora
 
-Requiere **Python 3.10 o superior** (en Windows, `requirements.txt` instala `tzdata` automáticamente para `ZoneInfo`).
+Requiere **Python 3.10 o superior**, aunque conviene **3.12 o más nuevo**: las librerías de Google ya avisan que van dejando de dar soporte a 3.10 y 3.11. En Windows, `requirements.txt` instala `tzdata` automáticamente para `ZoneInfo`.
 
 ```bash
 # macOS / Linux
@@ -67,4 +84,37 @@ pip install -r requirements-dev.txt
 pytest -v
 ```
 
-> Copiá `config.example.json` a `config.json` (ignorado por Git) y guardá tus credenciales de Google OAuth en `credenciales/` (también ignorado por Git) cuando llegues a la Etapa 2.
+> Copiá `config.example.json` a `config.json` (ignorado por Git). Las credenciales de Google van en `credenciales/` (también ignorada por Git): ver la sección siguiente.
+
+---
+
+## Etapa 2: conectar Google Calendar (calendario de prueba)
+
+### 1. Proyecto y credenciales en Google Cloud (una sola vez)
+
+Los nombres de los menús pueden variar un poco según el idioma de la consola.
+
+1. Entrá a [console.cloud.google.com](https://console.cloud.google.com) con tu cuenta personal y creá un proyecto (por ejemplo "Sistema de turnos").
+2. En **APIs y servicios → Biblioteca**, habilitá **Google Calendar API**. Ya que estás, habilitá también **Google Sheets API**, que se usa en la Etapa 5 (RNF3: las dos en el mismo proyecto).
+3. En **Menú → Google Auth platform → Branding**, tocá **Comenzar** (*Get started*): nombre de la app, mail de soporte y público **Externo** (*External*; con una cuenta @gmail no aparece "Interno").
+4. En **Google Auth platform → Público** (*Audience*) → **Usuarios de prueba**, tocá **+ Add users** y agregá el Gmail del calendario de prueba. Mientras la app esté en **Prueba**, solo esas cuentas pueden iniciar sesión y la sesión vence a los 7 días: cuando pase, se vuelve a correr `login`. Para pasarla a **En producción** ver el segundo punto abierto de "Estado actual".
+5. En **Google Auth platform → Clientes** (*Clients*) → **Crear cliente**, elegí el tipo **App de escritorio** (*Desktop app*), descargá el JSON y guardalo como `credenciales/client_secret.json`.
+
+### 2. Configuración
+
+1. Copiá `config.example.json` a `config.json`.
+2. Solo para el calendario **de prueba**, poné `"modo_solo_lectura": false` en `config.json`. En el local queda en `true` hasta la Etapa 7.
+
+### 3. Conectar y probar
+
+```bash
+python -m turnos.cli_google login         # se abre el navegador: elegí tu cuenta y aceptá los permisos
+python -m turnos.cli_google calendarios   # copiá el ID del calendario de prueba en "calendario_id"
+python -m turnos.cli_google prueba        # crea, edita y borra eventos de prueba: tiene que terminar en "Todo OK"
+python -m turnos.cli_google colores       # paleta de Google, colores de las empleadas y colores usados en el calendario
+python -m turnos.cli_google eventos       # próximos eventos y cómo los interpreta el sistema (no modifica nada)
+```
+
+- Como la app no está verificada por Google, al iniciar sesión aparece un aviso: tocá **Avanzado** y después **Ir a … (no seguro)**. Es tu propia app.
+- Para cambiar de cuenta (por ejemplo a la del local en la Etapa 7): `python -m turnos.cli_google logout` y de nuevo `login`.
+- Si más adelante se agregan permisos (Google Sheets en la Etapa 5), el sistema pide iniciar sesión una vez más.

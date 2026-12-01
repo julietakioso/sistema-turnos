@@ -1,1 +1,1 @@
-"""Lógica de dominio del sistema de turnos para la estética (Etapa 1)."""
+"""Sistema de turnos para la estética: lógica de dominio (Etapa 1) y conexión con Google (Etapa 2)."""

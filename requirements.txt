@@ -1,2 +1,8 @@
 phonenumbers>=8.13,<10
 tzdata; sys_platform == "win32"
+# Etapa 2: Google Calendar con inicio de sesión OAuth 2.0
+google-api-python-client>=2.100,<3
+google-auth>=2.23,<3
+google-auth-oauthlib>=1.1,<2
+google-auth-httplib2>=0.2,<1
+requests>=2.31,<3
