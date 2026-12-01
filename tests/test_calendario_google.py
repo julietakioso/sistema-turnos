@@ -416,3 +416,103 @@ def test_crear_evento_en_calendario_inexistente_lo_dice_claro(servicio_falso) ->
     cliente = ClienteCalendar(servicio_falso, "otro-calendario", TZ, solo_lectura=False)
     with pytest.raises(ErrorGoogle, match="No se encontró el calendario 'otro-calendario'"):
         cliente.crear_evento("Turno", _dt(2, 10), _dt(2, 11))
+
+
+# --- Etiquetas de color (sistema de colores de Google de 2026) ---------------------------
+
+ETIQUETA_A = "6e39f010-5f9a-40fd-a5c6-c4853f8236ca"
+ETIQUETA_B = "292859ef-c00e-4d3d-b7a9-4a874d9eda3c"
+
+
+def test_es_etiqueta_distingue_colores_clasicos() -> None:
+    from turnos.calendario_google import es_etiqueta
+
+    assert es_etiqueta(ETIQUETA_A) is True
+    assert es_etiqueta("7") is False
+    assert es_etiqueta(" 11 ") is False
+
+
+def test_color_efectivo_prefiere_la_etiqueta() -> None:
+    base = {"id": "conetiqueta1", "summary": "Turno libre", "start": _horario(2, 9), "end": _horario(2, 10)}
+    assert evento_desde_api({**base, "eventLabelId": ETIQUETA_A, "colorId": "3"}, TZ).color == ETIQUETA_A
+    assert evento_desde_api({**base, "colorId": "3"}, TZ).color == "3"
+    assert evento_desde_api(base, TZ).color is None
+
+
+def test_crear_evento_con_etiqueta_usa_event_label_id(servicio_falso, cliente) -> None:
+    evento = cliente.crear_evento("Turno libre", _dt(2, 15), _dt(2, 16), color_id=ETIQUETA_A)
+    llamada = servicio_falso.llamadas_de("events.insert")[0]
+    assert llamada["parametros"]["eventLabelVersion"] == 1
+    assert llamada["parametros"]["body"]["eventLabelId"] == ETIQUETA_A
+    assert "colorId" not in llamada["parametros"]["body"]
+    assert evento.etiqueta_id == ETIQUETA_A
+    assert evento.color == ETIQUETA_A
+
+
+def test_cambiar_solo_el_titulo_no_toca_la_etiqueta(servicio_falso, cliente) -> None:
+    creado = cliente.crear_evento("Turno libre", _dt(2, 15), _dt(2, 16), color_id=ETIQUETA_A)
+    editado = cliente.actualizar_evento(creado.id, titulo="Ana Ruiz")
+    assert "eventLabelVersion" not in servicio_falso.llamadas_de("events.patch")[0]["parametros"]
+    assert editado.etiqueta_id == ETIQUETA_A
+
+
+def test_cambiar_la_etiqueta_de_un_evento(servicio_falso, cliente) -> None:
+    creado = cliente.crear_evento("Ana Ruiz", _dt(2, 15), _dt(2, 16), color_id="3")
+    editado = cliente.actualizar_evento(creado.id, color_id=ETIQUETA_B, etag_esperado=creado.etag)
+    llamada = servicio_falso.llamadas_de("events.patch")[0]
+    assert llamada["parametros"]["eventLabelVersion"] == 1
+    assert llamada["parametros"]["body"] == {"eventLabelId": ETIQUETA_B}
+    assert editado.color == ETIQUETA_B
+
+
+def test_reintento_de_cambio_de_etiqueta_ya_aplicado(servicio_falso, cliente) -> None:
+    creado = cliente.crear_evento("Ana Ruiz", _dt(2, 15), _dt(2, 16), color_id=ETIQUETA_A)
+    servicio_falso.eventos[creado.id]["eventLabelId"] = ETIQUETA_B  # Llegó, pero se perdió la respuesta
+    servicio_falso._sellar(servicio_falso.eventos[creado.id])
+    resultado = cliente.actualizar_evento(creado.id, color_id=ETIQUETA_B, etag_esperado=creado.etag)
+    assert resultado.color == ETIQUETA_B
+
+
+def _etiquetas_de_prueba():
+    from turnos.calendario_google import EtiquetaColor
+
+    return [
+        EtiquetaColor(id=ETIQUETA_A, fondo="#7986cb"),
+        EtiquetaColor(id=ETIQUETA_B, fondo="#33b679", nombre="Verde"),
+        EtiquetaColor(id="6e39aaaa-0000-4000-8000-000000000000", fondo="#d50000"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("escrito", "esperado"),
+    [
+        ("3", "3"),
+        (ETIQUETA_B, ETIQUETA_B),
+        ("292859ef", ETIQUETA_B),
+        ("6E39F010", ETIQUETA_A),
+        ("#33B679", ETIQUETA_B),
+        ("  6e39f010  ", ETIQUETA_A),
+    ],
+)
+def test_resolver_color_acepta_colorid_etiqueta_comienzo_o_hexa(cliente, escrito, esperado) -> None:
+    from turnos.calendario_google import resolver_color
+
+    assert resolver_color(escrito, cliente.obtener_paleta_colores(), _etiquetas_de_prueba()) == esperado
+
+
+@pytest.mark.parametrize(("escrito", "mensaje"), [("6e39", "varias etiquetas"), ("zzz", "No hay ningún color"), ("", "Falta")])
+def test_resolver_color_avisa_si_es_ambiguo_o_no_existe(cliente, escrito, mensaje) -> None:
+    from turnos.calendario_google import resolver_color
+
+    with pytest.raises(ValueError, match=mensaje):
+        resolver_color(escrito, cliente.obtener_paleta_colores(), _etiquetas_de_prueba())
+
+
+def test_colores_de_empleadas_con_etiquetas(cliente) -> None:
+    franja = {1: FranjaHoraria(time(15, 0), time(19, 0))}
+    empleadas = [
+        Empleada(id=1, nombre="Elena", color_id=ETIQUETA_A, bloque_habitual_min=90, horarios_por_dia=franja),
+        Empleada(id=2, nombre="Paula", color_id="ffffffff-0000-4000-8000-000000000000", bloque_habitual_min=60, horarios_por_dia=franja),
+    ]
+    fuera = colores_fuera_de_paleta(empleadas, cliente.obtener_paleta_colores(), _etiquetas_de_prueba())
+    assert [e.nombre for e in fuera] == ["Paula"]

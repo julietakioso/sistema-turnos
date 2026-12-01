@@ -18,20 +18,21 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
   - `tests/`: suite completa con `pytest` (78 pruebas cubriendo todas las reglas anteriores).
 
 ### En curso
-- [ ] **Etapa 2 — Conexión con Google Calendar** (código y pruebas listos; falta probarla con el calendario de prueba real)
+- [ ] **Etapa 2 — Conexión con Google Calendar** (probada con Google real; falta repetir `prueba` con etiquetas y resolver el modo Producción)
   - `turnos/sesion_google.py`: inicio de sesión con Google (OAuth 2.0, cliente "App de escritorio"), token en `credenciales/token.json` que se renueva solo, aviso si faltan permisos, cierre de sesión con revocación y errores con mensajes claros (`SesionRequeridaError`, `SinConexionError`, `ErrorTemporalGoogleError`).
-  - `turnos/calendario_google.py`: `ClienteCalendar` para listar (`singleEvents=true`, con paginación), leer, crear (con horario o de día completo), actualizar y borrar eventos en hora de Argentina; lee la paleta de colores (`colors.get`, sin límite fijo) y las etiquetas de color del calendario; respeta `modo_solo_lectura`.
+  - `turnos/calendario_google.py`: `ClienteCalendar` para listar (`singleEvents=true`, con paginación), leer, crear (con horario o de día completo), actualizar y borrar eventos en hora de Argentina; lee y escribe colores tanto con etiquetas del calendario (`eventLabelId`, sistema de Google de 2026) como con el `colorId` clásico; respeta `modo_solo_lectura`.
     - **Sin duplicados:** cada evento nuevo lleva un ID generado por el sistema, así un reintento no crea el turno dos veces.
     - **Sin pisar cambios ajenos (RF12):** las ediciones y borrados pueden mandar el `etag` leído; si una empleada cambió el evento desde el celular en el medio, Google rechaza la escritura y el sistema recibe `EventoCambiadoError` con la versión actual.
   - `turnos/cli_google.py`: comandos de consola para conectar y probar (`login`, `calendarios`, `colores`, `eventos`, `prueba`, `logout`). Ver [Etapa 2: conectar Google Calendar](#etapa-2-conectar-google-calendar-calendario-de-prueba).
   - `tests/`: 77 pruebas nuevas contra un Google Calendar falso en memoria (`tests/conftest.py`), sin internet.
-  - Falta (lo hace Julieta con su cuenta):
-    - [ ] Crear el proyecto y el cliente OAuth en Google Cloud.
-    - [ ] `login` y `calendarios` con la cuenta personal y el calendario de prueba.
-    - [ ] `prueba` terminando en "Todo OK".
-    - [ ] `colores` para resolver el primer punto abierto de abajo.
+  - Pruebas con la cuenta de Julieta:
+    - [x] Proyecto y cliente OAuth en Google Cloud (app en modo Prueba).
+    - [x] `login` y `calendarios`.
+    - [x] `prueba` con "Todo OK" en el calendario de prueba (incluida la protección con `etag`).
+    - [x] `colores` y `eventos` en el calendario principal: los eventos nuevos usan etiquetas.
+    - [ ] Repetir `prueba` para verificar las etiquetas (pasos "Poner color con etiqueta" y "Cambiar el título sin perder la etiqueta").
 
-> **Punto abierto (colores de Google, junio 2026):** Google pasó de 11 a 24 colores por defecto para eventos y sumó colores personalizados mediante *etiquetas* del calendario (campo `eventLabelId`, que según la documentación de la API reemplaza a `colorId`). La lógica actual identifica a cada empleada por `colorId`. `python -m turnos.cli_google colores` muestra cuántos colores devuelve `colors.get` y si los eventos usan etiquetas. Si aparecen eventos con etiqueta, hay que adaptar la identificación de empleadas antes de la Etapa 3. Conviene repetirlo en la Etapa 7 con el calendario del local.
+> **Colores de Google (verificado el 01/12/2026):** desde junio de 2026 Google guarda los 24 colores de eventos como *etiquetas* de cada calendario (`labelProperties.eventLabels`, con IDs largos tipo UUID) y los eventos con color traen `eventLabelId` en lugar de `colorId`. La paleta clásica de `colors.get` sigue teniendo 11 colores. El `color_id` de cada empleada en `config.json` puede ser el ID de su etiqueta o un colorId clásico, y se asigna con `python -m turnos.cli_google asignar-color NOMBRE COMIENZO_DE_LA_ETIQUETA`. Las etiquetas tienen IDs distintos en cada calendario. Por eso, en la Etapa 7 hay que volver a asignar los colores con el calendario del local y revisar con `colores` si los `LIBRE` viejos del local traen colorId clásico. Si para una misma empleada conviven etiqueta y colorId, hay que soportar los dos.
 
 > **Punto abierto (modo Producción de Google, RNF3):** para pasar la app de **Prueba** a **En producción**, Google ahora exige en la página de marca (*Branding*) una URL de página principal y una URL de política de privacidad válidas (públicas, de un dominio autorizado). En modo Prueba la sesión vence cada 7 días: sirve para el calendario de prueba, pero no para la PC del local. Opciones a decidir antes de la Etapa 7: (1) publicar con dos páginas simples en GitHub Pages desde un repositorio público aparte (el de este proyecto es privado), o (2) usar una cuenta de servicio de Google con el calendario y la hoja compartidos con ella, que no requiere iniciar sesión ni publicar la app (cambia RNF3).
 
@@ -113,8 +114,11 @@ python -m turnos.cli_google calendarios   # copiá el ID del calendario de prueb
 python -m turnos.cli_google prueba        # crea, edita y borra eventos de prueba: tiene que terminar en "Todo OK"
 python -m turnos.cli_google colores       # paleta de Google, colores de las empleadas y colores usados en el calendario
 python -m turnos.cli_google eventos       # próximos eventos y cómo los interpreta el sistema (no modifica nada)
+python -m turnos.cli_google asignar-color EmpleadaUno 6e39f010   # color de cada empleada (comienzo de la etiqueta que muestra colores)
 ```
 
 - Como la app no está verificada por Google, al iniciar sesión aparece un aviso: tocá **Avanzado** y después **Ir a … (no seguro)**. Es tu propia app.
 - Para cambiar de cuenta (por ejemplo a la del local en la Etapa 7): `python -m turnos.cli_google logout` y de nuevo `login`.
+- `colores --todos` lista todos los colores y etiquetas del calendario.
+- Todos los comandos aceptan `--config ARCHIVO`. Sirve para tener, por ejemplo, `config.json` apuntando al calendario principal en solo lectura y `config-prueba.json` apuntando al calendario de prueba con escritura, para correr `prueba --config config-prueba.json`. Los `config*.json` están en el `.gitignore`, salvo `config.example.json`.
 - Si más adelante se agregan permisos (Google Sheets en la Etapa 5), el sistema pide iniciar sesión una vez más.

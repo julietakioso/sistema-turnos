@@ -68,6 +68,8 @@ class Intervalo:
 class Empleada:
     id: int
     nombre: str
+    # Color de Google Calendar: ID de una etiqueta del calendario (sistema de colores de 2026)
+    # o colorId clásico ("1" a "11") para eventos viejos.
     color_id: str
     bloque_habitual_min: int
     # Clave: día de la semana de datetime.date.weekday() (0 = lunes ... 6 = domingo)

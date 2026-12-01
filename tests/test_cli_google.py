@@ -13,6 +13,8 @@ from turnos.calendario_google import ClienteCalendar
 from turnos.sesion_google import SesionRequeridaError, SinConexionError
 
 TZ = ZoneInfo("America/Argentina/Buenos_Aires")
+ETIQUETA_A = "6e39f010-5f9a-40fd-a5c6-c4853f8236ca"
+ETIQUETA_B = "292859ef-c00e-4d3d-b7a9-4a874d9eda3c"
 
 
 def _escribir_config(tmp_path: Path, **cambios) -> Path:
@@ -67,7 +69,7 @@ def test_prueba_completa_crea_edita_y_borra(tmp_path, servicio_falso) -> None:
 
     assert codigo == 0, salida
     assert "OK  Crear evento" in salida
-    assert "OK  Editar título y color: color 1" in salida
+    assert "OK  Editar título y color clásico: color 1" in salida
     assert "OK  No pisar cambios ajenos" in salida
     assert "OK  Crear evento de día completo" in salida
     assert "Todo OK" in salida
@@ -148,7 +150,7 @@ def test_eventos_con_dias_invalidos(tmp_path, servicio_falso, capsys) -> None:
 # --- colores y calendarios ----------------------------------------------------------------
 
 
-def test_colores_avisa_etiquetas_y_colores_inexistentes(tmp_path, servicio_falso) -> None:
+def test_colores_avisa_etiquetas_sin_duena_y_colores_inexistentes(tmp_path, servicio_falso) -> None:
     servicio = servicio_falso
     servicio.paleta = {str(i): {"background": "#a4bdfc", "foreground": "#1d1d1d"} for i in range(1, 12)}
     servicio.etiquetas = [
@@ -170,14 +172,26 @@ def test_colores_avisa_etiquetas_y_colores_inexistentes(tmp_path, servicio_falso
     codigo, salida = _correr(["colores", "--config", str(ruta)], servicio)
 
     assert codigo == 0, salida
-    assert "(colors.get): 11 colores" in salida
-    assert "Elena: color 1 -> OK" in salida
-    assert "Paula: color 14 -> NO EXISTE en la paleta de Google" in salida
-    assert "1b4e28ba-2fa1-11d2-883f-0016d3cca427  #039be5  Celeste" in salida
-    assert "color 1: 1" in salida
-    assert "sin color: 1" in salida
-    assert "ATENCIÓN: 1 eventos usan etiquetas de color" in salida
-    assert "Corregí 'color_id'" in salida
+    assert "Paleta clásica de Google (colors.get): 11 colores" in salida
+    assert "Etiquetas de color del calendario (sistema nuevo de Google): 1" in salida
+    assert "Elena: color 1 (#a4bdfc, paleta clásica)" in salida
+    assert "Paula: color 14  -> NO EXISTE en este calendario" in salida
+    assert "color 1 (#a4bdfc, paleta clásica): 1 eventos, ej. 'LIBRE'" in salida
+    assert "-> Elena" in salida
+    assert "etiqueta 1b4e28ba (#039be5, Celeste): 1 eventos, ej. 'Turno'" in salida
+    assert "-> sin empleada asignada" in salida
+    assert "sin color: 1 eventos" in salida
+    assert "asignar-color NOMBRE COLOR" in salida
+    assert "ATENCIÓN: hay empleadas con un color que no existe" in salida
+
+
+def test_colores_todos_lista_la_paleta_y_las_etiquetas(tmp_path, servicio_falso) -> None:
+    servicio_falso.etiquetas = [{"id": ETIQUETA_A, "backgroundColor": "#7986cb"}]
+    ruta = _escribir_config(tmp_path)
+    codigo, salida = _correr(["colores", "--todos", "--config", str(ruta)], servicio_falso)
+    assert codigo == 0
+    assert "color 24  #000018" in salida
+    assert f"etiqueta {ETIQUETA_A}  #7986cb" in salida
 
 
 def test_colores_sin_calendario_configurado_muestra_solo_la_paleta(tmp_path, servicio_falso) -> None:
@@ -239,3 +253,102 @@ def test_comando_desconocido_muestra_ayuda(capsys) -> None:
     with pytest.raises(SystemExit):
         cli_google.main(["cualquiera"])
     assert "COMANDO" in capsys.readouterr().err
+
+
+# --- Empleadas con etiquetas de color -------------------------------------------------------
+
+
+def _config_con_etiquetas(tmp_path: Path) -> Path:
+    empleadas = json.loads(_escribir_config(tmp_path).read_text(encoding="utf-8"))["empleadas"]
+    empleadas[0]["color_id"] = ETIQUETA_A
+    empleadas[1]["color_id"] = ETIQUETA_B
+    return _escribir_config(tmp_path, empleadas=empleadas)
+
+
+def test_eventos_reconoce_empleadas_por_etiqueta(tmp_path, servicio_falso) -> None:
+    manana = _manana()
+    servicio_falso.agregar_evento(
+        summary="Turno libre", eventLabelId=ETIQUETA_A, start=_horario(manana, 10), end=_horario(manana, 11)
+    )
+    servicio_falso.agregar_evento(
+        summary="Jorgelina Kioso", eventLabelId=ETIQUETA_B, start=_horario(manana, 15), end=_horario(manana, 16)
+    )
+    codigo, salida = _correr(["eventos", "--config", str(_config_con_etiquetas(tmp_path))], servicio_falso)
+
+    assert codigo == 0, salida
+    assert "Turno libre  [etiqueta 6e39f010]" in salida
+    assert "LIBRE de Elena" in salida
+    assert (
+        "TURNO de Paula | clienta: Jorgelina Kioso | se normalizaría a 'Jorgelina Kioso - Paula' "
+        "(etiqueta 292859ef)"
+    ) in salida
+    assert "sin_color" not in salida
+
+
+def test_asignar_color_con_el_comienzo_de_la_etiqueta(tmp_path, servicio_falso) -> None:
+    servicio_falso.etiquetas = [
+        {"id": ETIQUETA_A, "backgroundColor": "#7986cb"},
+        {"id": ETIQUETA_B, "backgroundColor": "#33b679"},
+    ]
+    ruta = _escribir_config(tmp_path)
+    codigo, salida = _correr(["asignar-color", "elena", "6e39f010", "--config", str(ruta)], servicio_falso)
+
+    assert codigo == 0, salida
+    assert "Listo: Elena ahora tiene etiqueta 6e39f010 (#7986cb)." in salida
+    guardada = json.loads(ruta.read_text(encoding="utf-8"))
+    assert guardada["empleadas"][0]["color_id"] == ETIQUETA_A
+    assert guardada["empleadas"][1]["color_id"] == "3"
+    assert guardada["calendario_id"] == "cal-prueba"
+
+    codigo, _ = _correr(["asignar-color", "Paula", "#33b679", "--config", str(ruta)], servicio_falso)
+    assert codigo == 0
+    assert json.loads(ruta.read_text(encoding="utf-8"))["empleadas"][1]["color_id"] == ETIQUETA_B
+
+
+@pytest.mark.parametrize(
+    ("argumentos", "mensaje"),
+    [
+        (["Marta", "6e39f010"], "Las empleadas son: Elena, Paula"),
+        (["Elena", "zzz"], "No hay ningún color"),
+        (["Elena", "3"], "ya lo tiene Paula"),
+    ],
+)
+def test_asignar_color_avisa_los_errores(tmp_path, servicio_falso, capsys, argumentos, mensaje) -> None:
+    servicio_falso.etiquetas = [{"id": ETIQUETA_A, "backgroundColor": "#7986cb"}]
+    ruta = _escribir_config(tmp_path)
+    antes = ruta.read_text(encoding="utf-8")
+    codigo, _ = _correr(["asignar-color", *argumentos, "--config", str(ruta)], servicio_falso)
+
+    assert codigo == 1
+    assert mensaje in capsys.readouterr().err
+    assert ruta.read_text(encoding="utf-8") == antes
+
+
+def test_prueba_verifica_las_etiquetas(tmp_path, servicio_falso) -> None:
+    servicio_falso.etiquetas = [{"id": ETIQUETA_A, "backgroundColor": "#7986cb"}]
+    codigo, salida = _correr(["prueba", "--si", "--config", str(_config_con_etiquetas(tmp_path))], servicio_falso)
+
+    assert codigo == 0, salida
+    assert "OK  Leer los colores: 24 de la paleta clásica y 1 etiquetas" in salida
+    assert "OK  Poner color con etiqueta: etiqueta 6e39f010" in salida
+    assert "OK  Cambiar el título sin perder la etiqueta" in salida
+    assert servicio_falso.eventos_activos() == []
+
+
+def test_prueba_avisa_si_google_borra_la_etiqueta(tmp_path, servicio_falso, capsys) -> None:
+    servicio_falso.etiquetas = [{"id": ETIQUETA_A, "backgroundColor": "#7986cb"}]
+    parchear_original = servicio_falso._parchear
+
+    def parchear_que_borra_etiqueta(kw, headers):
+        evento = parchear_original(kw, headers)
+        if kw.get("eventLabelVersion") != 1:
+            servicio_falso.eventos[kw["eventId"]].pop("eventLabelId", None)
+            evento.pop("eventLabelId", None)
+        return evento
+
+    servicio_falso._parchear = parchear_que_borra_etiqueta
+    codigo, _ = _correr(["prueba", "--si", "--config", str(_config_con_etiquetas(tmp_path))], servicio_falso)
+
+    assert codigo == 1
+    assert "le quitó la etiqueta" in capsys.readouterr().err
+    assert servicio_falso.eventos_activos() == []
