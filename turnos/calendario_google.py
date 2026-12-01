@@ -10,11 +10,15 @@ duplique turnos ni pise cambios hechos a mano desde el celular:
   evento en el medio, Google rechaza la escritura y se avisa con EventoCambiadoError.
 - Con ``modo_solo_lectura`` (Etapa 7) cualquier escritura se corta antes de llegar a Google.
 
-Colores: en junio de 2026 Google sumó 24 colores por defecto y colores personalizados para
-eventos mediante "etiquetas" del calendario (campo ``eventLabelId``, que reemplaza a
-``colorId``). Acá se leen los dos mecanismos para poder diagnosticar cuál usa el calendario
-real (``python -m turnos.cli_google colores``). Las escrituras siguen usando ``colorId``
-(sin ``eventLabelVersion``, así Google no toca las etiquetas existentes).
+Colores: desde junio de 2026 Google guarda los 24 colores de eventos como "etiquetas" del
+calendario (``labelProperties.eventLabels``, con IDs largos tipo UUID) y los eventos nuevos
+llevan ``eventLabelId`` en lugar de ``colorId``. La paleta clásica de ``colors.get`` (11
+colores) sigue existiendo para eventos viejos. Por eso el "color" de una empleada puede ser
+un colorId clásico ("1" a "11") o el ID de una etiqueta del calendario:
+
+- Al leer, ``EventoCalendar.color`` devuelve la etiqueta si la hay y, si no, el colorId.
+- Al escribir una etiqueta se manda ``eventLabelId`` con ``eventLabelVersion=1``. En el resto
+  de las ediciones no se manda ``eventLabelVersion``, así Google no toca la etiqueta existente.
 """
 
 from __future__ import annotations
@@ -103,6 +107,11 @@ class EventoCalendar:
     @property
     def es_de_serie(self) -> bool:
         return self.evento_recurrente_id is not None
+
+    @property
+    def color(self) -> str | None:
+        """Color efectivo: la etiqueta (sistema nuevo de Google) o, si no tiene, el colorId."""
+        return self.etiqueta_id or self.color_id
 
 
 @dataclass(frozen=True)
@@ -208,11 +217,56 @@ def _a_texto_api(dt: datetime, tz: ZoneInfo) -> str:
     return dt.astimezone(tz).isoformat(timespec="seconds")
 
 
+def es_etiqueta(color: str) -> bool:
+    """True si el color es el ID de una etiqueta del calendario y no un colorId clásico (número)."""
+    return not str(color).strip().isdigit()
+
+
+def _campos_color(color: str) -> tuple[dict[str, str], dict[str, int]]:
+    """Campos del cuerpo y parámetros del pedido para poner un color en un evento."""
+    if es_etiqueta(color):
+        return {"eventLabelId": color}, {"eventLabelVersion": 1}
+    return {"colorId": color}, {}
+
+
 def colores_fuera_de_paleta(
-    empleadas: Sequence[Empleada], paleta: Mapping[str, ColorGoogle]
+    empleadas: Sequence[Empleada],
+    paleta: Mapping[str, ColorGoogle],
+    etiquetas: Sequence[EtiquetaColor] = (),
 ) -> list[Empleada]:
-    """Empleadas cuyo color_id no existe en la paleta que devolvió Google."""
-    return [emp for emp in empleadas if emp.color_id not in paleta]
+    """Empleadas cuyo color no está ni en la paleta clásica ni entre las etiquetas del calendario."""
+    ids_etiquetas = {etiqueta.id for etiqueta in etiquetas}
+    return [emp for emp in empleadas if emp.color_id not in paleta and emp.color_id not in ids_etiquetas]
+
+
+def resolver_color(
+    valor: str,
+    paleta: Mapping[str, ColorGoogle],
+    etiquetas: Sequence[EtiquetaColor],
+) -> str:
+    """Devuelve el color completo a partir de lo que escribe la usuaria.
+
+    Acepta un colorId clásico ("1" a "11"), el ID de una etiqueta, el comienzo de ese ID
+    (por ejemplo los 8 primeros caracteres que muestra ``eventos``) o el color en hexadecimal
+    de la etiqueta ("#7986cb").
+    """
+    texto = valor.strip().lower()
+    if not texto:
+        raise ValueError("Falta indicar el color.")
+    if texto in paleta:
+        return texto
+    if texto.startswith("#"):
+        coincidencias = [e.id for e in etiquetas if e.fondo.lower() == texto]
+    else:
+        coincidencias = [e.id for e in etiquetas if e.id.lower().startswith(texto)]
+    if len(coincidencias) == 1:
+        return coincidencias[0]
+    if not coincidencias:
+        raise ValueError(
+            f"No hay ningún color ni etiqueta '{valor}' en este calendario. Mirá los disponibles con: "
+            "python -m turnos.cli_google colores --todos"
+        )
+    raise ValueError(f"'{valor}' coincide con varias etiquetas: escribí más caracteres del ID.")
 
 
 def _orden_id(valor: str) -> tuple[int, int, str]:
@@ -456,7 +510,10 @@ class ClienteCalendar:
         descripcion: str | None = None,
         evento_id: str | None = None,
     ) -> EventoCalendar:
-        """Crea un evento con horario. Si se pasa ``evento_id`` y ya existe, lo devuelve."""
+        """Crea un evento con horario. Si se pasa ``evento_id`` y ya existe, lo devuelve.
+
+        ``color_id`` puede ser un colorId clásico ("1" a "11") o el ID de una etiqueta.
+        """
         self._verificar_escritura()
         if fin <= inicio:
             raise ValueError("El fin del evento debe ser posterior a su inicio.")
@@ -498,14 +555,16 @@ class ClienteCalendar:
         eid = evento_id or nuevo_id_evento()
         validar_id_evento(eid)
         cuerpo = {**cuerpo, "id": eid}
+        parametros: dict[str, int] = {}
         if color_id:
-            cuerpo["colorId"] = str(color_id)
+            campos, parametros = _campos_color(str(color_id))
+            cuerpo.update(campos)
         if descripcion:
             cuerpo["description"] = descripcion
         try:
             # Sin evento_id: un 404 acá significa que no existe el calendario, no el evento.
             item = self._ejecutar(
-                self._servicio.events().insert(calendarId=self._calendario(), body=cuerpo),
+                self._servicio.events().insert(calendarId=self._calendario(), body=cuerpo, **parametros),
                 "crear el evento",
             )
         except _IdEnUsoError:
@@ -532,6 +591,9 @@ class ClienteCalendar:
     ) -> EventoCalendar:
         """Cambia solo los campos indicados (los demás quedan como están).
 
+        ``color_id`` puede ser un colorId clásico o el ID de una etiqueta. Si no se cambia el
+        color, no se manda ``eventLabelVersion`` y Google conserva la etiqueta que tenga.
+
         Con ``etag_esperado`` la edición solo se aplica si el evento sigue igual que cuando se
         leyó; si no, lanza EventoCambiadoError con la versión actual en ``evento_actual``.
         """
@@ -542,20 +604,22 @@ class ClienteCalendar:
             raise ValueError("El fin del evento debe ser posterior a su inicio.")
 
         cambios: dict[str, Any] = {}
+        parametros: dict[str, int] = {}
         if titulo is not None:
             cambios["summary"] = titulo
         if inicio is not None and fin is not None:
             cambios["start"] = self._cuerpo_horario(inicio)
             cambios["end"] = self._cuerpo_horario(fin)
         if color_id is not None:
-            cambios["colorId"] = str(color_id)
+            campos, parametros = _campos_color(str(color_id))
+            cambios.update(campos)
         if descripcion is not None:
             cambios["description"] = descripcion
         if not cambios:
             raise ValueError("No se indicó ningún cambio para el evento.")
 
         solicitud = self._servicio.events().patch(
-            calendarId=self._calendario(), eventId=evento_id, body=cambios
+            calendarId=self._calendario(), eventId=evento_id, body=cambios, **parametros
         )
         if etag_esperado:
             solicitud.headers["If-Match"] = etag_esperado
@@ -602,7 +666,7 @@ def _ya_tiene_los_cambios(
         return False
     if inicio is not None and (evento.inicio != inicio or evento.fin != fin):
         return False
-    if color_id is not None and evento.color_id != str(color_id):
+    if color_id is not None and evento.color != str(color_id):
         return False
     if descripcion is not None and (evento.descripcion or "") != descripcion:
         return False

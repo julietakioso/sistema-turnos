@@ -2,12 +2,13 @@
 
 Desde la carpeta del proyecto, con el entorno virtual activado:
 
-    python -m turnos.cli_google login         # abre el navegador para iniciar sesión
-    python -m turnos.cli_google calendarios   # calendarios de la cuenta y sus IDs
-    python -m turnos.cli_google colores       # paleta de Google y colores de las empleadas
-    python -m turnos.cli_google eventos       # próximos eventos y cómo los interpreta el sistema
-    python -m turnos.cli_google prueba        # crea, edita y borra eventos de prueba
-    python -m turnos.cli_google logout        # cierra la sesión
+    python -m turnos.cli_google login          # abre el navegador para iniciar sesión
+    python -m turnos.cli_google calendarios    # calendarios de la cuenta y sus IDs
+    python -m turnos.cli_google colores        # colores de Google, de las empleadas y de los eventos
+    python -m turnos.cli_google asignar-color EMPLEADA COLOR   # le asigna un color a una empleada
+    python -m turnos.cli_google eventos        # próximos eventos y cómo los interpreta el sistema
+    python -m turnos.cli_google prueba         # crea, edita y borra eventos de prueba
+    python -m turnos.cli_google logout         # cierra la sesión
 
 Todos aceptan ``--config RUTA`` (por defecto ``config.json``).
 """
@@ -15,21 +16,26 @@ Todos aceptan ``--config RUTA`` (por defecto ``config.json``).
 from __future__ import annotations
 
 import argparse
+import os
 import sys
-from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime, time, timedelta
 from pathlib import Path
 from typing import TextIO
 
 from turnos.calendario_google import (
     ClienteCalendar,
+    ColorGoogle,
+    EtiquetaColor,
     EventoCambiadoError,
     EventoCalendar,
     EventoNoEncontradoError,
     colores_fuera_de_paleta,
+    es_etiqueta,
+    resolver_color,
 )
-from turnos.config import ConfigError, cargar_config
+from turnos.config import ConfigError, cargar_config, guardar_config
 from turnos.modelos import ConfigSistema, MotivoVerificacion
 from turnos.sesion_google import (
     ErrorGoogle,
@@ -39,9 +45,10 @@ from turnos.sesion_google import (
     iniciar_sesion,
     rutas_credenciales,
 )
-from turnos.titulos import TipoEventoCalendar, interpretar_evento_calendar
+from turnos.titulos import TipoEventoCalendar, interpretar_evento_calendar, normalizar_texto_busqueda
 
 FabricaCliente = Callable[[ConfigSistema, Path], ClienteCalendar]
+Muestra = Callable[[str], str]
 
 DIAS_CORTOS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 ROLES = {
@@ -52,6 +59,7 @@ ROLES = {
 }
 TITULO_PRUEBA = "PRUEBA sistema de turnos (se borra sola)"
 RESPUESTAS_SI = {"s", "si", "sí", "y", "yes"}
+LARGO_ETIQUETA_CORTA = 8
 
 
 class _PruebaFallida(Exception):
@@ -60,6 +68,59 @@ class _PruebaFallida(Exception):
 
 def _fabrica_real(config: ConfigSistema, base: Path) -> ClienteCalendar:
     return ClienteCalendar.desde_config(config, base)
+
+
+# --- Colores ------------------------------------------------------------------------------
+
+
+def _crear_muestra(out: TextIO) -> Muestra:
+    """Cuadradito del color en la terminal, si la terminal lo soporta (Windows Terminal, VS Code...)."""
+    es_terminal = hasattr(out, "isatty") and out.isatty()
+    soporta = os.name != "nt" or "WT_SESSION" in os.environ or os.environ.get("TERM_PROGRAM") == "vscode"
+    usar = es_terminal and soporta
+
+    def muestra(hexa: str) -> str:
+        valor = hexa.strip().lstrip("#")
+        if not usar or len(valor) != 6:
+            return ""
+        try:
+            r, g, b = (int(valor[i : i + 2], 16) for i in (0, 2, 4))
+        except ValueError:
+            return ""
+        return f"\x1b[38;2;{r};{g};{b}m██\x1b[0m "
+
+    return muestra
+
+
+def _sin_muestra(_hexa: str) -> str:
+    return ""
+
+
+def _texto_color(color: str | None) -> str:
+    if not color:
+        return "sin color"
+    if es_etiqueta(color):
+        return f"etiqueta {color[:LARGO_ETIQUETA_CORTA]}"
+    return f"color {color}"
+
+
+def _describir_color(
+    color: str | None,
+    paleta: Mapping[str, ColorGoogle],
+    etiquetas: Mapping[str, EtiquetaColor],
+    muestra: Muestra = _sin_muestra,
+) -> str:
+    texto = _texto_color(color)
+    if color and color in etiquetas:
+        etiqueta = etiquetas[color]
+        nombre = f", {etiqueta.nombre}" if etiqueta.nombre else ""
+        return f"{muestra(etiqueta.fondo)}{texto} ({etiqueta.fondo}{nombre})"
+    if color and color in paleta:
+        return f"{muestra(paleta[color].fondo)}{texto} ({paleta[color].fondo}, paleta clásica)"
+    return texto
+
+
+# --- Comandos -----------------------------------------------------------------------------
 
 
 def _comando_login(rutas: RutasCredenciales, out: TextIO) -> int:
@@ -109,26 +170,27 @@ def _comando_calendarios(cliente: ClienteCalendar, config: ConfigSistema, out: T
     return 0
 
 
-def _clave_color(evento: EventoCalendar) -> str:
-    if evento.etiqueta_id:
-        extra = f" (+ color {evento.color_id})" if evento.color_id else ""
-        return f"etiqueta {evento.etiqueta_id}{extra}"
-    if evento.color_id:
-        return f"color {evento.color_id}"
-    return "sin color"
-
-
-def _comando_colores(cliente: ClienteCalendar, config: ConfigSistema, out: TextIO) -> int:
+def _comando_colores(cliente: ClienteCalendar, config: ConfigSistema, todos: bool, out: TextIO) -> int:
+    muestra = _crear_muestra(out)
     paleta = cliente.obtener_paleta_colores()
-    print(f"Paleta de colores de eventos de Google (colors.get): {len(paleta)} colores", file=out)
-    for color in paleta.values():
-        print(f"  {color.id:>3}  {color.fondo}", file=out)
+    lista_etiquetas = cliente.obtener_etiquetas_color() if config.calendario_id else []
+    etiquetas = {etiqueta.id: etiqueta for etiqueta in lista_etiquetas}
+
+    print(f"Paleta clásica de Google (colors.get): {len(paleta)} colores", file=out)
+    if config.calendario_id:
+        print(f"Etiquetas de color del calendario (sistema nuevo de Google): {len(etiquetas)}", file=out)
+    if todos:
+        for color in paleta.values():
+            print(f"  {muestra(color.fondo)}color {color.id:<3} {color.fondo}", file=out)
+        for etiqueta in lista_etiquetas:
+            nombre = f"  {etiqueta.nombre}" if etiqueta.nombre else ""
+            print(f"  {muestra(etiqueta.fondo)}etiqueta {etiqueta.id}  {etiqueta.fondo}{nombre}", file=out)
 
     print("\nColores de las empleadas en config.json:", file=out)
-    fuera = {emp.id for emp in colores_fuera_de_paleta(config.empleadas, paleta)}
+    fuera = {emp.id for emp in colores_fuera_de_paleta(config.empleadas, paleta, lista_etiquetas)}
     for emp in config.empleadas:
-        estado = "NO EXISTE en la paleta de Google" if emp.id in fuera else f"OK ({paleta[emp.color_id].fondo})"
-        print(f"  {emp.nombre}: color {emp.color_id} -> {estado}", file=out)
+        estado = "  -> NO EXISTE en este calendario" if emp.id in fuera else ""
+        print(f"  {emp.nombre}: {_describir_color(emp.color_id, paleta, etiquetas, muestra)}{estado}", file=out)
 
     if not config.calendario_id:
         print(
@@ -137,39 +199,88 @@ def _comando_colores(cliente: ClienteCalendar, config: ConfigSistema, out: TextI
         )
         return 0
 
-    etiquetas = cliente.obtener_etiquetas_color()
-    print(f"\nEtiquetas de color del calendario (sistema nuevo de Google): {len(etiquetas)}", file=out)
-    for etiqueta in etiquetas:
-        nombre = f"  {etiqueta.nombre}" if etiqueta.nombre else ""
-        print(f"  {etiqueta.id}  {etiqueta.fondo}{nombre}", file=out)
-
     ahora = datetime.now(config.zona_horaria)
     semanas = config.semanas_libre_adelante
     eventos = cliente.listar_eventos(ahora, ahora + timedelta(weeks=semanas))
     print(f"\nColores usados en los próximos eventos ({semanas} semanas, {len(eventos)} eventos):", file=out)
-    conteo = Counter(_clave_color(ev) for ev in eventos)
-    for clave, cantidad in sorted(conteo.items()):
-        print(f"  {clave}: {cantidad}", file=out)
-
-    con_etiqueta = sum(1 for ev in eventos if ev.etiqueta_id)
-    if con_etiqueta:
+    grupos: dict[str | None, list[EventoCalendar]] = {}
+    for evento in eventos:
+        grupos.setdefault(evento.color, []).append(evento)
+    duenas = {emp.color_id: emp.nombre for emp in config.empleadas}
+    sin_duena = 0
+    for color, del_color in sorted(grupos.items(), key=lambda par: (-len(par[1]), par[0] or "")):
+        ejemplo = del_color[0]
+        cuando = f"{DIAS_CORTOS[ejemplo.inicio.weekday()]} {ejemplo.inicio:%d/%m %H:%M}"
+        if color is None:
+            duena = ""
+        elif color in duenas:
+            duena = f"  -> {duenas[color]}"
+        else:
+            duena = "  -> sin empleada asignada"
+            sin_duena += 1
         print(
-            f"\nATENCIÓN: {con_etiqueta} eventos usan etiquetas de color (sistema nuevo de Google). "
-            "El sistema todavía identifica a las empleadas por colorId: hay que adaptarlo antes "
-            "de seguir con la Etapa 3.",
+            f"  {_describir_color(color, paleta, etiquetas, muestra)}: {len(del_color)} eventos, "
+            f"ej. '{ejemplo.titulo or '(sin título)'}' {cuando}{duena}",
+            file=out,
+        )
+
+    if sin_duena:
+        print(
+            "\nPara asignarle a cada empleada su color, usá el comienzo de la etiqueta que aparece arriba:\n"
+            "  python -m turnos.cli_google asignar-color NOMBRE COLOR\n"
+            "  (por ejemplo: python -m turnos.cli_google asignar-color EmpleadaUno 6e39f010)",
             file=out,
         )
     if fuera:
         print(
-            "\nATENCIÓN: hay empleadas con un color que Google no tiene en la paleta. "
-            "Corregí 'color_id' en config.json.",
+            "\nATENCIÓN: hay empleadas con un color que no existe en este calendario. "
+            "Corregilo con 'asignar-color'.",
             file=out,
         )
     return 0
 
 
+def _comando_asignar_color(
+    cliente: ClienteCalendar,
+    config: ConfigSistema,
+    ruta_config: Path,
+    nombre: str,
+    color: str,
+    out: TextIO,
+) -> int:
+    clave = normalizar_texto_busqueda(nombre)
+    empleada = next((e for e in config.empleadas if normalizar_texto_busqueda(e.nombre) == clave), None)
+    if empleada is None:
+        nombres = ", ".join(e.nombre for e in config.empleadas)
+        print(f"ERROR: no hay ninguna empleada '{nombre}' en config.json. Las empleadas son: {nombres}.", file=sys.stderr)
+        return 1
+
+    paleta = cliente.obtener_paleta_colores()
+    lista_etiquetas = cliente.obtener_etiquetas_color() if config.calendario_id else []
+    try:
+        color_final = resolver_color(color, paleta, lista_etiquetas)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    otra = next((e for e in config.empleadas if e.color_id == color_final and e.id != empleada.id), None)
+    if otra is not None:
+        print(
+            f"ERROR: ese color ya lo tiene {otra.nombre}. Cada empleada tiene que tener un color distinto.",
+            file=sys.stderr,
+        )
+        return 1
+
+    empleadas = tuple(replace(e, color_id=color_final) if e.id == empleada.id else e for e in config.empleadas)
+    guardar_config(replace(config, empleadas=empleadas), ruta_config)
+    etiquetas = {etiqueta.id: etiqueta for etiqueta in lista_etiquetas}
+    descripcion = _describir_color(color_final, paleta, etiquetas, _crear_muestra(out))
+    print(f"Listo: {empleada.nombre} ahora tiene {descripcion}.", file=out)
+    return 0
+
+
 def _describir_interpretacion(evento: EventoCalendar, config: ConfigSistema) -> str:
-    resultado = interpretar_evento_calendar(evento.titulo, evento.color_id, config.empleadas, clientas=())
+    resultado = interpretar_evento_calendar(evento.titulo, evento.color, config.empleadas, clientas=())
     empleada = resultado.empleada.nombre if resultado.empleada else None
     if resultado.tipo == TipoEventoCalendar.LIBRE:
         return f"LIBRE de {empleada}" if empleada else "LIBRE (sin empleada identificada)"
@@ -182,9 +293,8 @@ def _describir_interpretacion(evento: EventoCalendar, config: ConfigSistema) -> 
     if resultado.servicio:
         partes.append(f"servicio: {resultado.servicio}")
     if resultado.requiere_normalizar_calendar and resultado.titulo_normalizado:
-        partes.append(
-            f"se normalizaría a '{resultado.titulo_normalizado}' (color {resultado.color_id_esperado})"
-        )
+        color_esperado = _texto_color(resultado.color_id_esperado)
+        partes.append(f"se normalizaría a '{resultado.titulo_normalizado}' ({color_esperado})")
     # Sin lista de clientas todavía, todos los nombres saldrían como desconocidos.
     motivos = [m.value for m in resultado.motivos_verificacion if m != MotivoVerificacion.NOMBRE_DESCONOCIDO]
     if motivos:
@@ -207,7 +317,7 @@ def _comando_eventos(cliente: ClienteCalendar, config: ConfigSistema, dias: int,
             print(f"\n{DIAS_CORTOS[fecha.weekday()]} {fecha:%d/%m}", file=out)
             dia_actual = fecha
         horario = "todo el día" if evento.todo_el_dia else f"{evento.inicio:%H:%M}-{evento.fin:%H:%M}"
-        extras = [_clave_color(evento)]
+        extras = [_texto_color(evento.color)]
         if evento.es_de_serie:
             extras.append("serie")
         if evento.tipo_evento != "default":
@@ -260,7 +370,8 @@ def _comando_prueba(
     print(f"Probando el calendario {config.calendario_id}:", file=out)
     try:
         paleta = cliente.obtener_paleta_colores()
-        _paso_ok(out, "Leer la paleta de colores", f"{len(paleta)} colores")
+        etiquetas = cliente.obtener_etiquetas_color()
+        _paso_ok(out, "Leer los colores", f"{len(paleta)} de la paleta clásica y {len(etiquetas)} etiquetas")
 
         evento = cliente.crear_evento(TITULO_PRUEBA, inicio, fin, descripcion="Prueba de la Etapa 2.")
         creados.append(evento.id)
@@ -282,7 +393,7 @@ def _comando_prueba(
         )
         if editado.titulo != titulo_editado or (color is not None and editado.color_id != color):
             raise _PruebaFallida("La edición de título y color no quedó aplicada.")
-        _paso_ok(out, "Editar título y color", f"color {editado.color_id}")
+        _paso_ok(out, "Editar título y color clásico", f"color {editado.color_id}")
 
         try:
             cliente.actualizar_evento(
@@ -295,6 +406,23 @@ def _comando_prueba(
                 "Google aceptó una edición con una versión vieja del evento: la protección "
                 "contra pisar cambios ajenos (etag) no está funcionando."
             )
+
+        if etiquetas:
+            ids_etiquetas = {e.id for e in etiquetas}
+            etiqueta = next(
+                (emp.color_id for emp in config.empleadas if emp.color_id in ids_etiquetas), etiquetas[0].id
+            )
+            con_etiqueta = cliente.actualizar_evento(evento.id, color_id=etiqueta)
+            if con_etiqueta.etiqueta_id != etiqueta:
+                raise _PruebaFallida("Google no guardó la etiqueta de color en el evento.")
+            _paso_ok(out, "Poner color con etiqueta", _texto_color(etiqueta))
+
+            solo_titulo = cliente.actualizar_evento(evento.id, titulo="PRUEBA con etiqueta (se borra sola)")
+            if solo_titulo.etiqueta_id != etiqueta:
+                raise _PruebaFallida(
+                    "Al cambiar solo el título, Google le quitó la etiqueta de color al evento."
+                )
+            _paso_ok(out, "Cambiar el título sin perder la etiqueta")
 
         dia = cliente.crear_evento_dia_completo("PRUEBA día completo (se borra sola)", manana, manana)
         creados.append(dia.id)
@@ -338,7 +466,17 @@ def _crear_parser() -> argparse.ArgumentParser:
     sub.add_parser("login", parents=[comun], help="Iniciar sesión con Google (abre el navegador).")
     sub.add_parser("logout", parents=[comun], help="Cerrar la sesión y borrar el token local.")
     sub.add_parser("calendarios", parents=[comun], help="Ver los calendarios de la cuenta y sus IDs.")
-    sub.add_parser("colores", parents=[comun], help="Ver la paleta de Google y los colores de las empleadas.")
+    colores = sub.add_parser(
+        "colores", parents=[comun], help="Ver los colores de Google, de las empleadas y de los próximos eventos."
+    )
+    colores.add_argument("--todos", action="store_true", help="Listar todos los colores y etiquetas disponibles.")
+    asignar = sub.add_parser("asignar-color", parents=[comun], help="Asignarle un color de Google a una empleada.")
+    asignar.add_argument("empleada", help="Nombre de la empleada, como figura en config.json.")
+    asignar.add_argument(
+        "color",
+        help="Comienzo del ID de la etiqueta (ej. 6e39f010), color en hexadecimal entre comillas "
+        "(ej. '#7986cb') o colorId clásico (1 a 11).",
+    )
     eventos = sub.add_parser("eventos", parents=[comun], help="Ver los próximos eventos interpretados.")
     eventos.add_argument("--dias", type=int, default=7, help="Cuántos días mirar (por defecto 7).")
     prueba = sub.add_parser("prueba", parents=[comun], help="Crear, editar y borrar eventos de prueba.")
@@ -376,7 +514,9 @@ def main(
         if args.comando == "calendarios":
             return _comando_calendarios(cliente, config, out)
         if args.comando == "colores":
-            return _comando_colores(cliente, config, out)
+            return _comando_colores(cliente, config, args.todos, out)
+        if args.comando == "asignar-color":
+            return _comando_asignar_color(cliente, config, ruta_config, args.empleada, args.color, out)
         if args.comando == "eventos":
             return _comando_eventos(cliente, config, args.dias, out)
         return _comando_prueba(cliente, config, args.si, confirmar, out)

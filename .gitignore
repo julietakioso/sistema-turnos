@@ -9,6 +9,8 @@ __pycache__/
 
 # Configuración real, secretos y credenciales (RNF1 / RNF2)
 config.json
+config*.json
+!config.example.json
 credenciales/
 secrets/
 *.credentials.json

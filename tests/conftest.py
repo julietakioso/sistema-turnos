@@ -216,6 +216,11 @@ class ServicioCalendarFalso:
         cuerpo = copy.deepcopy(kw["body"])
         if cuerpo["id"] in self.eventos:
             raise _error_http(409, "duplicate", "The requested identifier already exists.")
+        # Como Google: con eventLabelVersion=1 se ignora colorId; sin él, se ignora eventLabelId.
+        if kw.get("eventLabelVersion") == 1:
+            cuerpo.pop("colorId", None)
+        else:
+            cuerpo.pop("eventLabelId", None)
         cuerpo.update(kind="calendar#event", status="confirmed")
         self._sellar(cuerpo)
         self.eventos[cuerpo["id"]] = cuerpo
@@ -231,7 +236,18 @@ class ServicioCalendarFalso:
     def _parchear(self, kw: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
         evento = self._buscar(kw)
         self._chequear_borrado_y_etag(evento, headers)
-        evento.update(copy.deepcopy(kw["body"]))
+        cambios = copy.deepcopy(kw["body"])
+        if kw.get("eventLabelVersion") == 1:
+            # Según la documentación, con la versión 1 no mandar la etiqueta la quita.
+            cambios.pop("colorId", None)
+            etiqueta = cambios.pop("eventLabelId", "")
+            if etiqueta:
+                evento["eventLabelId"] = etiqueta
+            else:
+                evento.pop("eventLabelId", None)
+        else:
+            cambios.pop("eventLabelId", None)  # Con la versión 0 la etiqueta no se toca
+        evento.update(cambios)
         self._sellar(evento)
         return copy.deepcopy(evento)
 
