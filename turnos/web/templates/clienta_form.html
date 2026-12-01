@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block titulo %}{{ 'Editar clienta' if clienta else 'Nueva clienta' }} · Sistema de turnos{% endblock %}
+{% block contenido %}
+<a href="{{ url_for('lista_clientas') }}" class="volver">‹ Volver a Clientas</a>
+<h1>{{ 'Editar clienta' if clienta else 'Nueva clienta' }}</h1>
+
+{% if errores %}<div class="mensaje error" role="alert">Revisá los datos marcados.</div>{% endif %}
+
+{% set foco = 'nombre' if errores.nombre else ('apellido' if errores.apellido else ('telefono' if errores.telefono else ('nombre' if not clienta else ''))) %}
+<form method="post" class="tarjeta formulario" novalidate>
+  <input type="hidden" name="csrf" value="{{ token_csrf }}">
+
+  <div class="fila-campos">
+    <div class="campo{% if errores.nombre %} con-error{% endif %}">
+      <label for="nombre">Nombre</label>
+      <input id="nombre" name="nombre" value="{{ datos.nombre }}" autocomplete="off" required{% if foco == 'nombre' %} autofocus{% endif %}{% if errores.nombre %} aria-invalid="true" aria-describedby="error-nombre"{% endif %}>
+      {% if errores.nombre %}<p class="error-campo" id="error-nombre">{{ errores.nombre }}</p>{% endif %}
+    </div>
+    <div class="campo{% if errores.apellido %} con-error{% endif %}">
+      <label for="apellido">Apellido</label>
+      <input id="apellido" name="apellido" value="{{ datos.apellido }}" autocomplete="off" required{% if foco == 'apellido' %} autofocus{% endif %}{% if errores.apellido %} aria-invalid="true" aria-describedby="error-apellido"{% endif %}>
+      {% if errores.apellido %}<p class="error-campo" id="error-apellido">{{ errores.apellido }}</p>{% endif %}
+    </div>
+  </div>
+
+  <div class="campo{% if errores.telefono %} con-error{% endif %}">
+    <label for="telefono">Teléfono <span class="opcional">(opcional)</span></label>
+    <div class="telefono-grupo">
+      <select id="pais" name="pais" aria-label="País del teléfono">
+        {% for region, nombre in paises %}
+          <option value="{{ region }}" data-prefijo="{{ prefijos[region] }}"{% if region == datos.pais %} selected{% endif %}>{{ nombre }}</option>
+        {% endfor %}
+      </select>
+      <div class="telefono-numero">
+        <span class="prefijo" id="prefijo">{{ prefijos[datos.pais] }}</span>
+        <input id="telefono" name="telefono" type="tel" inputmode="tel" value="{{ datos.telefono }}" placeholder="11 2233-4455" autocomplete="off"{% if foco == 'telefono' %} autofocus{% endif %}{% if errores.telefono %} aria-invalid="true" aria-describedby="error-telefono"{% endif %}>
+      </div>
+    </div>
+    {% if errores.telefono %}
+      <p class="error-campo" id="error-telefono">{{ errores.telefono }}{% if duplicada %} <a href="{{ url_for('editar_clienta', clienta_id=duplicada.id) }}">Ver a {{ duplicada.nombre_completo }}</a>{% endif %}</p>
+    {% else %}
+      <p class="ayuda">Característica y número, por ejemplo 11&nbsp;2233-4455. Si no tiene, dejalo vacío.</p>
+    {% endif %}
+  </div>
+
+  <div class="acciones">
+    <button type="submit" class="boton">{{ 'Guardar cambios' if clienta else 'Agregar clienta' }}</button>
+    <a href="{{ url_for('lista_clientas') }}" class="boton-secundario">Cancelar</a>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='formulario.js') }}"></script>{% endblock %}

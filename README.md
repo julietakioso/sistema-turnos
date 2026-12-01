@@ -35,9 +35,17 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
 
 > **Punto abierto (modo Producción de Google, RNF3):** para pasar la app de **Prueba** a **En producción**, Google ahora exige en la página de marca (*Branding*) una URL de página principal y una URL de política de privacidad válidas (públicas, de un dominio autorizado). En modo Prueba la sesión vence cada 7 días: sirve para el calendario de prueba, pero no para la PC del local. Opciones a decidir antes de la Etapa 7: (1) publicar con dos páginas simples en GitHub Pages desde un repositorio público aparte (el de este proyecto es privado), o (2) usar una cuenta de servicio de Google con el calendario y la hoja compartidos con ella, que no requiere iniciar sesión ni publicar la app (cambia RNF3).
 
+### En curso
+- [ ] **Etapa 4 — Pantalla web:** la pestaña **Clientas** ya funciona (01/12/2026). Ver [Pantalla web](#pantalla-web-clientas).
+  - `turnos/base_datos.py`: base local SQLite en modo WAL (`datos/turnos.db`, ignorada por Git) con la tabla `clientas`.
+  - `turnos/clientas.py`: alta, edición y búsqueda (sin tildes ni mayúsculas, nombre y apellido en cualquier orden o al menos 3 dígitos del teléfono), teléfono validado con `phonenumbers` y único entre clientas, aviso de homónimas y limpieza de nombres (espacios de más; si vienen todo en minúscula o en mayúscula, se capitalizan).
+  - `turnos/web/`: app Flask solo en `127.0.0.1`, con la contraseña `password_local` (RNF5) y protección de formularios. Tiene las pestañas del diseño (por ahora solo Clientas está activa), la lista alfabética con buscador en vivo y el formulario de alta y edición con selector de país y prefijo `+54 9`.
+  - `tests/`: 45 pruebas nuevas (224 en total).
+  - Falta de la Etapa 4: Agenda, Recordatorios, Nosotras, el panel de verificación y la tabla `VERIFICACIONES`.
+
 ### Pendiente de implementar
 - [ ] **Etapa 3:** Base local **SQLite** (modo WAL) + proceso único de sincronización rápida cada **15 segundos** (configurable, con backoff ante errores de red/cuota e inmediata tras cada cambio local) + detección de turnos superpuestos cargados desde el celular (van a verificación como un solo pendiente) + prueba de migración única de series `LIBRE` repetidas (independizando primero turnos futuros sobreescritos antes de cortar la serie).
-- [ ] **Etapa 4:** Pantalla web en Flask + gestión local de clientas, teléfonos y verificaciones (respetando el diseño validado abajo).
+- [ ] **Etapa 4 (resto):** Agenda, Recordatorios, Nosotras y verificaciones en la pantalla web (respetando el diseño validado abajo).
 - [ ] **Etapa 5:** Importación histórica automática de clientas en el primer arranque y actualización a demanda en un solo sentido (`Sistema → Google Sheets`).
 - [ ] **Etapa 6:** Recordatorios por WhatsApp del día siguiente (un mensaje por clienta y día con el horario del 1° turno, aviso si falta teléfono, reseteo al reprogramar o cambiar de clienta).
 - [ ] **Etapa 7:** Paso seguro al local (primero unos días en `modo_solo_lectura: true`, luego fijar `fecha_implementacion`, migrar y habilitar escritura).
@@ -85,6 +93,20 @@ pytest -v
 ```
 
 > Copiá `config.example.json` a `config.json` (ignorado por Git). Las credenciales de Google van en `credenciales/` (también ignorada por Git): ver la sección siguiente.
+
+---
+
+## Pantalla web (Clientas)
+
+```bash
+python -m turnos.web
+```
+
+Después abrí http://127.0.0.1:5000 en el navegador y entrá con la contraseña de `"password_local"` en `config.json`.
+
+- La base se crea sola en `datos/turnos.db`, junto a `config.json`. La carpeta `datos/` está en el `.gitignore` porque guarda datos reales de clientas (RNF1).
+- Para usar otro puerto: `python -m turnos.web --puerto 5050`.
+- El aviso de Flask "This is a development server" es esperable: la pantalla solo se usa en esta PC.
 
 ---
 
