@@ -6,3 +6,5 @@ google-auth>=2.23,<3
 google-auth-oauthlib>=1.1,<2
 google-auth-httplib2>=0.2,<1
 requests>=2.31,<3
+# Etapa 4: pantalla web local
+Flask>=3.0,<4

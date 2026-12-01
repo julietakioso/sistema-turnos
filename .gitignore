@@ -24,6 +24,7 @@ token.json
 *.key
 
 # Bases de datos, copias de seguridad, logs y exportaciones (RNF1 / RNF2)
+datos/
 *.db
 *.db-shm
 *.db-wal

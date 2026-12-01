@@ -1,0 +1,254 @@
+"""Pruebas de la pantalla web de Clientas con el cliente de pruebas de Flask."""
+
+import re
+
+import pytest
+
+from turnos.config import cargar_config_desde_dict
+from turnos.web import crear_app
+from turnos.web.__main__ import main as main_web
+
+CONTRASENA = "clave-del-local"
+
+
+def _config(password: str = CONTRASENA):
+    return cargar_config_desde_dict(
+        {
+            "zona_horaria": "America/Argentina/Buenos_Aires",
+            "fecha_implementacion": "2026-12-01",
+            "password_local": password,
+            "empleadas": [
+                {
+                    "id": 1,
+                    "nombre": "Elena",
+                    "color_id": "1",
+                    "bloque_habitual_min": 90,
+                    "horarios_por_dia": {"martes": {"inicio": "15:00", "fin": "19:30"}},
+                }
+            ],
+        }
+    )
+
+
+@pytest.fixture
+def app(tmp_path):
+    aplicacion = crear_app(_config(), tmp_path / "datos" / "turnos.db", clave_secreta="pruebas")
+    aplicacion.config["TESTING"] = True
+    return aplicacion
+
+
+@pytest.fixture
+def navegador(app):
+    return app.test_client()
+
+
+def _csrf(navegador) -> str:
+    with navegador.session_transaction() as sesion:
+        return sesion["csrf"]
+
+
+def _ingresar(navegador) -> None:
+    navegador.get("/ingresar")
+    respuesta = navegador.post("/ingresar", data={"password": CONTRASENA, "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302
+
+
+def _agregar(navegador, **campos):
+    datos = {"nombre": "", "apellido": "", "telefono": "", "pais": "AR", **campos, "csrf": _csrf(navegador)}
+    return navegador.post("/clientas/nueva", data=datos)
+
+
+@pytest.fixture
+def ingresada(navegador):
+    _ingresar(navegador)
+    return navegador
+
+
+# --- Ingreso -----------------------------------------------------------------------------
+
+
+def test_sin_ingresar_lleva_a_la_contrasena(navegador) -> None:
+    respuesta = navegador.get("/clientas")
+    assert respuesta.status_code == 302
+    assert respuesta.headers["Location"].endswith("/ingresar?siguiente=/clientas")
+
+
+def test_contrasena_incorrecta(navegador) -> None:
+    navegador.get("/ingresar")
+    respuesta = navegador.post("/ingresar", data={"password": "otra", "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 401
+    assert "Contraseña incorrecta" in respuesta.get_data(as_text=True)
+
+
+def test_ingresar_vuelve_a_la_pagina_pedida_pero_no_a_otro_sitio(navegador) -> None:
+    navegador.get("/ingresar")
+    respuesta = navegador.post(
+        "/ingresar?siguiente=//sitio-malo.com", data={"password": CONTRASENA, "csrf": _csrf(navegador)}
+    )
+    assert respuesta.headers["Location"] == "/clientas"
+    navegador.post("/salir", data={"csrf": _csrf(navegador)})
+    navegador.get("/ingresar")
+    respuesta = navegador.post(
+        "/ingresar?siguiente=/clientas/nueva", data={"password": CONTRASENA, "csrf": _csrf(navegador)}
+    )
+    assert respuesta.headers["Location"] == "/clientas/nueva"
+
+
+def test_formulario_sin_token_se_rechaza(ingresada) -> None:
+    respuesta = ingresada.post("/clientas/nueva", data={"nombre": "Ana", "apellido": "Ruiz"})
+    assert respuesta.status_code == 400
+
+
+def test_salir(ingresada) -> None:
+    ingresada.post("/salir", data={"csrf": _csrf(ingresada)})
+    assert ingresada.get("/clientas").status_code == 302
+
+
+def test_sin_contrasena_configurada_no_arranca(tmp_path) -> None:
+    with pytest.raises(ValueError, match="password_local"):
+        crear_app(_config(password=" "), tmp_path / "turnos.db")
+
+
+# --- Lista ---------------------------------------------------------------------------------
+
+
+def test_lista_vacia(ingresada) -> None:
+    html = ingresada.get("/clientas").get_data(as_text=True)
+    assert "Todavía no hay clientas cargadas" in html
+    assert 'aria-current="page">Clientas' in html
+
+
+def test_agregar_clienta_y_verla_en_la_lista(ingresada) -> None:
+    respuesta = _agregar(ingresada, nombre="maría", apellido="pérez", telefono="11 2233-4455")
+    assert respuesta.status_code == 302
+    assert respuesta.headers["Location"] == "/clientas?resaltar=1#clienta-1"
+
+    html = ingresada.get("/clientas?resaltar=1").get_data(as_text=True)
+    assert "Se agregó a María Pérez." in html
+    assert "+54 9 11 2233-4455" in html
+    assert 'class="fila resaltada"' in html
+    assert 'data-busqueda="maria perez"' in html
+
+
+def test_lista_en_orden_alfabetico_y_buscador(ingresada) -> None:
+    for nombre, apellido in [("Óscar", "Ibáñez"), ("Ana", "Ruiz"), ("Beatriz", "Acosta")]:
+        _agregar(ingresada, nombre=nombre, apellido=apellido)
+    html = ingresada.get("/clientas").get_data(as_text=True)
+    assert re.findall(r'<span class="nombre">([^<]+)</span>', html) == ["Ana Ruiz", "Beatriz Acosta", "Óscar Ibáñez"]
+    assert "Sin teléfono" in html
+
+    filtrada = ingresada.get("/clientas?q=ibanez").get_data(as_text=True)
+    assert re.findall(r'<span class="nombre">([^<]+)</span>', filtrada) == ["Óscar Ibáñez"]
+    sin_resultados = ingresada.get("/clientas?q=zzz").get_data(as_text=True)
+    assert "No hay clientas que coincidan" in sin_resultados
+
+
+# --- Alta y edición --------------------------------------------------------------------------
+
+
+def test_formulario_nuevo_trae_argentina_con_prefijo(ingresada) -> None:
+    html = ingresada.get("/clientas/nueva").get_data(as_text=True)
+    assert '<option value="AR" data-prefijo="+54 9" selected>Argentina</option>' in html
+    assert '<span class="prefijo" id="prefijo">+54 9</span>' in html
+
+
+def test_errores_quedan_marcados_y_se_conserva_lo_escrito(ingresada) -> None:
+    respuesta = _agregar(ingresada, nombre="Ana", apellido="", telefono="123")
+    html = respuesta.get_data(as_text=True)
+    assert respuesta.status_code == 422
+    assert "Falta el apellido." in html
+    assert "no es válido para el país elegido" in html
+    assert 'value="Ana"' in html
+    assert 'value="123"' in html
+
+
+def test_telefono_repetido_muestra_de_quien_es(ingresada) -> None:
+    _agregar(ingresada, nombre="Ana", apellido="Ruiz", telefono="11 2233 4455")
+    respuesta = _agregar(ingresada, nombre="Lucía", apellido="Gómez", telefono="011 15 2233-4455")
+    html = respuesta.get_data(as_text=True)
+    assert respuesta.status_code == 422
+    assert "Ese teléfono ya es de Ana Ruiz." in html
+    assert '<a href="/clientas/1/editar">Ver a Ana Ruiz</a>' in html
+
+
+def test_editar_trae_los_datos_y_guarda(ingresada) -> None:
+    _agregar(ingresada, nombre="Sofía", apellido="Díaz", telefono="94 123 456", pais="UY")
+    html = ingresada.get("/clientas/1/editar").get_data(as_text=True)
+    assert 'value="Sofía"' in html
+    assert 'value="94 123 456"' in html
+    assert '<option value="UY" data-prefijo="+598" selected>Uruguay</option>' in html
+    assert "Guardar cambios" in html
+
+    respuesta = ingresada.post(
+        "/clientas/1/editar",
+        data={"nombre": "Sofía", "apellido": "Díaz Rey", "telefono": "11 5555 6666", "pais": "AR", "csrf": _csrf(ingresada)},
+    )
+    assert respuesta.status_code == 302
+    lista = ingresada.get("/clientas").get_data(as_text=True)
+    assert "Se guardaron los cambios de Sofía Díaz Rey." in lista
+    assert "+54 9 11 5555-6666" in lista
+
+
+def test_editar_clienta_inexistente(ingresada) -> None:
+    assert ingresada.get("/clientas/99/editar").status_code == 404
+
+
+def test_homonima_avisa_sin_frenar(ingresada) -> None:
+    _agregar(ingresada, nombre="María", apellido="Pérez")
+    respuesta = _agregar(ingresada, nombre="maria", apellido="perez", telefono="11 2233 4455")
+    assert respuesta.status_code == 302
+    html = ingresada.get("/clientas").get_data(as_text=True)
+    assert "ya hay otra clienta que se llama Maria Perez" in html
+
+
+def test_pais_desconocido_se_toma_como_argentina(ingresada) -> None:
+    respuesta = _agregar(ingresada, nombre="Ana", apellido="Ruiz", telefono="11 2233 4455", pais="ZZ")
+    assert respuesta.status_code == 302
+    assert "+54 9 11 2233-4455" in ingresada.get("/clientas").get_data(as_text=True)
+
+
+# --- Arranque ------------------------------------------------------------------------------
+
+
+def test_arranque_sin_config_explica_que_hacer(tmp_path, capsys) -> None:
+    assert main_web(["--config", str(tmp_path / "config.json")]) == 1
+    assert "config.example.json" in capsys.readouterr().err
+
+
+def test_arranque_con_config_levanta_en_localhost(tmp_path, monkeypatch, capsys) -> None:
+    import json
+
+    ruta = tmp_path / "config.json"
+    ruta.write_text(
+        json.dumps(
+            {
+                "zona_horaria": "America/Argentina/Buenos_Aires",
+                "fecha_implementacion": "2026-12-01",
+                "password_local": CONTRASENA,
+                "empleadas": [
+                    {
+                        "id": 1,
+                        "nombre": "Elena",
+                        "color_id": "1",
+                        "bloque_habitual_min": 90,
+                        "horarios_por_dia": {"martes": {"inicio": "15:00", "fin": "19:30"}},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    llamadas = []
+    monkeypatch.setattr("flask.Flask.run", lambda self, **kw: llamadas.append(kw))
+    assert main_web(["--config", str(ruta), "--puerto", "5050"]) == 0
+    assert llamadas == [{"host": "127.0.0.1", "port": 5050, "debug": False}]
+    assert (tmp_path / "datos" / "turnos.db").exists()
+    assert (tmp_path / "datos" / ".clave_sesion").exists()
+    assert "http://127.0.0.1:5050" in capsys.readouterr().out
+
+
+def test_el_foco_va_al_primer_campo_con_error(ingresada) -> None:
+    html = _agregar(ingresada, nombre="Ana", apellido="", telefono="").get_data(as_text=True)
+    assert re.search(r'id="apellido"[^>]*autofocus', html)
+    assert not re.search(r'id="nombre"[^>]*autofocus', html)
+    assert re.search(r'id="nombre"[^>]*autofocus', ingresada.get("/clientas/nueva").get_data(as_text=True))

@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block titulo %}Clientas · Sistema de turnos{% endblock %}
+{% block contenido %}
+<div class="encabezado">
+  <h1>Clientas</h1>
+  <a class="boton" href="{{ url_for('nueva_clienta') }}">+ Nueva clienta</a>
+</div>
+
+<form class="buscador" method="get" action="{{ url_for('lista_clientas') }}" role="search">
+  <label for="q" class="visualmente-oculto">Buscar clienta</label>
+  <input id="q" name="q" type="search" value="{{ busqueda }}" placeholder="Nombre, apellido o teléfono" autocomplete="off" autofocus>
+</form>
+
+{% if clientas %}
+<ul class="lista-clientas" id="lista-clientas">
+  {% for c in clientas %}
+  <li id="clienta-{{ c.id }}" class="fila{% if c.id == resaltar %} resaltada{% endif %}" data-busqueda="{{ normalizar(c.nombre ~ ' ' ~ c.apellido) }}" data-telefono="{{ c.telefono or '' }}">
+    <a href="{{ url_for('editar_clienta', clienta_id=c.id) }}" class="fila-enlace">
+      <span class="nombre">{{ c.nombre }} {{ c.apellido }}</span>
+      {% if c.telefono %}
+        <span class="telefono">{{ telefono_visual(c.telefono) }}</span>
+      {% else %}
+        <span class="telefono sin-telefono">Sin teléfono</span>
+      {% endif %}
+      <span class="editar" aria-hidden="true">Editar ›</span>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+<p class="vacio" id="sin-resultados" hidden>No hay clientas que coincidan con la búsqueda.</p>
+{% elif busqueda %}
+<p class="vacio">No hay clientas que coincidan con “{{ busqueda }}”. <a href="{{ url_for('lista_clientas') }}">Ver todas</a></p>
+{% else %}
+<p class="vacio">Todavía no hay clientas cargadas. Agregá la primera con “Nueva clienta”.</p>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='clientas.js') }}"></script>{% endblock %}

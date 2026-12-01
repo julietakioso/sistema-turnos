@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block titulo %}Sistema de turnos{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='estilos.css') }}">
+  <link rel="icon" href="data:,">
+</head>
+<body>
+  <header class="barra">
+    <span class="marca">Turnos</span>
+    {% if session.get('ingresada') %}
+    <nav class="pestanas" aria-label="Secciones">
+      {% for clave, nombre in pestanas %}
+        {% if clave == 'clientas' %}
+          <a href="{{ url_for('lista_clientas') }}" class="pestana{% if pestana_activa == clave %} activa{% endif %}"{% if pestana_activa == clave %} aria-current="page"{% endif %}>{{ nombre }}</a>
+        {% else %}
+          <span class="pestana deshabilitada" title="Próximamente">{{ nombre }}</span>
+        {% endif %}
+      {% endfor %}
+    </nav>
+    <form method="post" action="{{ url_for('salir') }}" class="salir">
+      <input type="hidden" name="csrf" value="{{ token_csrf }}">
+      <button type="submit" class="boton-texto">Salir</button>
+    </form>
+    {% endif %}
+  </header>
+
+  <main class="contenido">
+    {% with mensajes = get_flashed_messages(with_categories=true) %}
+      {% for categoria, mensaje in mensajes %}
+        <div class="mensaje {{ categoria }}" role="status">{{ mensaje }}</div>
+      {% endfor %}
+    {% endwith %}
+    {% block contenido %}{% endblock %}
+  </main>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

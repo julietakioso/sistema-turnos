@@ -185,6 +185,55 @@ def formatear_telefono_visual(telefono_normalizado: str | None) -> str | None:
     return phonenumbers.format_number(numero, PhoneNumberFormat.INTERNATIONAL)
 
 
+# Países del selector de teléfono de la pantalla (RF19). Argentina primero: es el caso habitual.
+PAISES_TELEFONO: tuple[tuple[str, str], ...] = (
+    ("AR", "Argentina"),
+    ("UY", "Uruguay"),
+    ("CL", "Chile"),
+    ("PY", "Paraguay"),
+    ("BO", "Bolivia"),
+    ("BR", "Brasil"),
+    ("PE", "Perú"),
+    ("CO", "Colombia"),
+    ("VE", "Venezuela"),
+    ("EC", "Ecuador"),
+    ("MX", "México"),
+    ("ES", "España"),
+    ("IT", "Italia"),
+    ("US", "Estados Unidos"),
+)
+_REGIONES_SELECTOR = {region for region, _ in PAISES_TELEFONO}
+
+
+def prefijo_telefono(pais: str) -> str:
+    """Prefijo que se muestra delante del número: '+54 9' en Argentina (WhatsApp), '+598' en Uruguay..."""
+    region = pais.strip().upper()
+    if region == "AR":
+        return "+54 9"
+    codigo = phonenumbers.country_code_for_region(region)
+    return f"+{codigo}" if codigo else ""
+
+
+def separar_telefono_para_formulario(telefono_normalizado: str | None) -> tuple[str, str]:
+    """Devuelve (país, número sin prefijo) para mostrar un teléfono guardado en el formulario.
+
+    Ej.: '5491122334455' -> ('AR', '11 2233-4455'). Si el número no encaja en el selector, se
+    devuelve completo con '+', que se interpreta bien sea cual sea el país elegido.
+    """
+    if not telefono_normalizado:
+        return "AR", ""
+    visual = formatear_telefono_visual(telefono_normalizado) or ""
+    try:
+        numero = phonenumbers.parse(f"+{telefono_normalizado.strip().lstrip('+')}", None)
+    except NumberParseException:
+        return "AR", visual
+    region = phonenumbers.region_code_for_number(numero) or "AR"
+    prefijo = f"{prefijo_telefono(region)} "
+    if region in _REGIONES_SELECTOR and visual.startswith(prefijo):
+        return region, visual[len(prefijo) :]
+    return "AR", visual
+
+
 def generar_link_whatsapp(telefono_normalizado: str, mensaje: str) -> str:
     """Construye el link de WhatsApp (`wa.me`) con mensaje preescrito (RF21)."""
     if not telefono_normalizado or not telefono_normalizado.isdigit():
