@@ -2,7 +2,7 @@
 
 Sistema interno en Python (Flask + SQLite) conectado a Google Calendar y Google Sheets para agendar turnos, mantener los bloques `LIBRE` y gestionar recordatorios por WhatsApp.
 
-La especificación completa y el modelo de datos están en [Requisitos_Sistema_de_Turnos_v1.3.md](Requisitos_Sistema_de_Turnos_v1.3.md).
+La especificación completa y el modelo de datos están en [Requisitos_Sistema_de_Turnos_v1.4.md](Requisitos_Sistema_de_Turnos_v1.4.md).
 
 ---
 
@@ -36,7 +36,7 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
 > **Punto abierto (modo Producción de Google, RNF3):** para pasar la app de **Prueba** a **En producción**, Google ahora exige en la página de marca (*Branding*) una URL de página principal y una URL de política de privacidad válidas (públicas, de un dominio autorizado). En modo Prueba la sesión vence cada 7 días: sirve para el calendario de prueba, pero no para la PC del local. Opciones a decidir antes de la Etapa 7: (1) publicar con dos páginas simples en GitHub Pages desde un repositorio público aparte (el de este proyecto es privado), o (2) usar una cuenta de servicio de Google con el calendario y la hoja compartidos con ella, que no requiere iniciar sesión ni publicar la app (cambia RNF3).
 
 ### Pendiente de implementar
-- [ ] **Etapa 3:** Base local **SQLite** (modo WAL) + proceso único de sincronización rápida cada **15 segundos** (configurable, con backoff ante errores de red/cuota e inmediata tras cada cambio local) + prueba de migración única de series `LIBRE` repetidas (independizando primero turnos futuros sobreescritos antes de cortar la serie).
+- [ ] **Etapa 3:** Base local **SQLite** (modo WAL) + proceso único de sincronización rápida cada **15 segundos** (configurable, con backoff ante errores de red/cuota e inmediata tras cada cambio local) + detección de turnos superpuestos cargados desde el celular (van a verificación como un solo pendiente) + prueba de migración única de series `LIBRE` repetidas (independizando primero turnos futuros sobreescritos antes de cortar la serie).
 - [ ] **Etapa 4:** Pantalla web en Flask + gestión local de clientas, teléfonos y verificaciones (respetando el diseño validado abajo).
 - [ ] **Etapa 5:** Importación histórica automática de clientas en el primer arranque y actualización a demanda en un solo sentido (`Sistema → Google Sheets`).
 - [ ] **Etapa 6:** Recordatorios por WhatsApp del día siguiente (un mensaje por clienta y día con el horario del 1° turno, aviso si falta teléfono, reseteo al reprogramar o cambiar de clienta).
