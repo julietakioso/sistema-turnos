@@ -19,7 +19,7 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
 
 ### En curso
 - [ ] **Etapa 2 — Conexión con Google Calendar** (código y pruebas listos; falta probarla con el calendario de prueba real)
-  - `turnos/sesion_google.py`: inicio de sesión con Google (OAuth 2.0, cliente "App de escritorio" en modo Producción), token en `credenciales/token.json` que se renueva solo, aviso si faltan permisos, cierre de sesión con revocación y errores con mensajes claros (`SesionRequeridaError`, `SinConexionError`, `ErrorTemporalGoogleError`).
+  - `turnos/sesion_google.py`: inicio de sesión con Google (OAuth 2.0, cliente "App de escritorio"), token en `credenciales/token.json` que se renueva solo, aviso si faltan permisos, cierre de sesión con revocación y errores con mensajes claros (`SesionRequeridaError`, `SinConexionError`, `ErrorTemporalGoogleError`).
   - `turnos/calendario_google.py`: `ClienteCalendar` para listar (`singleEvents=true`, con paginación), leer, crear (con horario o de día completo), actualizar y borrar eventos en hora de Argentina; lee la paleta de colores (`colors.get`, sin límite fijo) y las etiquetas de color del calendario; respeta `modo_solo_lectura`.
     - **Sin duplicados:** cada evento nuevo lleva un ID generado por el sistema, así un reintento no crea el turno dos veces.
     - **Sin pisar cambios ajenos (RF12):** las ediciones y borrados pueden mandar el `etag` leído; si una empleada cambió el evento desde el celular en el medio, Google rechaza la escritura y el sistema recibe `EventoCambiadoError` con la versión actual.
@@ -29,9 +29,11 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - [ ] Crear el proyecto y el cliente OAuth en Google Cloud.
     - [ ] `login` y `calendarios` con la cuenta personal y el calendario de prueba.
     - [ ] `prueba` terminando en "Todo OK".
-    - [ ] `colores` para resolver el punto abierto de abajo.
+    - [ ] `colores` para resolver el primer punto abierto de abajo.
 
 > **Punto abierto (colores de Google, junio 2026):** Google pasó de 11 a 24 colores por defecto para eventos y sumó colores personalizados mediante *etiquetas* del calendario (campo `eventLabelId`, que según la documentación de la API reemplaza a `colorId`). La lógica actual identifica a cada empleada por `colorId`. `python -m turnos.cli_google colores` muestra cuántos colores devuelve `colors.get` y si los eventos usan etiquetas. Si aparecen eventos con etiqueta, hay que adaptar la identificación de empleadas antes de la Etapa 3. Conviene repetirlo en la Etapa 7 con el calendario del local.
+
+> **Punto abierto (modo Producción de Google, RNF3):** para pasar la app de **Prueba** a **En producción**, Google ahora exige en la página de marca (*Branding*) una URL de página principal y una URL de política de privacidad válidas (públicas, de un dominio autorizado). En modo Prueba la sesión vence cada 7 días: sirve para el calendario de prueba, pero no para la PC del local. Opciones a decidir antes de la Etapa 7: (1) publicar con dos páginas simples en GitHub Pages desde un repositorio público aparte (el de este proyecto es privado), o (2) usar una cuenta de servicio de Google con el calendario y la hoja compartidos con ella, que no requiere iniciar sesión ni publicar la app (cambia RNF3).
 
 ### Pendiente de implementar
 - [ ] **Etapa 3:** Base local **SQLite** (modo WAL) + proceso único de sincronización rápida cada **15 segundos** (configurable, con backoff ante errores de red/cuota e inmediata tras cada cambio local) + prueba de migración única de series `LIBRE` repetidas (independizando primero turnos futuros sobreescritos antes de cortar la serie).
@@ -95,7 +97,7 @@ Los nombres de los menús pueden variar un poco según el idioma de la consola.
 1. Entrá a [console.cloud.google.com](https://console.cloud.google.com) con tu cuenta personal y creá un proyecto (por ejemplo "Sistema de turnos").
 2. En **APIs y servicios → Biblioteca**, habilitá **Google Calendar API**. Ya que estás, habilitá también **Google Sheets API**, que se usa en la Etapa 5 (RNF3: las dos en el mismo proyecto).
 3. En **Menú → Google Auth platform → Branding**, tocá **Comenzar** (*Get started*): nombre de la app, mail de soporte y público **Externo** (*External*; con una cuenta @gmail no aparece "Interno").
-4. En **Google Auth platform → Público** (*Audience*), tocá **Publicar app** (*Publish app*) para pasarla a **En producción**. Así el token no vence cada 7 días (RNF3). No hace falta pedir la verificación de Google porque es para uso interno, con menos de 100 cuentas.
+4. En **Google Auth platform → Público** (*Audience*) → **Usuarios de prueba**, tocá **+ Add users** y agregá el Gmail del calendario de prueba. Mientras la app esté en **Prueba**, solo esas cuentas pueden iniciar sesión y la sesión vence a los 7 días: cuando pase, se vuelve a correr `login`. Para pasarla a **En producción** ver el segundo punto abierto de "Estado actual".
 5. En **Google Auth platform → Clientes** (*Clients*) → **Crear cliente**, elegí el tipo **App de escritorio** (*Desktop app*), descargá el JSON y guardalo como `credenciales/client_secret.json`.
 
 ### 2. Configuración

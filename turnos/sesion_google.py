@@ -1,9 +1,10 @@
 """Inicio de sesión con Google (OAuth 2.0) y manejo del token local (RNF3).
 
-Pensado para una app de escritorio con el cliente OAuth de Google Cloud en modo Producción:
-la primera vez se abre el navegador para elegir la cuenta y aceptar los permisos, el token
-queda guardado en ``credenciales/token.json`` (ignorado por Git) y después se renueva solo,
-sin volver a pedir permiso ni vencer cada 7 días.
+Pensado para una app de escritorio (cliente OAuth "App de escritorio" de Google Cloud): la
+primera vez se abre el navegador para elegir la cuenta y aceptar los permisos, el token queda
+guardado en ``credenciales/token.json`` (ignorado por Git) y después se renueva solo. Con la
+app en modo Producción no vence; en modo Prueba Google lo invalida a los 7 días y
+cargar_credenciales pide volver a iniciar sesión con un mensaje claro.
 """
 
 from __future__ import annotations
