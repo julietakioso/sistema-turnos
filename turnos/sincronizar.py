@@ -26,8 +26,12 @@ from turnos.sincronizacion import MAX_DETALLES, ResultadoSync
 FabricaCliente = Callable[[ConfigSistema, Path], Callable[[], ClienteCalendar]]
 
 
-def resumen(r: ResultadoSync, simular: bool) -> list[str]:
-    """Texto para la consola con lo que encontró y lo que hizo (o haría)."""
+def resumen(r: ResultadoSync, simular: bool, con_pendientes: bool = True) -> list[str]:
+    """Texto para la consola con lo que encontró y lo que hizo (o haría).
+
+    Con ``con_pendientes=False`` deja afuera lo que no se escribió y los avisos (en el modo
+    continuo se muestran aparte y solo cuando cambian, para no repetirlos cada 15 segundos).
+    """
     lineas = [f"Eventos leídos: {r.eventos_leidos}"]
     conteos = [
         ("Turnos nuevos", r.turnos_nuevos), ("LIBRE ocupados", r.libres_ocupados),
@@ -49,11 +53,12 @@ def resumen(r: ResultadoSync, simular: bool) -> list[str]:
 
     bloque("Lo que encontró", r.acciones)
     bloque("Pasa al panel de verificación", r.para_verificar)
-    for tipo, items in r.sin_escribir.items():
-        bloque(f"{tipo}{' (haría)' if simular else ' (sin escribir)'}", items)
-    for aviso in r.avisos:
-        lineas.append("")
-        lineas.append(f"AVISO: {aviso}")
+    if con_pendientes:
+        for tipo, items in r.sin_escribir.items():
+            bloque(f"{tipo}{' (haría)' if simular else ' (sin escribir)'}", items)
+        for aviso in r.avisos:
+            lineas.append("")
+            lineas.append(f"AVISO: {aviso}")
     if r.quedan_escrituras:
         lineas.append("")
         lineas.append("Quedan cambios para escribir: siguen en la pasada siguiente.")
@@ -91,12 +96,25 @@ def main(argv: Sequence[str] | None = None, *, fabrica: FabricaCliente = fabrica
     continuo = not (args.simular or args.una_vez)
     fallas: list[str] = []
 
+    anterior: dict[str, object] = {"primera": True, "pendientes": {}, "avisos": ()}
+
     def informar(r: ResultadoSync) -> None:
         hora = datetime.now(config.zona_horaria).strftime("%H:%M:%S")
         if continuo:
-            if r.acciones or r.para_verificar or r.escrituras or r.avisos:
+            # Solo lo nuevo: la primera pasada, cambios reales y avisos o pendientes que cambiaron.
+            lineas: list[str] = []
+            if anterior["primera"] or r.acciones or r.para_verificar or r.escrituras:
+                lineas += resumen(r, simular=False, con_pendientes=False)
+            pendientes = {tipo: len(items) for tipo, items in r.sin_escribir.items()}
+            if pendientes and pendientes != anterior["pendientes"]:
+                lineas.append("Sin escribir en el Calendar: "
+                              + ", ".join(f"{tipo.lower()} ({n})" for tipo, n in pendientes.items()))
+            if tuple(r.avisos) != anterior["avisos"]:
+                lineas += [f"AVISO: {aviso}" for aviso in r.avisos]
+            anterior.update(primera=False, pendientes=pendientes, avisos=tuple(r.avisos))
+            if lineas:
                 print(f"[{hora}]", file=out)
-                for linea in resumen(r, simular=False):
+                for linea in lineas:
                     print(f"  {linea}" if linea else "", file=out)
             return
         for linea in resumen(r, simular=args.simular):

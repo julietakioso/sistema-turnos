@@ -235,3 +235,35 @@ def test_consola_avisa_el_modo_solo_lectura(tmp_path, servicio_falso):
     main_sync(["--config", _escribir_config(tmp_path, modo_solo_lectura=True, semanas_libre_adelante=2), "--una-vez"],
               fabrica=lambda _c, _b: (lambda: cliente), salida=salida)
     assert "modo_solo_lectura" in salida.getvalue() and "(sin escribir)" in salida.getvalue()
+
+
+def test_consola_continua_muestra_solo_lo_nuevo(tmp_path, servicio_falso, monkeypatch):
+    """Andando sin parar no repite cada 15 s los mismos avisos ni la lista de lo que no escribe."""
+    manana = datetime.now(TZ).replace(hour=15, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    servicio_falso.agregar_evento(summary="LIBRE", colorId="4", recurringEventId="serie",
+                                  start={"dateTime": manana.isoformat()},
+                                  end={"dateTime": (manana + timedelta(minutes=90)).isoformat()})
+    cliente = ClienteCalendar(servicio_falso, "cal-prueba", TZ, solo_lectura=True)
+
+    class ProcesoDePrueba(ProcesoSync):
+        pasadas = 0
+
+        def _esperar(self, _repo, _segundos):
+            ProcesoDePrueba.pasadas += 1
+            if ProcesoDePrueba.pasadas == 2:  # entre la 2.ª y la 3.ª pasada llega un turno desde el celular
+                servicio_falso.agregar_evento(summary="Ana Ruiz", colorId="4",
+                                              start={"dateTime": (manana + timedelta(hours=2)).isoformat()},
+                                              end={"dateTime": (manana + timedelta(hours=3)).isoformat()})
+            if ProcesoDePrueba.pasadas == 4:
+                self.detener.set()
+
+    monkeypatch.setattr("turnos.sincronizar.ProcesoSync", ProcesoDePrueba)
+    salida = io.StringIO()
+    main_sync(["--config", _escribir_config(tmp_path, modo_solo_lectura=True, semanas_libre_adelante=2)],
+              fabrica=lambda _c, _b: (lambda: cliente), salida=salida)
+    texto = salida.getvalue()
+    assert ProcesoDePrueba.pasadas == 4
+    assert texto.count("AVISO: En el calendario hay LIBRE repetidos") == 1
+    assert texto.count("Eventos leídos") == 2 and "Turno nuevo: Ana Ruiz" in texto
+    assert texto.count("Sin escribir en el Calendar") == 1  # aparece cuando hay algo nuevo (normalizar el turno)
+    assert "- Lara: LIBRE" not in texto  # no lista uno por uno lo que no escribe
