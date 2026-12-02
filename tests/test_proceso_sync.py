@@ -1,0 +1,237 @@
+"""Proceso de sincronización (Etapa 3): uno solo, espera progresiva, aviso sin conexión y consola."""
+
+from __future__ import annotations
+
+import io
+import json
+from datetime import datetime, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from turnos.base_datos import conectar
+from turnos.calendario_google import ClienteCalendar
+from turnos.config import cargar_config_desde_dict
+from turnos.proceso_sync import (
+    AVISO_SESION,
+    AVISO_SIN_CONEXION,
+    CLAVE_ERROR,
+    CLAVE_PEDIDO,
+    CLAVE_TURNO,
+    CLAVE_ULTIMA,
+    ProcesoSync,
+    estado_actual,
+    pedir_sincronizacion,
+)
+from turnos.repositorio import Repositorio, a_texto
+from turnos.sesion_google import SesionRequeridaError, SinConexionError
+from turnos.sincronizar import main as main_sync
+from turnos.web import presentar_estado_sync
+
+TZ = ZoneInfo("America/Argentina/Buenos_Aires")
+INICIO = datetime(2026, 12, 1, 15, 30, tzinfo=TZ)
+
+CONFIG = {
+    "zona_horaria": "America/Argentina/Buenos_Aires",
+    "fecha_implementacion": "2026-12-01",
+    "modo_solo_lectura": False,
+    "calendario_id": "cal-prueba",
+    "password_local": "x",
+    "semanas_libre_adelante": 1,
+    "empleadas": [{"id": 1, "nombre": "Lara", "color_id": "4", "bloque_habitual_min": 90,
+                   "horarios_por_dia": {"miercoles": {"inicio": "15:00", "fin": "19:30"}}}],
+}
+
+
+class Reloj:
+    def __init__(self) -> None:
+        self.ahora = INICIO
+
+    def __call__(self) -> datetime:
+        return self.ahora
+
+    def dormir(self, segundos: float, _evento: Any) -> bool:
+        self.ahora += timedelta(seconds=segundos)
+        return False
+
+
+@pytest.fixture
+def config():
+    return cargar_config_desde_dict(CONFIG)
+
+
+@pytest.fixture
+def ruta(tmp_path):
+    return tmp_path / "datos" / "turnos.db"
+
+
+def _repo(ruta) -> Repositorio:
+    return Repositorio(conectar(ruta), TZ)
+
+
+def _proceso(ruta, config, fabrica, reloj=None, **kw) -> ProcesoSync:
+    reloj = reloj or Reloj()
+    return ProcesoSync(ruta, config, fabrica, reloj=reloj, dormir=reloj.dormir, **kw)
+
+
+def test_una_pasada_anota_la_hora_y_suelta_el_turno(ruta, config, cliente):
+    informes = []
+    assert _proceso(ruta, config, lambda: cliente, informar=informes.append).correr(una_vez=True) == 0
+    repo = _repo(ruta)
+    assert repo.leer_estado(CLAVE_ULTIMA) == a_texto(INICIO)
+    assert repo.leer_estado(CLAVE_ERROR) == "" and repo.leer_estado(CLAVE_TURNO) is None
+    assert informes[0].libres_creados == 3
+
+
+def test_no_arranca_una_segunda_sincronizacion(ruta, config, cliente):
+    reloj = Reloj()
+    primera = _proceso(ruta, config, lambda: cliente, reloj)
+    repo = _repo(ruta)
+    assert primera._tomar_turno(repo)
+    avisos = []
+    segunda = _proceso(ruta, config, lambda: cliente, reloj, avisar=avisos.append)
+    assert segunda.correr(una_vez=True) == 2 and "otra sincronización" in avisos[0]
+    reloj.ahora += timedelta(seconds=61)  # la primera dejó de dar señales: se puede tomar
+    assert segunda.correr(una_vez=True) == 0
+
+
+def _correr_con_esperas(proceso: ProcesoSync, pasadas: int) -> list[float]:
+    esperas: list[float] = []
+
+    def esperar(_repo, segundos):
+        esperas.append(segundos)
+        if len(esperas) >= pasadas:
+            proceso.detener.set()
+
+    proceso._esperar = esperar
+    proceso.correr()
+    return esperas
+
+
+def test_sin_conexion_avisa_y_reintenta_con_espera_progresiva(ruta, config, cliente, monkeypatch):
+    fallas = {"quedan": 4}
+    original = cliente.listar_eventos
+
+    def listar(desde, hasta):
+        if fallas["quedan"]:
+            fallas["quedan"] -= 1
+            raise SinConexionError("Sin conexión a internet.")
+        return original(desde, hasta)
+
+    monkeypatch.setattr(cliente, "listar_eventos", listar)
+    avisos = []
+    proceso = _proceso(ruta, config, lambda: cliente, avisar=avisos.append)
+    esperas = _correr_con_esperas(proceso, pasadas=5)
+    assert esperas == [15, 30, 60, 60, 15]  # 15 s, el doble cada vez hasta 1 minuto, y vuelve a 15 s
+    assert avisos == [AVISO_SIN_CONEXION] * 4
+    assert _repo(ruta).leer_estado(CLAVE_ERROR) == ""  # al volver la conexión se borra el aviso
+
+
+def test_mientras_no_hay_conexion_la_pantalla_lo_avisa(ruta, config, cliente, monkeypatch):
+    monkeypatch.setattr(cliente, "listar_eventos", lambda *_: (_ for _ in ()).throw(SinConexionError("x")))
+    reloj = Reloj()
+    proceso = _proceso(ruta, config, lambda: cliente, reloj)
+    proceso.correr(una_vez=True)
+    estado = estado_actual(_repo(ruta), reloj.ahora)
+    assert estado.error == AVISO_SIN_CONEXION and estado.error_desde == INICIO
+    aviso = presentar_estado_sync(estado)
+    assert aviso["clase"] == "error" and aviso["texto"] == "Sin conexión" and "15:30" in aviso["detalle"]
+
+
+def test_sesion_vencida_pide_volver_a_iniciar_sesion(ruta, config):
+    def fabrica():
+        raise SesionRequeridaError("No hay sesión.")
+
+    avisos = []
+    proceso = _proceso(ruta, config, fabrica, avisar=avisos.append)
+    assert _correr_con_esperas(proceso, pasadas=1) == [300]
+    assert avisos == [AVISO_SESION] and _repo(ruta).leer_estado(CLAVE_ERROR) == AVISO_SESION
+
+
+def test_un_error_inesperado_no_frena_la_sincronizacion(ruta, config, cliente, monkeypatch):
+    llamadas = {"n": 0}
+    original = cliente.listar_eventos
+
+    def listar(desde, hasta):
+        llamadas["n"] += 1
+        if llamadas["n"] == 1:
+            raise RuntimeError("algo raro")
+        return original(desde, hasta)
+
+    monkeypatch.setattr(cliente, "listar_eventos", listar)
+    avisos = []
+    proceso = _proceso(ruta, config, lambda: cliente, avisar=avisos.append)
+    assert _correr_con_esperas(proceso, pasadas=2) == [15, 15]
+    assert "RuntimeError: algo raro" in avisos[0]
+
+
+def test_un_pedido_adelanta_la_proxima_pasada(ruta, config, cliente):
+    reloj = Reloj()
+    proceso = _proceso(ruta, config, lambda: cliente, reloj)
+    repo = _repo(ruta)
+    repo.guardar_estado(CLAVE_ULTIMA, a_texto(INICIO))
+    pedir_sincronizacion(repo, INICIO + timedelta(seconds=2))
+    proceso._esperar(repo, 15)
+    assert reloj.ahora == INICIO + timedelta(seconds=1)  # salió en el primer segundo
+    assert repo.leer_estado(CLAVE_PEDIDO) is not None
+
+
+def test_sin_pedidos_espera_el_intervalo_y_renueva_el_turno(ruta, config, cliente):
+    reloj = Reloj()
+    proceso = _proceso(ruta, config, lambda: cliente, reloj)
+    repo = _repo(ruta)
+    assert proceso._tomar_turno(repo)
+    proceso._esperar(repo, 15)
+    assert reloj.ahora == INICIO + timedelta(seconds=15)
+    latido = json.loads(repo.leer_estado(CLAVE_TURNO))["latido"]
+    assert latido == a_texto(INICIO + timedelta(seconds=10))
+
+
+def test_estado_para_la_pantalla(ruta, config, cliente):
+    repo = _repo(ruta)
+    assert presentar_estado_sync(estado_actual(repo, INICIO))["texto"] == "Calendar sin sincronizar"
+    proceso = _proceso(ruta, config, lambda: cliente)
+    proceso._tomar_turno(repo)
+    assert presentar_estado_sync(estado_actual(repo, INICIO))["texto"] == "Sincronizando…"
+    repo.guardar_estado(CLAVE_ULTIMA, a_texto(INICIO))
+    assert presentar_estado_sync(estado_actual(repo, INICIO + timedelta(seconds=5)))["texto"] == "Calendar al día · 15:30"
+    assert presentar_estado_sync(estado_actual(repo, INICIO + timedelta(minutes=2)))["clase"] == "apagada"
+
+
+# ------------------------------------------------------------------ consola
+def _escribir_config(tmp_path, **cambios) -> str:
+    ruta = tmp_path / "config.json"
+    ruta.write_text(json.dumps({**CONFIG, **cambios}), encoding="utf-8")
+    return str(ruta)
+
+
+def test_consola_simular_muestra_lo_que_haria_sin_escribir(tmp_path, servicio_falso):
+    cliente = ClienteCalendar(servicio_falso, "cal-prueba", TZ, solo_lectura=False)
+    salida = io.StringIO()
+    codigo = main_sync(["--config", _escribir_config(tmp_path, semanas_libre_adelante=2), "--simular"],
+                       fabrica=lambda _c, _b: (lambda: cliente), salida=salida)
+    texto = salida.getvalue()
+    assert codigo == 0 and "Crear LIBRE (haría)" in texto and "Fue una simulación" in texto
+    assert servicio_falso.llamadas_de("insert") == []
+
+
+def test_consola_una_vez_escribe_y_resume(tmp_path, servicio_falso):
+    cliente = ClienteCalendar(servicio_falso, "cal-prueba", TZ, solo_lectura=False)
+    salida = io.StringIO()
+    codigo = main_sync(["--config", _escribir_config(tmp_path, semanas_libre_adelante=2), "--una-vez"],
+                       fabrica=lambda _c, _b: (lambda: cliente), salida=salida)
+    assert codigo == 0 and "LIBRE creados:" in salida.getvalue()
+
+
+def test_consola_sin_config(tmp_path, capsys):
+    assert main_sync(["--config", str(tmp_path / "no.json"), "--una-vez"]) == 1
+    assert "config.example.json" in capsys.readouterr().err
+
+
+def test_consola_avisa_el_modo_solo_lectura(tmp_path, servicio_falso):
+    cliente = ClienteCalendar(servicio_falso, "cal-prueba", TZ, solo_lectura=True)
+    salida = io.StringIO()
+    main_sync(["--config", _escribir_config(tmp_path, modo_solo_lectura=True, semanas_libre_adelante=2), "--una-vez"],
+              fabrica=lambda _c, _b: (lambda: cliente), salida=salida)
+    assert "modo_solo_lectura" in salida.getvalue() and "(sin escribir)" in salida.getvalue()

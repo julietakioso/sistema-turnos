@@ -52,6 +52,11 @@ h1 { font-size: 1.6rem; margin: 0 0 1rem; letter-spacing: -0.01em; }
 .pestana.activa { color: var(--acento-oscuro); border-bottom-color: var(--acento); }
 .pestana.deshabilitada { color: #b4b0bf; cursor: not-allowed; }
 .salir { margin: 0; }
+.estado-sync { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: var(--texto-suave); white-space: nowrap; }
+.punto-estado { width: 8px; height: 8px; border-radius: 50%; background: #b4b0bf; flex: none; }
+.estado-sync.ok .punto-estado { background: var(--exito); }
+.estado-sync.error { color: var(--error); font-weight: 600; }
+.estado-sync.error .punto-estado { background: var(--error); }
 
 /* Contenido */
 .contenido { max-width: 880px; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; }

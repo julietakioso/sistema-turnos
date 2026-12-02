@@ -20,6 +20,9 @@
         {% endif %}
       {% endfor %}
     </nav>
+    {% if estado_sync %}
+    <span class="estado-sync {{ estado_sync.clase }}" title="{{ estado_sync.detalle }}" role="status"><span class="punto-estado"></span>{{ estado_sync.texto }}</span>
+    {% endif %}
     <form method="post" action="{{ url_for('salir') }}" class="salir">
       <input type="hidden" name="csrf" value="{{ token_csrf }}">
       <button type="submit" class="boton-texto">Salir</button>

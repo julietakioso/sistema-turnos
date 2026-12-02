@@ -1,0 +1,215 @@
+"""Proceso de sincronización: una pasada cada ``intervalo_sync_segundos`` (Etapa 3: RF10, RF13, RNF4).
+
+- **Uno solo:** antes de empezar toma un "turno" en la base (``estado_sync``) y lo renueva mientras
+  corre. Si ya hay otra sincronización andando (por ejemplo la pantalla web y la consola a la vez),
+  no arranca una segunda (RNF4).
+- **PC apagada:** al arrancar, la primera pasada se pone al día con todo lo que cambió (RF13).
+- **Sin internet o errores de Google:** no se cae. Guarda el aviso para la pantalla y reintenta con
+  espera progresiva (hasta 1 minuto sin conexión, hasta 5 minutos ante otros errores).
+- **Cambios locales:** ``pedir_sincronizacion`` adelanta la próxima pasada (RF10).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import threading
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from turnos.base_datos import conectar
+from turnos.calendario_google import ClienteCalendar
+from turnos.config import ConfigSistema
+from turnos.repositorio import Repositorio, a_texto, de_texto
+from turnos.sesion_google import ErrorGoogle, SesionRequeridaError, SinConexionError
+from turnos.sincronizacion import ResultadoSync, Sincronizador
+
+CLAVE_TURNO = "proceso_sync"
+CLAVE_PEDIDO = "pedido_sync"
+CLAVE_ERROR = "ultimo_error"
+CLAVE_ERROR_DESDE = "ultimo_error_desde"
+CLAVE_ULTIMA = "ultima_sync"
+VENCIMIENTO_TURNO = timedelta(seconds=60)
+RENOVAR_CADA = timedelta(seconds=10)
+ESPERA_MAX_SIN_CONEXION = 60
+ESPERA_MAX_ERROR = 300
+ESPERA_SESION_VENCIDA = 300
+ESPERA_SI_QUEDAN_ESCRITURAS = 2
+
+AVISO_SIN_CONEXION = "Sin conexión a internet: el sistema reintenta solo."
+AVISO_SESION = "Hay que volver a iniciar sesión con Google: python -m turnos.cli_google login"
+
+
+def pedir_sincronizacion(repo: Repositorio, ahora: datetime) -> None:
+    """Pide adelantar la próxima pasada (por ejemplo después de agendar desde el sistema)."""
+    repo.guardar_estado(CLAVE_PEDIDO, a_texto(ahora))
+    repo.commit()
+
+
+@dataclass(frozen=True)
+class EstadoSync:
+    """Lo que muestra la pantalla: cuándo fue la última pasada y si hay algún problema."""
+
+    ultima: datetime | None
+    error: str | None
+    error_desde: datetime | None
+    activa: bool
+
+
+def estado_actual(repo: Repositorio, ahora: datetime) -> EstadoSync:
+    ultima = repo.leer_estado(CLAVE_ULTIMA)
+    error = repo.leer_estado(CLAVE_ERROR) or None
+    desde = repo.leer_estado(CLAVE_ERROR_DESDE)
+    turno = repo.leer_estado(CLAVE_TURNO)
+    activa = False
+    if turno:
+        latido = de_texto(json.loads(turno)["latido"], ahora.tzinfo)
+        activa = ahora - latido < VENCIMIENTO_TURNO
+    return EstadoSync(
+        ultima=de_texto(ultima, ahora.tzinfo) if ultima else None,
+        error=error,
+        error_desde=de_texto(desde, ahora.tzinfo) if desde and error else None,
+        activa=activa,
+    )
+
+
+class ProcesoSync:
+    def __init__(
+        self,
+        ruta_base_datos: str | Path,
+        config: ConfigSistema,
+        fabrica_cliente: Callable[[], ClienteCalendar],
+        *,
+        simular: bool = False,
+        informar: Callable[[ResultadoSync], None] | None = None,
+        avisar: Callable[[str], None] | None = None,
+        reloj: Callable[[], datetime] | None = None,
+        dormir: Callable[[float, threading.Event], bool] | None = None,
+    ) -> None:
+        self.ruta = Path(ruta_base_datos)
+        self.config = config
+        self.fabrica_cliente = fabrica_cliente
+        self.simular = simular
+        self.informar = informar or (lambda _r: None)
+        self.avisar = avisar or (lambda _t: None)
+        self.reloj = reloj or (lambda: datetime.now(config.zona_horaria))
+        self.dormir = dormir or (lambda segundos, evento: evento.wait(segundos))
+        self.id = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+        self.despertar = threading.Event()
+        self.detener = threading.Event()
+
+    # ---------------------------------------------------------------- un solo proceso
+    def _tomar_turno(self, repo: Repositorio) -> bool:
+        c = repo.conexion
+        c.commit()
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            valor = repo.leer_estado(CLAVE_TURNO)
+            ahora = self.reloj()
+            if valor:
+                datos = json.loads(valor)
+                if datos["id"] != self.id and ahora - de_texto(datos["latido"], ahora.tzinfo) < VENCIMIENTO_TURNO:
+                    c.rollback()
+                    return False
+            repo.guardar_estado(CLAVE_TURNO, json.dumps({"id": self.id, "latido": a_texto(ahora)}))
+            c.commit()
+            return True
+        except BaseException:
+            c.rollback()
+            raise
+
+    def _soltar_turno(self, repo: Repositorio) -> None:
+        valor = repo.leer_estado(CLAVE_TURNO)
+        if valor and json.loads(valor)["id"] == self.id:
+            repo.conexion.execute("DELETE FROM estado_sync WHERE clave = ?", (CLAVE_TURNO,))
+            repo.commit()
+
+    # ---------------------------------------------------------------- bucle
+    def correr(self, una_vez: bool = False) -> int:
+        """Corre hasta que se pida detener (o una sola pasada). Devuelve 0 si anduvo, 2 si ya había otra."""
+        conexion = conectar(self.ruta)
+        repo = Repositorio(conexion, self.config.zona_horaria)
+        try:
+            if not self.simular and not self._tomar_turno(repo):
+                self.avisar("Ya hay otra sincronización andando en esta PC: no se abre una segunda.")
+                return 2
+            cliente: ClienteCalendar | None = None
+            errores = 0
+            while True:
+                try:
+                    if cliente is None:
+                        cliente = self.fabrica_cliente()
+                    resultado = Sincronizador(repo, cliente, self.config, simular=self.simular).sincronizar(self.reloj())
+                    errores = 0
+                    if not self.simular:
+                        self._guardar_error(repo, None)
+                    self.informar(resultado)
+                    espera = ESPERA_SI_QUEDAN_ESCRITURAS if resultado.quedan_escrituras else self.config.intervalo_sync_segundos
+                except SesionRequeridaError as exc:
+                    cliente, errores = None, errores + 1
+                    self._registrar_falla(repo, AVISO_SESION, exc)
+                    espera = ESPERA_SESION_VENCIDA
+                except SinConexionError as exc:
+                    errores += 1
+                    self._registrar_falla(repo, AVISO_SIN_CONEXION, exc)
+                    espera = min(self.config.intervalo_sync_segundos * 2 ** (errores - 1), ESPERA_MAX_SIN_CONEXION)
+                except ErrorGoogle as exc:
+                    cliente, errores = None, errores + 1
+                    self._registrar_falla(repo, f"Error con Google Calendar: {exc}", exc)
+                    espera = min(self.config.intervalo_sync_segundos * 2 ** (errores - 1), ESPERA_MAX_ERROR)
+                except Exception as exc:  # noqa: BLE001 - un error inesperado no puede frenar la sincronización
+                    cliente, errores = None, errores + 1
+                    self._registrar_falla(repo, f"Error inesperado en la sincronización ({type(exc).__name__}: {exc})", exc)
+                    espera = min(self.config.intervalo_sync_segundos * 2 ** (errores - 1), ESPERA_MAX_ERROR)
+                if una_vez or self.detener.is_set():
+                    return 0
+                self._esperar(repo, espera)
+                if self.detener.is_set():
+                    return 0
+        finally:
+            try:
+                if not self.simular:
+                    self._soltar_turno(repo)
+            finally:
+                conexion.close()
+
+    def _registrar_falla(self, repo: Repositorio, texto: str, exc: BaseException) -> None:
+        repo.conexion.rollback()
+        if not self.simular:
+            self._guardar_error(repo, texto)
+        self.avisar(texto)
+
+    def _guardar_error(self, repo: Repositorio, texto: str | None) -> None:
+        anterior = repo.leer_estado(CLAVE_ERROR) or None
+        repo.guardar_estado(CLAVE_ERROR, texto or "")
+        if texto and texto != anterior:
+            repo.guardar_estado(CLAVE_ERROR_DESDE, a_texto(self.reloj()))
+        repo.commit()
+
+    def _esperar(self, repo: Repositorio, segundos: float) -> None:
+        """Espera hasta la próxima pasada; se adelanta si alguien la pide o si se pide detener."""
+        objetivo = self.reloj() + timedelta(seconds=segundos)
+        ultima = repo.leer_estado(CLAVE_ULTIMA)
+        renovado = self.reloj()
+        while not self.detener.is_set():
+            restante = (objetivo - self.reloj()).total_seconds()
+            if restante <= 0:
+                return
+            if self.dormir(min(1.0, restante), self.despertar):
+                self.despertar.clear()
+                return
+            pedido = repo.leer_estado(CLAVE_PEDIDO)
+            repo.conexion.commit()  # cerrar la lectura para ver lo que escriben otros procesos
+            if pedido and (ultima is None or pedido > ultima):
+                return
+            if not self.simular and self.reloj() - renovado >= RENOVAR_CADA:
+                self._tomar_turno(repo)
+                renovado = self.reloj()
+
+
+def fabrica_desde_config(config: ConfigSistema, base: Path) -> Callable[[], ClienteCalendar]:
+    return lambda: ClienteCalendar.desde_config(config, base)

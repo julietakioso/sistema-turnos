@@ -11,6 +11,7 @@ import hmac
 import os
 import secrets
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
@@ -25,6 +26,8 @@ from turnos.clientas import (
     obtener_clienta,
 )
 from turnos.modelos import ConfigSistema
+from turnos.proceso_sync import AVISO_SESION, AVISO_SIN_CONEXION, EstadoSync, estado_actual
+from turnos.repositorio import Repositorio
 from turnos.telefonos import (
     PAISES_TELEFONO,
     formatear_telefono_visual,
@@ -79,6 +82,22 @@ def _es_ruta_interna(destino: str | None) -> bool:
     return bool(destino) and destino.startswith("/") and not destino.startswith("//") and "\\" not in destino
 
 
+def presentar_estado_sync(estado: EstadoSync) -> dict[str, str]:
+    """Aviso de la barra superior sobre la sincronización con el Calendar (RNF4)."""
+    if estado.error:
+        desde = f" (desde las {estado.error_desde:%H:%M})" if estado.error_desde else ""
+        textos = {AVISO_SIN_CONEXION: "Sin conexión", AVISO_SESION: "Falta iniciar sesión con Google"}
+        texto = textos.get(estado.error, "Problema con Google Calendar")
+        return {"clase": "error", "texto": texto, "detalle": estado.error + desde}
+    if not estado.activa:
+        return {"clase": "apagada", "texto": "Calendar sin sincronizar",
+                "detalle": "La sincronización no está andando: se activa al abrir el sistema con python -m turnos.web."}
+    if estado.ultima is None:
+        return {"clase": "ok", "texto": "Sincronizando…", "detalle": "Primera pasada con el Calendar."}
+    return {"clase": "ok", "texto": f"Calendar al día · {estado.ultima:%H:%M}",
+            "detalle": f"Última sincronización: {estado.ultima:%H:%M:%S}"}
+
+
 def crear_app(
     config: ConfigSistema,
     ruta_base_datos: str | Path,
@@ -115,7 +134,11 @@ def crear_app(
 
     @app.context_processor
     def datos_de_plantilla() -> dict[str, object]:
-        return {"token_csrf": _token_csrf()}
+        datos: dict[str, object] = {"token_csrf": _token_csrf()}
+        if session.get("ingresada"):
+            ahora = datetime.now(config.zona_horaria)
+            datos["estado_sync"] = presentar_estado_sync(estado_actual(Repositorio(conexion(), config.zona_horaria), ahora))
+        return datos
 
     @app.before_request
     def proteger():  # noqa: ANN202
