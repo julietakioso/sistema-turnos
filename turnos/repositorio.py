@@ -176,6 +176,12 @@ class Repositorio:
         )
         return self.obtener_turno(turno.id)
 
+    def cambiar_evento_de_turno(self, evento_viejo: str, evento_nuevo: str) -> None:
+        """El turno pasa a estar ligado a otro evento (migración de LIBRE repetidos, RF8)."""
+        self.conexion.execute(
+            "UPDATE turnos SET evento_google_id = ? WHERE evento_google_id = ?", (evento_nuevo, evento_viejo)
+        )
+
     def cancelar_turno(self, turno_id: int) -> None:
         """Cancela el turno y lo suelta del evento (RF10): así el ID puede volver a usarse."""
         self.conexion.execute(

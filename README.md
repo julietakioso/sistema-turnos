@@ -53,7 +53,14 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - **Sin internet o errores de Google:** no se cae; avisa y reintenta con espera progresiva (15 s, 30 s, 60 s… hasta 1 minuto sin conexión y 5 minutos ante otros errores). Si la sesión de Google venció, pide volver a iniciarla.
     - **Cambios locales:** `pedir_sincronizacion` adelanta la próxima pasada (lo va a usar la Agenda al agendar).
     - La pantalla web la corre en segundo plano y muestra arriba a la derecha si el Calendar está al día, si no hay conexión o si falta iniciar sesión. Ver [Sincronización](#sincronización-con-google-calendar).
-  - [ ] Migración única de `LIBRE` repetidos (RF8), probada en el calendario de prueba.
+  - [x] Migración única de `LIBRE` repetidos (`turnos/migracion.py`, comando `migrar-libres`, RF8). Desde el corte (`fecha_implementacion` o ahora, lo que sea más tarde; nunca hacia atrás):
+    1. busca las series `LIBRE` y sus ocurrencias futuras que ya son turnos, y las copia como eventos sueltos (mismo título, color, descripción y horario);
+    2. verifica que estén todas las copias y, si falta alguna, se detiene sin cortar nada;
+    3. recién ahí corta las series (o las borra, si empezaban después del corte), limpia ocurrencias colgadas y liga en la base cada turno a su copia;
+    4. al final corre la sincronización para crear los `LIBRE` sueltos.
+    - Muestra el plan y pide confirmación; no migra en `modo_solo_lectura` ni con la sincronización andando. Se puede volver a correr sin duplicar nada: las copias tienen un ID fijo. Las series `LIBRE` sin color de ninguna empleada no se tocan.
+    - Pruebas: 12 nuevas (281 en total). El Calendar falso de las pruebas ahora corta y borra series como Google.
+  - [ ] Probarlo en la PC con el calendario de prueba. Ver [Probar la Etapa 3](#probar-la-etapa-3-en-la-pc).
 - [ ] **Etapa 4 — Pantalla web:** la pestaña **Clientas** ya funciona (01/12/2026). Ver [Pantalla web](#pantalla-web-clientas).
   - `turnos/base_datos.py`: base local SQLite en modo WAL (`datos/turnos.db`, ignorada por Git) con la tabla `clientas`.
   - `turnos/clientas.py`: alta, edición y búsqueda (sin tildes ni mayúsculas, nombre y apellido en cualquier orden o al menos 3 dígitos del teléfono), teléfono validado con `phonenumbers` y único entre clientas, aviso de homónimas y limpieza de nombres (espacios de más; si vienen todo en minúscula o en mayúscula, se capitalizan).
@@ -142,6 +149,23 @@ python -m turnos.sincronizar             # queda andando (Ctrl+C para cortar)
 - Si el calendario todavía tiene los `LIBRE` repetidos (series), el sistema registra los turnos pero **no toca los `LIBRE`** hasta que se corra la migración (RF8).
 - Con `"modo_solo_lectura": true` en `config.json` lee y registra, pero no escribe en el Calendar (para los primeros días en el local, Etapa 7).
 - Para abrir la pantalla sin sincronizar: `python -m turnos.web --sin-sincronizar`.
+
+---
+
+## Probar la Etapa 3 en la PC
+
+Con el calendario de prueba (el principal de la cuenta personal de Julieta) y con la pantalla del sistema cerrada:
+
+1. `git pull` para bajar la Etapa 3.
+2. Opcional: en `config.json`, `"semanas_libre_adelante": 2` para que la prueba cree menos `LIBRE` (después se vuelve a 6).
+3. `python -m turnos.sincronizar --simular`: muestra los turnos que reconoce, lo que mandaría a verificación y el aviso de que hay `LIBRE` repetidos sin migrar. No escribe nada.
+4. `python -m turnos.cli_google migrar-libres`: muestra qué series corta y qué turnos copia, y pide confirmación.
+5. `python -m turnos.sincronizar`: queda andando y muestra cada cambio. Desde el celular:
+   - escribir el nombre de una clienta en un `LIBRE` (con el color de la empleada) → en menos de 15 s queda como turno y el título se completa con la empleada;
+   - borrar ese turno, o volver a llamarlo `LIBRE` → el turno se cancela y el `LIBRE` vuelve;
+   - cargar `NO DISPONIBLE - Empleada` encima de un turno → el turno no se borra y pasa a verificación.
+
+> En un calendario personal también aparecen eventos que no son turnos (sin color de ninguna empleada): el sistema no les cambia nada, pero los anota para revisar. En el local todos los eventos con color son turnos.
 
 ---
 

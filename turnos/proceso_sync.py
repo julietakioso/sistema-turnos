@@ -44,6 +44,37 @@ AVISO_SIN_CONEXION = "Sin conexión a internet: el sistema reintenta solo."
 AVISO_SESION = "Hay que volver a iniciar sesión con Google: python -m turnos.cli_google login"
 
 
+def nuevo_id_de_proceso() -> str:
+    return f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+
+
+def tomar_turno(repo: Repositorio, quien: str, ahora: datetime) -> bool:
+    """Toma (o renueva) el turno de escribir en el Calendar. False si otro proceso lo tiene vigente."""
+    c = repo.conexion
+    c.commit()
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        valor = repo.leer_estado(CLAVE_TURNO)
+        if valor:
+            datos = json.loads(valor)
+            if datos["id"] != quien and ahora - de_texto(datos["latido"], ahora.tzinfo) < VENCIMIENTO_TURNO:
+                c.rollback()
+                return False
+        repo.guardar_estado(CLAVE_TURNO, json.dumps({"id": quien, "latido": a_texto(ahora)}))
+        c.commit()
+        return True
+    except BaseException:
+        c.rollback()
+        raise
+
+
+def soltar_turno(repo: Repositorio, quien: str) -> None:
+    valor = repo.leer_estado(CLAVE_TURNO)
+    if valor and json.loads(valor)["id"] == quien:
+        repo.conexion.execute("DELETE FROM estado_sync WHERE clave = ?", (CLAVE_TURNO,))
+        repo.commit()
+
+
 def pedir_sincronizacion(repo: Repositorio, ahora: datetime) -> None:
     """Pide adelantar la próxima pasada (por ejemplo después de agendar desde el sistema)."""
     repo.guardar_estado(CLAVE_PEDIDO, a_texto(ahora))
@@ -98,35 +129,16 @@ class ProcesoSync:
         self.avisar = avisar or (lambda _t: None)
         self.reloj = reloj or (lambda: datetime.now(config.zona_horaria))
         self.dormir = dormir or (lambda segundos, evento: evento.wait(segundos))
-        self.id = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+        self.id = nuevo_id_de_proceso()
         self.despertar = threading.Event()
         self.detener = threading.Event()
 
     # ---------------------------------------------------------------- un solo proceso
     def _tomar_turno(self, repo: Repositorio) -> bool:
-        c = repo.conexion
-        c.commit()
-        c.execute("BEGIN IMMEDIATE")
-        try:
-            valor = repo.leer_estado(CLAVE_TURNO)
-            ahora = self.reloj()
-            if valor:
-                datos = json.loads(valor)
-                if datos["id"] != self.id and ahora - de_texto(datos["latido"], ahora.tzinfo) < VENCIMIENTO_TURNO:
-                    c.rollback()
-                    return False
-            repo.guardar_estado(CLAVE_TURNO, json.dumps({"id": self.id, "latido": a_texto(ahora)}))
-            c.commit()
-            return True
-        except BaseException:
-            c.rollback()
-            raise
+        return tomar_turno(repo, self.id, self.reloj())
 
     def _soltar_turno(self, repo: Repositorio) -> None:
-        valor = repo.leer_estado(CLAVE_TURNO)
-        if valor and json.loads(valor)["id"] == self.id:
-            repo.conexion.execute("DELETE FROM estado_sync WHERE clave = ?", (CLAVE_TURNO,))
-            repo.commit()
+        soltar_turno(repo, self.id)
 
     # ---------------------------------------------------------------- bucle
     def correr(self, una_vez: bool = False) -> int:
