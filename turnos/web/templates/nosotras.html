@@ -5,6 +5,9 @@
   <h1>Nosotras</h1>
   <a class="boton" href="{{ url_for('nueva_empleada') }}">+ Nueva empleada</a>
 </div>
+{% if de_ejemplo %}
+<div class="mensaje aviso" role="status">Todavía están las empleadas de ejemplo ({{ de_ejemplo|join(', ') }}). Cambiales el nombre y cargá su color y horarios reales, o borralas. Hasta entonces el sistema no crea LIBRE ni cambia títulos en el Calendar.</div>
+{% endif %}
 <p class="texto-suave intro">El color es el que tiene cada una en Google Calendar. Con los días y horarios el sistema arma sus <strong>LIBRE</strong>.</p>
 
 <ul class="lista-empleadas">

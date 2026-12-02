@@ -379,3 +379,31 @@ def test_cambio_de_color_pasa_sus_turnos_y_sus_libre_al_color_nuevo(entorno):
     assert {f[3] for f in entorno.activos("LIBRE") if f[1] >= "16:30" and f[3] != NATI} == {"9"}
     # Solo queda el aviso de siempre por la clienta que no está en la lista: nada por el cambio de color.
     assert [v.motivo for v in entorno.pendientes()] == [MotivoVerificacion.NOMBRE_DESCONOCIDO]
+
+
+def test_con_empleadas_de_ejemplo_no_toca_libre_ni_titulos(entorno):
+    empleadas = _empleadas()
+    empleadas[1]["nombre"] = "EmpleadaDos"
+    entorno.config = crear_config(empleadas=empleadas)
+    turno = entorno.evento("Julieta Martínez - Juli", h("14:00"), h("15:00"), NATI)
+    r = entorno.sync()
+    assert entorno.activos("LIBRE") == [] and r.escrituras == 0
+    assert entorno.servicio.eventos[turno]["summary"] == "Julieta Martínez - Juli"
+    assert any("nombres de ejemplo (EmpleadaDos)" in aviso for aviso in r.avisos)
+    assert len(entorno.turnos()) == 1  # igual registra los turnos
+
+
+def test_titulos_con_el_nombre_de_antes_pasan_al_nombre_nuevo(entorno):
+    # Lo que quedó en el Calendar de una sincronización con los nombres de ejemplo.
+    doble = entorno.evento("Julieta Martínez - Juli - EmpleadaDos", h("14:00"), h("15:00"), NATI)
+    solo = entorno.evento("Jorgelina Kioso - EmpleadaUno", h("15:00"), h("16:30"), LARA)
+    empleadas = _empleadas()
+    empleadas[0].update(nombre="Caro", nombres_anteriores=["EmpleadaUno"])
+    empleadas[1].update(nombre="Juli", nombres_anteriores=["EmpleadaDos"])
+    entorno.config = crear_config(empleadas=empleadas)
+    r = entorno.sync()
+    assert entorno.servicio.eventos[doble]["summary"] == "Julieta Martínez - Juli"
+    assert entorno.servicio.eventos[solo]["summary"] == "Jorgelina Kioso - Caro"
+    assert r.titulos_normalizados == 2
+    assert sorted(t.turno.empleada_id for t in entorno.turnos()) == [1, 2]
+    assert entorno.sync(AHORA + timedelta(seconds=15)).escrituras == 0

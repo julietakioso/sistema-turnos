@@ -7,6 +7,8 @@ nueva en la pasada siguiente y recalcula los ``LIBRE``.
 - **Alta:** nombre único (sin distinguir mayúsculas ni tildes), un color de Google que no tenga
   otra empleada, duración habitual y al menos un día con horario. Su número interno nunca repite
   el de una empleada borrada, porque sus turnos viejos la siguen nombrando.
+- **Cambio de nombre:** el nombre anterior se sigue reconociendo en los títulos, y la sincronización
+  los pasa al nombre nuevo (si no, quedaría pegado al nombre de la clienta).
 - **Cambio de color:** el color anterior se sigue reconociendo como suyo, para que los turnos ya
   cargados con ese color no queden sin empleada; la sincronización los pasa al color nuevo.
   Un color que todavía está en turnos futuros de otra empleada no se puede elegir: si no, esos
@@ -25,7 +27,7 @@ from datetime import datetime, time, timedelta
 from pathlib import Path
 
 from turnos.config import ConfigError, cargar_config, guardar_config
-from turnos.modelos import ConfigSistema, Empleada, EstadoTurno, FranjaHoraria, MotivoVerificacion
+from turnos.modelos import ConfigSistema, Empleada, EstadoTurno, FranjaHoraria, MotivoVerificacion, clave_de_nombre
 from turnos.repositorio import Repositorio, TurnoGuardado, a_texto, de_texto
 from turnos.sincronizacion import firma_baja
 from turnos.titulos import normalizar_texto_busqueda
@@ -253,6 +255,9 @@ def guardar_empleada(
     anteriores = list(existente.colores_anteriores) if existente else []
     if existente is not None and existente.color_id != color:
         anteriores.append(existente.color_id)
+    nombres_viejos = list(existente.nombres_anteriores) if existente else []
+    if existente is not None and clave_de_nombre(existente.nombre) != clave_de_nombre(nombre_limpio):
+        nombres_viejos.append(existente.nombre)  # los títulos que lo dicen se pasan al nombre nuevo
     nueva = Empleada(
         id=existente.id if existente else proximo_id(config, repo),
         nombre=nombre_limpio,
@@ -260,9 +265,15 @@ def guardar_empleada(
         bloque_habitual_min=bloque_min,
         horarios_por_dia=horarios_ok,
         colores_anteriores=tuple(anteriores),
+        nombres_anteriores=tuple(nombres_viejos),
     )
     empleadas = [
-        nueva if e.id == nueva.id else replace(e, colores_anteriores=tuple(c for c in e.colores_anteriores if c != color))
+        nueva if e.id == nueva.id else replace(
+            e,
+            colores_anteriores=tuple(c for c in e.colores_anteriores if c != color),
+            nombres_anteriores=tuple(n for n in e.nombres_anteriores
+                                     if clave_de_nombre(n) != clave_de_nombre(nombre_limpio)),
+        )
         for e in config.empleadas
     ]
     if existente is None:

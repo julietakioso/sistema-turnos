@@ -209,3 +209,66 @@ def test_separar_nombre_apellido() -> None:
 def test_formatear_titulo_estandar() -> None:
     assert formatear_titulo_estandar("Ana López", "Elena") == "Ana López - Elena"
     assert formatear_titulo_estandar("Ana López", "Elena", "Manos") == "Ana López - Manos - Elena"
+
+
+# --- Nombres anteriores (empleada renombrada en Nosotras) ------------------------------------
+
+
+def _renombradas() -> list[Empleada]:
+    franja = {1: FranjaHoraria(time(15, 0), time(19, 30))}
+    return [
+        Empleada(id=1, nombre="Caro", color_id="1", bloque_habitual_min=90, horarios_por_dia=franja,
+                 nombres_anteriores=("EmpleadaUno",)),
+        Empleada(id=2, nombre="Juli", color_id="3", bloque_habitual_min=60, horarios_por_dia=franja,
+                 nombres_anteriores=("EmpleadaDos",)),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("titulo", "color", "esperado"),
+    [
+        # El título todavía dice el nombre de antes: se pasa al nuevo.
+        ("Jorgelina Kioso - EmpleadaUno", "1", "Jorgelina Kioso - Caro"),
+        ("María Pérez - empleadauno", None, "María Pérez - Caro"),
+        # Títulos que quedaron con los dos nombres: la empleada cuenta una sola vez.
+        ("Julieta Martínez - Juli - EmpleadaDos", "3", "Julieta Martínez - Juli"),
+        ("Julieta Martínez - EmpleadaDos - Juli", "3", "Julieta Martínez - Juli"),
+    ],
+)
+def test_nombre_anterior_se_reconoce_y_se_pasa_al_nuevo(titulo, color, esperado) -> None:
+    r = interpretar_evento_calendar(titulo, color, _renombradas(), _clientas())
+    assert r.empleada.nombre == esperado.rsplit(" - ", 1)[1]
+    assert r.titulo_normalizado == esperado and r.requiere_normalizar_calendar
+    assert MotivoVerificacion.CONFLICTO_EMPLEADA not in r.motivos_verificacion
+
+
+def test_nombre_anterior_en_libre_y_bloqueos() -> None:
+    empleadas = _renombradas()
+    assert es_titulo_libre("LIBRE - EmpleadaDos", empleadas=empleadas)
+    r = interpretar_evento_calendar("NO DISPONIBLE - EmpleadaUno", None, empleadas, [])
+    assert r.tipo == TipoEventoCalendar.BLOQUEO and r.empleada.nombre == "Caro"
+
+
+def test_el_nombre_actual_gana_sobre_el_anterior_de_otra() -> None:
+    franja = {1: FranjaHoraria(time(15, 0), time(19, 30))}
+    empleadas = [
+        Empleada(id=1, nombre="Carolina", color_id="1", bloque_habitual_min=90, horarios_por_dia=franja,
+                 nombres_anteriores=("Caro",)),
+        Empleada(id=2, nombre="Caro", color_id="3", bloque_habitual_min=60, horarios_por_dia=franja),
+    ]
+    r = interpretar_evento_calendar("María Pérez - Caro", "3", empleadas, _clientas())
+    assert r.empleada.id == 2 and r.titulo_normalizado == "María Pérez - Caro"
+
+
+def test_clienta_que_se_llama_como_una_empleada_sigue_siendo_la_clienta() -> None:
+    franja = {1: FranjaHoraria(time(15, 0), time(19, 30))}
+    empleadas = [Empleada(id=1, nombre="Julieta", color_id="1", bloque_habitual_min=90, horarios_por_dia=franja)]
+    r = interpretar_evento_calendar("Julieta - Uñas - Julieta", "1", empleadas, [])
+    assert (r.nombre_clienta_detectado, r.servicio, r.empleada.nombre) == ("Julieta", "Uñas", "Julieta")
+
+
+def test_empleada_limpia_los_nombres_anteriores() -> None:
+    franja = {1: FranjaHoraria(time(15, 0), time(19, 30))}
+    emp = Empleada(id=1, nombre="Juli", color_id="1", bloque_habitual_min=60, horarios_por_dia=franja,
+                   nombres_anteriores=("EmpleadaDos", " empleadados ", "JULI", "Jul i"))
+    assert emp.nombres_anteriores == ("EmpleadaDos", "Jul i")

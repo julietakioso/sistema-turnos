@@ -6,13 +6,14 @@ import json
 import os
 import tempfile
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import date, time
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from turnos.modelos import ConfigSistema, Empleada, FranjaHoraria
+from turnos.modelos import ConfigSistema, Empleada, FranjaHoraria, clave_de_nombre
 
 DIAS_SEMANA: dict[str, int] = {
     "lunes": 0,
@@ -32,6 +33,15 @@ INTERVALO_SYNC_MAX_SEG = 300
 
 class ConfigError(ValueError):
     """Error de validación en el archivo de configuración."""
+
+
+# Nombres de config.example.json: mientras sigan, las empleadas no están cargadas de verdad.
+NOMBRES_DE_EJEMPLO = frozenset({"empleadauno", "empleadados", "empleadatres"})
+
+
+def empleadas_de_ejemplo(empleadas: Sequence[Empleada]) -> list[str]:
+    """Nombres de empleadas que siguen como en config.example.json (EmpleadaUno, etc.)."""
+    return [e.nombre for e in empleadas if clave_de_nombre(e.nombre) in NOMBRES_DE_EJEMPLO]
 
 
 def _normalizar_clave(texto: str) -> str:
@@ -172,6 +182,9 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
         anteriores_raw = emp.get("colores_anteriores", [])
         if not isinstance(anteriores_raw, list):
             raise ConfigError(f"colores_anteriores de '{nombre}' debe ser una lista.")
+        nombres_viejos_raw = emp.get("nombres_anteriores", [])
+        if not isinstance(nombres_viejos_raw, list):
+            raise ConfigError(f"nombres_anteriores de '{nombre}' debe ser una lista.")
         try:
             empleadas.append(
                 Empleada(
@@ -181,16 +194,21 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
                     bloque_habitual_min=bloque_min,
                     horarios_por_dia=horarios,
                     colores_anteriores=tuple(str(x) for x in anteriores_raw),
+                    nombres_anteriores=tuple(str(x) for x in nombres_viejos_raw),
                 )
             )
         except ValueError as exc:
             raise ConfigError(str(exc)) from exc
 
-    # Un color anterior que hoy es el color de alguna empleada deja de contar como anterior.
+    # Un color o un nombre anterior que hoy es el de alguna empleada deja de contar como anterior.
     actuales = {e.color_id for e in empleadas}
+    nombres_actuales = {clave_de_nombre(e.nombre) for e in empleadas}
     empleadas = [
-        replace(e, colores_anteriores=tuple(x for x in e.colores_anteriores if x not in actuales))
-        if set(e.colores_anteriores) & actuales else e
+        replace(
+            e,
+            colores_anteriores=tuple(x for x in e.colores_anteriores if x not in actuales),
+            nombres_anteriores=tuple(x for x in e.nombres_anteriores if clave_de_nombre(x) not in nombres_actuales),
+        )
         for e in empleadas
     ]
 
@@ -245,6 +263,7 @@ def config_a_dict(config: ConfigSistema) -> dict[str, Any]:
                     if franjas
                 },
                 **({"colores_anteriores": list(emp.colores_anteriores)} if emp.colores_anteriores else {}),
+                **({"nombres_anteriores": list(emp.nombres_anteriores)} if emp.nombres_anteriores else {}),
             }
             for emp in config.empleadas
         ],
@@ -252,7 +271,7 @@ def config_a_dict(config: ConfigSistema) -> dict[str, Any]:
 
 
 CLAVES_EMPLEADA = frozenset(
-    {"id", "nombre", "color_id", "bloque_habitual_min", "horarios_por_dia", "colores_anteriores"}
+    {"id", "nombre", "color_id", "bloque_habitual_min", "horarios_por_dia", "colores_anteriores", "nombres_anteriores"}
 )
 
 

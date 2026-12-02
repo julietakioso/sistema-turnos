@@ -213,3 +213,12 @@ def test_consola_no_migra_con_la_sincronizacion_andando(tmp_path, servicio_falso
     assert tomar_turno(repo, "la-pantalla", datetime.now(TZ))
     assert main_google(["migrar-libres", "--config", ruta, "--si"], fabrica_cliente=fabrica) == 1
     assert "la sincronización está andando" in capsys.readouterr().err
+
+
+def test_consola_no_migra_con_las_empleadas_de_ejemplo(tmp_path, servicio_falso, capsys):
+    empleadas = [{**CONFIG["empleadas"][0], "nombre": "EmpleadaUno"}, *CONFIG["empleadas"][1:]]
+    ruta, fabrica = _preparar_consola(tmp_path, servicio_falso, empleadas=empleadas)
+    assert main_google(["migrar-libres", "--config", ruta, "--si"], fabrica_cliente=fabrica) == 1
+    error = capsys.readouterr().err
+    assert "nombres de ejemplo (EmpleadaUno)" in error and "Nosotras" in error
+    assert servicio_falso.llamadas_de("insert") == []

@@ -157,6 +157,9 @@ def _buscar_empleada_por_nombre(
     for emp in empleadas:
         if normalizar_texto_busqueda(emp.nombre) == norm:
             return emp
+    for emp in empleadas:  # títulos que todavía dicen un nombre que la empleada tuvo antes
+        if any(normalizar_texto_busqueda(viejo) == norm for viejo in emp.nombres_anteriores):
+            return emp
     return None
 
 
@@ -316,7 +319,10 @@ def _extraer_empleada_de_segmentos(
     # Priorizar el último segmento que sea empleada como empleada principal del título
     idx_principal, emp_principal = indices_emp[-1]
     otras_distintas = [emp for _, emp in indices_emp[:-1] if emp.id != emp_principal.id]
-    restantes = [seg for idx, seg in enumerate(segmentos) if idx != idx_principal]
+    # La misma empleada nombrada dos veces (por ejemplo con su nombre de antes y el de ahora) cuenta una
+    # sola vez. El primer segmento queda siempre como clienta, aunque se llame igual que una empleada.
+    repetidas = {idx for idx, emp in indices_emp if emp.id == emp_principal.id and idx > 0}
+    restantes = [seg for idx, seg in enumerate(segmentos) if idx != idx_principal and idx not in repetidas]
 
     if otras_distintas and len(segmentos) - len(indices_emp) >= 1:
         # Hay al menos una clienta y dos empleadas distintas nombradas en el título

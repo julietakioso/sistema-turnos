@@ -28,7 +28,7 @@ from turnos.clientas import (
     listar_clientas,
     obtener_clienta,
 )
-from turnos.config import ConfigError, cargar_config
+from turnos.config import ConfigError, cargar_config, empleadas_de_ejemplo
 from turnos.empleadas import (
     BLOQUES,
     DIAS,
@@ -320,7 +320,8 @@ def crear_app(
             for e in cfg.empleadas
         ]
         return render_template("nosotras.html", pestana_activa="nosotras", empleadas=empleadas,
-                               resaltar=request.args.get("resaltar", type=int))
+                               resaltar=request.args.get("resaltar", type=int),
+                               de_ejemplo=empleadas_de_ejemplo(cfg.empleadas))
 
     def formulario_empleada(empleada_id: int | None):  # noqa: ANN202
         if empleada_id is None:
@@ -368,8 +369,8 @@ def crear_app(
         else:
             flash(f"Se guardaron los cambios de {guardada.nombre}.", "exito")
             if empleada.nombre != guardada.nombre:
-                flash(f"Los turnos que ya están en el Calendar con «{empleada.nombre}» en el título no se cambian solos: "
-                      "el sistema los reconoce por el color.", "aviso")
+                flash(f"En sus turnos de acá en adelante, el sistema cambia «{empleada.nombre}» por "
+                      f"«{guardada.nombre}» en el título del Calendar.", "aviso")
         avisar_y_sincronizar(cfg)
         return redirect(url_for("lista_empleadas", resaltar=guardada.id, _anchor=f"empleada-{guardada.id}"))
 

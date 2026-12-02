@@ -66,6 +66,12 @@ class Intervalo:
         return self.inicio < otro.fin and otro.inicio < self.fin
 
 
+def clave_de_nombre(texto: str) -> str:
+    """Nombre sin tildes, en minúsculas y con espacios simples, para compararlo."""
+    sin_tildes = "".join(c for c in unicodedata.normalize("NFD", texto) if unicodedata.category(c) != "Mn")
+    return " ".join(sin_tildes.lower().split())
+
+
 @dataclass(frozen=True)
 class Empleada:
     id: int
@@ -79,6 +85,8 @@ class Empleada:
     horarios_por_dia: dict[int, tuple[FranjaHoraria, ...]] = field(default_factory=dict)
     # Colores que tuvo antes: sus turnos ya cargados con esos colores se siguen reconociendo (RF17).
     colores_anteriores: tuple[str, ...] = ()
+    # Nombres que tuvo antes: los títulos que todavía los dicen se reconocen y se pasan al nombre nuevo.
+    nombres_anteriores: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.nombre.strip():
@@ -120,6 +128,13 @@ class Empleada:
         object.__setattr__(self, "horarios_por_dia", normalizados)
         anteriores = tuple(dict.fromkeys(str(c).strip() for c in self.colores_anteriores if str(c).strip()))
         object.__setattr__(self, "colores_anteriores", tuple(c for c in anteriores if c != self.color_id))
+        nombres: dict[str, str] = {}
+        for nombre in self.nombres_anteriores:
+            limpio = " ".join(str(nombre).split())
+            clave = clave_de_nombre(limpio)
+            if clave and clave != clave_de_nombre(self.nombre):
+                nombres.setdefault(clave, limpio)
+        object.__setattr__(self, "nombres_anteriores", tuple(nombres.values()))
 
     def franjas_para_fecha(self, fecha: date, tz: ZoneInfo) -> tuple[Intervalo, ...]:
         franjas = self.horarios_por_dia.get(fecha.weekday(), ())

@@ -71,7 +71,9 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - Colores: se eligen entre las etiquetas del calendario (o la paleta clásica si no tiene) con una copia local por si no hay conexión. Al cambiar el color, el anterior queda en `colores_anteriores` y sus turnos se siguen reconociendo; la sincronización los pasa al color nuevo. Un color que todavía está en turnos futuros de otra empleada (también de una borrada) no se puede elegir.
     - Borrar: nunca borra turnos. Sus turnos desde ahora van a verificación (motivo `empleada_de_baja`, se cierra solo cuando el turno pasa a otra), la sincronización borra sus `LIBRE` futuros y libera su color.
     - La sincronización relee `config.json` cuando cambia, sin reiniciar. Al guardar se conserva lo que se haya agregado a mano en `config.json` y el sistema no usa.
-    - Pruebas: 49 nuevas (331 en total).
+    - Cambio de nombre: el anterior queda en `nombres_anteriores` y los títulos que lo dicen se pasan al nombre nuevo (si la misma empleada aparece dos veces en un título, cuenta una sola).
+    - Con las empleadas de ejemplo (EmpleadaUno…) la sincronización no toca `LIBRE` ni títulos y `migrar-libres` no corre. `migrar-libres` ahora muestra el avance mientras crea los `LIBRE`.
+    - Pruebas: 63 nuevas (345 en total).
   - Falta de la Etapa 4: Agenda, Recordatorios, los bloqueos de Nosotras y el panel de verificación.
 
 ### Pendiente de implementar
@@ -149,7 +151,8 @@ En la pantalla, pestaña **Nosotras**: `+ Nueva empleada`, `Editar` o `Borrar`. 
 - **Color:** el de la empleada en Google Calendar. Los que ya son de otra aparecen tachados. Si se le cambia el color, sus turnos ya cargados con el color viejo se siguen reconociendo como de ella y el sistema los pasa al nuevo.
 - **Duración habitual (1h o 1h30) y días con sus horarios:** con eso se arman sus `LIBRE`. Para horario cortado, `+ Otra franja`. Las horas se pueden escribir `9`, `9:30` o `1430`.
 - **Borrar:** pide confirmación y muestra sus turnos desde hoy. Ningún turno se borra: quedan para pasarlos a otra empleada (panel de verificación). Sus `LIBRE` futuros se borran del Calendar y su color queda libre.
-- Si cambia el nombre, los títulos viejos del Calendar no se tocan: el sistema reconoce los turnos por el color.
+- **Cambio de nombre:** el nombre de antes se sigue reconociendo en los títulos, y la sincronización lo cambia por el nuevo en sus turnos de acá en adelante. También arregla los títulos que quedaron con los dos nombres («Ana Ruiz - Juli - EmpleadaDos» → «Ana Ruiz - Juli»).
+- **Empleadas de ejemplo:** mientras sigan las de `config.example.json` (EmpleadaUno, EmpleadaDos, EmpleadaTres), la sincronización registra los turnos pero no crea ni borra `LIBRE` ni cambia títulos, y `migrar-libres` no corre. Nosotras lo avisa arriba.
 - En `"modo_solo_lectura": true`, los cambios se guardan pero los `LIBRE` del Calendar se actualizan recién al desactivarlo.
 
 ---
