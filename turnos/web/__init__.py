@@ -7,6 +7,7 @@ no pueda mandar cambios en nombre de la usuaria.
 
 from __future__ import annotations
 
+import colorsys
 import hmac
 import os
 import re
@@ -39,6 +40,7 @@ from turnos.empleadas import (
     colores_con_turnos_de_otras,
     colores_disponibles,
     guardar_empleada,
+    nombre_de_color,
     resumen_horario,
     texto_hora,
     turnos_desde,
@@ -121,6 +123,18 @@ def presentar_estado_sync(estado: EstadoSync) -> dict[str, str]:
 
 def _fondo_seguro(fondo: str | None) -> str:
     return fondo if fondo and _COLOR_HEX.match(fondo) else COLOR_DESCONOCIDO
+
+
+def _orden_de_color(fondo: str | None) -> tuple[int, float, float]:
+    """Ordena la paleta por tono, con los grises y marrones apagados al final."""
+    if not fondo or not _COLOR_HEX.match(fondo) or len(fondo) not in (4, 7):
+        return (2, 0.0, 0.0)
+    hexa = fondo[1:] if len(fondo) == 7 else "".join(ch * 2 for ch in fondo[1:])
+    rojo, verde, azul = (int(hexa[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    tono, luz, saturacion = colorsys.rgb_to_hls(rojo, verde, azul)
+    if saturacion < 0.25:
+        return (1, luz, tono)
+    return (0, round(tono * 24) / 24, luz)
 
 
 def _cuando(inicio: datetime, fin: datetime) -> str:
@@ -381,13 +395,13 @@ def crear_app(
         duenas = {e.color_id: e.nombre for e in cfg.empleadas if e.id != empleada_id}
         en_turnos = colores_con_turnos_de_otras(repo, empleada_id, ahora())
         opciones = []
-        for c in colores:
+        for c in sorted(colores, key=lambda c: _orden_de_color(c.fondo)):
             ocupado = None
             if c.id in duenas:
                 ocupado = f"de {duenas[c.id]}"
             elif c.id in en_turnos:
                 ocupado = f"turnos de {en_turnos[c.id][0]}"
-            opciones.append({"id": c.id, "fondo": _fondo_seguro(c.fondo), "nombre": c.nombre, "ocupado": ocupado})
+            opciones.append({"id": c.id, "fondo": _fondo_seguro(c.fondo), "nombre": nombre_de_color(c), "ocupado": ocupado})
         conocidos = {c.id for c in colores}
         if datos["color"] and datos["color"] not in conocidos:
             # Su color actual no está entre los del calendario (por ejemplo, un colorId clásico).

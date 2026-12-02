@@ -43,6 +43,15 @@ NOMBRES_COLORES_CLASICOS = {
     "1": "Lavanda", "2": "Salvia", "3": "Uva", "4": "Flamenco", "5": "Banana", "6": "Mandarina",
     "7": "Pavo real", "8": "Grafito", "9": "Arándano", "10": "Albahaca", "11": "Tomate",
 }
+# Los 24 colores de Google Calendar (etiquetas que vienen sin nombre), por su color.
+NOMBRES_POR_COLOR = {
+    "#d50000": "Tomate", "#e67c73": "Flamenco", "#f4511e": "Mandarina", "#f6bf26": "Banana",
+    "#33b679": "Salvia", "#0b8043": "Albahaca", "#039be5": "Pavo real", "#3f51b5": "Arándano",
+    "#7986cb": "Lavanda", "#8e24aa": "Uva", "#616161": "Grafito", "#d81b60": "Flor de cerezo",
+    "#ef6c00": "Calabaza", "#c0ca33": "Aguacate", "#009688": "Eucalipto", "#4285f4": "Cobalto",
+    "#9e69af": "Amatista", "#a79b8e": "Abedul", "#ad1457": "Radicchio", "#e4c441": "Cidra",
+    "#7cb342": "Pistacho", "#b39ddb": "Glicina", "#f09300": "Mango", "#795548": "Cacao",
+}
 CLAVE_COLORES = "colores_google"
 COLORES_VIGENTES = timedelta(hours=6)
 
@@ -130,6 +139,11 @@ def colores_de_google(cliente) -> list[OpcionColor]:  # noqa: ANN001
         return [OpcionColor(e.id, e.fondo, e.nombre) for e in etiquetas if e.id]
     return [OpcionColor(c.id, c.fondo, NOMBRES_COLORES_CLASICOS.get(c.id))
             for c in cliente.obtener_paleta_colores().values()]
+
+
+def nombre_de_color(opcion: OpcionColor) -> str | None:
+    """El nombre que le puso Google o, si la etiqueta no tiene, el del color estándar."""
+    return opcion.nombre or NOMBRES_POR_COLOR.get((opcion.fondo or "").lower())
 
 
 def colores_guardados(repo: Repositorio) -> tuple[list[OpcionColor], datetime | None]:

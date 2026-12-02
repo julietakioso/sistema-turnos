@@ -109,7 +109,8 @@ def test_lista_de_empleadas_con_color_y_horarios(navegador):
     assert '<a href="/nosotras" class="pestana activa"' in texto
     assert "Lara" in texto and "Turnos de 1h30" in texto and "Mié</dt><dd>15:00–19:30" in texto
     assert "Lun</dt><dd>9:00–13:00 y 15:00–19:00" in texto  # horario cortado
-    assert "--color: #040404" in texto  # el color de Lara, leído de Google
+    assert 'style="background-color: #040404"' in texto  # el color de Lara, leído de Google
+    assert '<meta name="darkreader-lock">' in texto  # los modos oscuros no le cambian los colores
 
 
 def test_sin_config_no_hay_pestana_nosotras(tmp_path, ruta_config):

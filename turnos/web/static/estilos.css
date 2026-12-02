@@ -228,9 +228,10 @@ h1 { font-size: 1.6rem; margin: 0 0 1rem; letter-spacing: -0.01em; }
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  background: var(--color, #b4b0bf);
+  background-color: #b4b0bf;
   box-shadow: inset 0 0 0 1px rgba(31, 29, 38, 0.12);
   flex: none;
+  forced-color-adjust: none; /* en alto contraste también se ve el color real */
 }
 .empleada-titulo { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin-bottom: 0.35rem; }
 .etiqueta {
@@ -252,7 +253,7 @@ h1 { font-size: 1.6rem; margin: 0 0 1rem; letter-spacing: -0.01em; }
 .campo-corto { max-width: 360px; }
 fieldset.campo { border: none; margin: 0; padding: 0; min-width: 0; }
 fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
-.colores { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 0.35rem; }
+.colores { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 0.35rem; }
 .color-opcion {
   position: relative;
   display: grid;
@@ -268,7 +269,7 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .color-opcion .muestra-color { width: 34px; height: 34px; }
 .color-opcion input:checked + .muestra-color { box-shadow: 0 0 0 3px var(--superficie), 0 0 0 5px var(--texto); }
 .color-opcion input:focus-visible + .muestra-color { outline: 3px solid rgba(107, 79, 187, 0.45); outline-offset: 4px; }
-.color-nombre { font-size: 0.75rem; color: var(--texto-suave); line-height: 1.2; max-width: 100%; overflow-wrap: anywhere; min-height: 0.9rem; }
+.color-nombre { font-size: 0.75rem; color: var(--texto-suave); line-height: 1.2; max-width: 100%; overflow-wrap: break-word; min-height: 0.9rem; }
 .color-opcion.ocupado { cursor: not-allowed; }
 .color-opcion.ocupado:hover { background: none; }
 .color-opcion.ocupado .muestra-color {

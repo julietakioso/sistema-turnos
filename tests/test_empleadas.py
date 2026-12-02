@@ -324,3 +324,10 @@ def test_config_limpia_los_nombres_anteriores():
     with pytest.raises(Exception, match="nombres_anteriores"):
         datos["empleadas"][0]["nombres_anteriores"] = "EmpleadaUno"
         cargar_config_desde_dict(datos)
+
+
+def test_etiquetas_sin_nombre_muestran_el_nombre_del_color():
+    from turnos.empleadas import nombre_de_color
+    assert nombre_de_color(OpcionColor("14d29b07", "#8E24AA")) == "Uva"
+    assert nombre_de_color(OpcionColor("x", "#123456")) is None
+    assert nombre_de_color(OpcionColor("y", "#8e24aa", "Juli")) == "Juli"  # el nombre que le pusieron gana

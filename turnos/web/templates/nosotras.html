@@ -14,7 +14,7 @@
   {% for item in empleadas %}
   {% set e = item.empleada %}
   <li id="empleada-{{ e.id }}" class="empleada{% if e.id == resaltar %} resaltada{% endif %}">
-    <span class="muestra-color" style="--color: {{ item.fondo }}" aria-hidden="true"></span>
+    <span class="muestra-color" style="background-color: {{ item.fondo }}" aria-hidden="true"></span>
     <div class="empleada-datos">
       <div class="empleada-titulo">
         <span class="nombre">{{ e.nombre }}</span>
