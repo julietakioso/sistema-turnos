@@ -88,7 +88,14 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - El turno se crea primero en Google Calendar con el título estándar, el color de la empleada y propiedades privadas (`origen`, `clienta_id`); después se guarda en la base y se pide una sincronización para acomodar los `LIBRE`. Si la sincronización lo ve antes, lo registra con su clienta por esas propiedades: no se duplica ni pasa a verificación.
     - Pantalla: fecha con ◀ ▶, clienta con sugerencias (nombre, apellido o teléfono) y «+ Nueva clienta» sin perder lo elegido, servicio opcional, empleada con su horario del día, duración, horarios, «Fuera de horario» y «Sobreturno» con hora a mano, el turno remarcado en el día antes de agendar, filtros por empleada, zoom y Ampliar. A la derecha, lo que hay para revisar.
     - Pruebas: 27 nuevas (384 en total).
-  - Falta de la Etapa 4: Agenda parte 2 (turnos con 2 empleadas, cancelar desde la vista, tocar un `LIBRE`), los botones del panel de verificación, Recordatorios y los bloqueos de Nosotras.
+  - [x] **Agenda**, parte 2 (01/12/2026):
+    - **Turnos con 2 empleadas (RF6):** la 2° arranca justo cuando termina la 1°; las opciones muestran el inicio de cada una y el botón, el rango completo. Se crean los dos eventos con el mismo `grupo_id`; si el 2° falla, se avisa que el 1° quedó agendado.
+    - **Cancelar desde la vista (RF7):** al tocar un turno se ve su detalle (y con quién sigue, si es seguido) y se puede cancelar con confirmación: solo ese o los dos. Antes de borrarlo del Calendar se vuelve a leer el evento; si alguien lo cambió, no lo toca. No se cancelan turnos que ya empezaron.
+    - **Tocar un `LIBRE`** (o tiempo libre o un hueco corto) precarga la empleada, la duración y el horario.
+    - La fecha se elige en un calendario del mes con ◀ ▶ (el del navegador no abría en Firefox).
+    - `python -m turnos.web` no arranca si ya hay otro sistema abierto en el mismo puerto (en Windows respondía el viejo).
+    - Pruebas: 10 nuevas (395 en total).
+  - Falta de la Etapa 4: los botones del panel de verificación, Recordatorios y los bloqueos de Nosotras.
 
 ### Pendiente de implementar
 - [ ] **Etapa 4 (resto):** Agenda, Recordatorios, bloqueos en Nosotras y verificaciones en la pantalla web (respetando el diseño validado abajo).
@@ -160,11 +167,16 @@ Después abrí http://127.0.0.1:5000 en el navegador y entrá con la contraseña
 
 Es la pantalla principal (`python -m turnos.web`, pestaña **Agenda**).
 
-1. **Fecha:** ◀ ▶ para cambiar de día, o tocar la fecha para elegirla en el calendario.
+1. **Fecha:** ◀ ▶ para cambiar de día, o tocar la fecha para abrir el calendario del mes (con ◀ ▶ para cambiar de mes).
 2. **Clienta:** escribir nombre, apellido o parte del teléfono y elegirla de la lista. Si no está, la última opción es «+ Nueva clienta»: se carga ahí mismo y queda elegida. El servicio es opcional y va en el título («Ana Ruiz - Uñas - Juli»).
 3. **Empleada y duración:** al lado de cada una se ve su horario de ese día; al elegirla se marca su duración habitual (se puede cambiar).
 4. **Horario:** los sugeridos van pegados al inicio o al turno anterior. «Otros horarios» muestra todos cada 15 min. «Fuera de horario» y «Sobreturno» permiten escribir la hora; al agendar, el sistema avisa (fuera de su horario, cuántos minutos se pisa con otro turno, un bloqueo o la clienta con otro turno a la vez) y hay que tocar «Agendar igual».
 5. **Agendar:** el turno aparece en el Calendar con su título y el color de la empleada, y los `LIBRE` de ese rato se acomodan solos. En la vista del día queda remarcado.
+6. **2 empleadas:** en «Turno con», elegir «2 empleadas», cada una con la duración de su turno. Cada opción muestra el inicio del 1° y del 2° turno («15:00 → 16:00»); la 2° empleada arranca cuando termina la 1°.
+
+En la vista del día:
+- Tocar un `LIBRE` (o un tiempo libre o un hueco corto) precarga arriba la empleada y el horario.
+- Tocar un turno muestra su detalle y el botón para cancelarlo (pide confirmación; en un turno con 2 empleadas se elige si se cancela uno o los dos). Se borra del Calendar y el `LIBRE` vuelve.
 
 En modo solo lectura la agenda se puede ver, pero no agendar.
 

@@ -25,9 +25,12 @@ from turnos.agendar import (
     AvisosAlAgendar,
     NoSePuedeAgendar,
     agendar_turno,
+    agendar_turnos_seguidos,
     armar_dia,
+    cancelar_turno,
     franjas_del_dia,
     opciones_de_horario,
+    opciones_seguidas,
     texto_duracion,
 )
 from turnos.base_datos import conectar
@@ -344,7 +347,7 @@ def crear_app(
             return ahora().date()
 
     def mostrar_agenda(fecha: date, *, seleccion: dict | None = None, avisos: list[str] | None = None,
-                       resaltar: int | None = None):  # noqa: ANN202
+                       resaltar: set[int] | None = None):  # noqa: ANN202
         cfg = config_vigente()
         repo = repositorio()
         fondos = fondos_de_color()
@@ -360,7 +363,7 @@ def crear_app(
                 continue
             bloques.append({
                 "tipo": b.tipo, "emp": b.empleada_id, "titulo": b.titulo, "turno_id": b.turno_id,
-                "alerta": b.alerta, "nuevo": b.turno_id is not None and b.turno_id == resaltar,
+                "alerta": b.alerta, "nuevo": b.turno_id is not None and b.turno_id in (resaltar or set()),
                 "color": fondos.get(b.color or "", COLOR_DESCONOCIDO) if b.tipo != "bloqueo" else None,
                 "ini": inicio_min, "fin": fin_min, "top": inicio_min - minutos_desde, "alto": fin_min - inicio_min,
                 "col": b.col, "ancho": b.ancho,
@@ -387,6 +390,18 @@ def crear_app(
                 "orden": turno.inicio if turno else ahora(),
             })
         pendientes.sort(key=lambda p: p["orden"])
+        turnos_info = {}
+        for b in dia.bloques:
+            if b.tipo != "turno" or b.turno_id is None:
+                continue
+            otros = [o for o in repo.turnos_del_grupo(b.grupo_id) if o.turno.id != b.turno_id] if b.grupo_id else []
+            turnos_info[str(b.turno_id)] = {
+                "titulo": b.titulo,
+                "horario": f"{_cuando(b.inicio, b.fin)}" + (f" · {nombres[b.empleada_id]}" if b.empleada_id in nombres else ""),
+                "grupo": " y ".join(f"{nombres.get(o.turno.empleada_id, 'otra empleada')} {texto_hora(o.turno.inicio.time())}–"
+                                    f"{texto_hora(o.turno.fin.time())}" for o in otros) or None,
+                "cancelable": b.inicio >= ahora(),
+            }
         clientas = [{"id": c.id, "nombre": c.nombre_completo,
                      "telefono": formatear_telefono_visual(c.telefono) if c.telefono else "",
                      "digitos": c.telefono or ""} for c in listar_clientas(repo.conexion)]
@@ -411,13 +426,14 @@ def crear_app(
             seleccion=seleccion or {},
             avisos=avisos or [],
             solo_lectura=cfg.modo_solo_lectura,
+            turnos_info=turnos_info,
         )
 
     @app.get("/agenda")
     def agenda():  # noqa: ANN202
         seleccion = {k: request.args.get(k) for k in ("clienta_id", "empleada", "dur") if request.args.get(k)}
-        return mostrar_agenda(fecha_pedida(request.args.get("fecha")), seleccion=seleccion,
-                              resaltar=request.args.get("resaltar", type=int))
+        resaltar = {int(x) for x in request.args.get("resaltar", "").split(",") if x.strip().isdigit()}
+        return mostrar_agenda(fecha_pedida(request.args.get("fecha")), seleccion=seleccion, resaltar=resaltar)
 
     @app.get("/agenda/horarios")
     def agenda_horarios():  # noqa: ANN202
@@ -429,11 +445,70 @@ def crear_app(
             return jsonify({"error": str(exc)}), 400
         return jsonify({"sugeridos": sugeridos, "otros": otros})
 
+    @app.get("/agenda/seguidos")
+    def agenda_seguidos():  # noqa: ANN202
+        a = request.args
+        try:
+            sugeridas, otras = opciones_seguidas(
+                repositorio(), config_vigente(), empleada_a=a.get("a", type=int) or 0, duracion_a=a.get("da", type=int) or 0,
+                empleada_b=a.get("b", type=int) or 0, duracion_b=a.get("db", type=int) or 0,
+                fecha=fecha_pedida(a.get("fecha")), ahora=ahora(), clienta_id=a.get("clienta", type=int))
+        except (NoSePuedeAgendar, ValueError) as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"sugeridos": sugeridas, "otros": otras})
+
+    @app.post("/agenda/turno/<int:turno_id>/cancelar")
+    def agenda_cancelar(turno_id: int):  # noqa: ANN202
+        fecha = fecha_pedida(request.form.get("fecha"))
+        try:
+            cancelados = cancelar_turno(repositorio(), fabrica_cliente() if fabrica_cliente else None, turno_id=turno_id,
+                                        ahora=ahora(), con_grupo=request.form.get("grupo") == "1")
+        except NoSePuedeAgendar as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("agenda", fecha=fecha.isoformat(), _anchor="vista-dia"))
+        nombres = {e.id: e.nombre for e in config_vigente().empleadas}
+        partes = [f"{g.titulo} ({nombres.get(g.turno.empleada_id, '')} {texto_hora(g.turno.inicio.time())}–"
+                  f"{texto_hora(g.turno.fin.time())})" for g in cancelados]
+        flash(("Se cancelaron los turnos " if len(partes) > 1 else "Se canceló el turno ") + " y ".join(partes) + ".", "exito")
+        fecha = cancelados[0].turno.inicio.date()
+        return redirect(url_for("agenda", fecha=fecha.isoformat(), _anchor="vista-dia"))
+
+    def _agendar_dos(f, fecha: date) -> tuple:  # noqa: ANN001
+        cfg = config_vigente()
+        hora = leer_hora(f.get("inicio_a"))
+        if hora is None:
+            raise NoSePuedeAgendar("Elegí un horario.")
+        return agendar_turnos_seguidos(
+            repositorio(), fabrica_cliente() if fabrica_cliente else None, cfg,
+            clienta_id=int(f["clienta_id"]), empleada_a=int(f.get("a") or 0), duracion_a=int(f.get("da") or 0),
+            empleada_b=int(f.get("b") or 0), duracion_b=int(f.get("db") or 0),
+            inicio_a=datetime.combine(fecha, hora, tzinfo=cfg.zona_horaria), ahora=ahora(),
+            confirmado=f.get("confirmar") == "1", servicio=" ".join((f.get("servicio") or "").split()) or None,
+        )
+
     @app.post("/agenda/turno")
     def agenda_turno():  # noqa: ANN202
         f = request.form
         fecha = fecha_pedida(f.get("fecha"))
-        seleccion = {k: f.get(k, "") for k in ("clienta_id", "clienta_nombre", "empleada", "dur", "inicio", "manual", "servicio")}
+        seleccion = {k: f.get(k, "") for k in ("clienta_id", "clienta_nombre", "empleada", "dur", "inicio", "manual",
+                                                "servicio", "modo", "a", "da", "b", "db", "inicio_a")}
+        if f.get("modo") == "dos":
+            try:
+                if not (f.get("clienta_id") or "").isdigit():
+                    raise NoSePuedeAgendar("Elegí una clienta de la lista o agregala como nueva.")
+                primero, segundo = _agendar_dos(f, fecha)
+            except AvisosAlAgendar as exc:
+                return mostrar_agenda(fecha, seleccion=seleccion, avisos=exc.avisos), 409
+            except (NoSePuedeAgendar, ValueError) as exc:
+                flash(str(exc), "error")
+                return mostrar_agenda(fecha, seleccion=seleccion), 422
+            nombres = {e.id: e.nombre for e in config_vigente().empleadas}
+            detalle = " y ".join(f"{nombres.get(g.turno.empleada_id, '')} ({texto_hora(g.turno.inicio.time())}–"
+                                 f"{texto_hora(g.turno.fin.time())})" for g in (primero, segundo))
+            flash(f"Turnos seguidos agendados: {f.get('clienta_nombre') or primero.titulo} con {detalle}, "
+                  f"{_fecha_larga(fecha, ahora().date()).lower()}.", "exito")
+            return redirect(url_for("agenda", fecha=fecha.isoformat(), resaltar=f"{primero.turno.id},{segundo.turno.id}",
+                                    _anchor="vista-dia"))
         hora = leer_hora(f.get("inicio"))
         try:
             if hora is None:

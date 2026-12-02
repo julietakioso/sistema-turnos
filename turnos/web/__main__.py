@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import socket
 import sys
 import threading
 from collections.abc import Callable, Sequence
@@ -29,6 +30,14 @@ def lector_de_colores(ruta_config: Path) -> Callable[[], list[OpcionColor]]:
         return colores_de_google(cliente)
 
     return leer
+
+
+def ya_esta_abierto(puerto: int) -> bool:
+    """True si algo ya atiende en ese puerto. En Windows dos servidores pueden quedar en el mismo puerto
+    y responde el viejo: por eso se revisa antes de arrancar."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as prueba:
+        prueba.settimeout(0.5)
+        return prueba.connect_ex(("127.0.0.1", puerto)) == 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -61,6 +70,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                         fabrica_cliente=fabrica_desde_config(config, base, ruta_config))
     except (ConfigError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    if ya_esta_abierto(args.puerto):
+        print(
+            f"ERROR: ya hay un sistema abierto en http://127.0.0.1:{args.puerto} (seguramente en otra ventana de "
+            "PowerShell). Usá ese, o cerralo con Ctrl+C antes de abrir otro.",
+            file=sys.stderr,
+        )
         return 1
 
     proceso = None

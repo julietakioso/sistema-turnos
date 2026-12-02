@@ -186,6 +186,13 @@ class Repositorio:
             "UPDATE turnos SET evento_google_id = ? WHERE evento_google_id = ?", (evento_nuevo, evento_viejo)
         )
 
+    def turnos_del_grupo(self, grupo_id: str) -> list[TurnoGuardado]:
+        """Turnos activos de un turno seguido con dos empleadas (RF6)."""
+        filas = self.conexion.execute(
+            "SELECT * FROM turnos WHERE grupo_id = ? AND estado = 'activo' ORDER BY inicio, id", (grupo_id,)
+        )
+        return [self._turno(f) for f in filas]
+
     def cancelar_turno(self, turno_id: int) -> None:
         """Cancela el turno y lo suelta del evento (RF10): así el ID puede volver a usarse."""
         self.conexion.execute(

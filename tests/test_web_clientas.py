@@ -275,3 +275,19 @@ def test_el_foco_va_al_primer_campo_con_error(ingresada) -> None:
     assert re.search(r'id="apellido"[^>]*autofocus', html)
     assert not re.search(r'id="nombre"[^>]*autofocus', html)
     assert re.search(r'id="nombre"[^>]*autofocus', ingresada.get("/clientas/nueva").get_data(as_text=True))
+
+
+def test_no_arranca_si_ya_hay_otro_sistema_abierto(tmp_path, capsys) -> None:
+    import json
+    import socket
+
+    from turnos.config import config_a_dict
+
+    ruta = tmp_path / "config.json"
+    ruta.write_text(json.dumps(config_a_dict(_config())), encoding="utf-8")
+    with socket.socket() as ocupado:
+        ocupado.bind(("127.0.0.1", 0))
+        ocupado.listen()
+        puerto = ocupado.getsockname()[1]
+        assert main_web(["--config", str(ruta), "--puerto", str(puerto), "--sin-sincronizar"]) == 1
+    assert "ya hay un sistema abierto" in capsys.readouterr().err

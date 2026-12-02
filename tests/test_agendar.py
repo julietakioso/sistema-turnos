@@ -13,8 +13,11 @@ from turnos.agendar import (
     NoSePuedeAgendar,
     _guardar,
     agendar_turno,
+    agendar_turnos_seguidos,
     armar_dia,
+    cancelar_turno,
     opciones_de_horario,
+    opciones_seguidas,
 )
 from turnos.base_datos import conectar
 from turnos.calendario_google import ClienteCalendar
@@ -236,3 +239,86 @@ def test_bloqueo_de_todo_el_dia_no_estira_la_vista(entorno):
     dia = armar_dia(entorno["repo"], entorno["config"], MIE, AHORA)
     assert (dia.desde, dia.hasta) == (time(9), time(19, 30))
     assert not [b for b in dia.bloques if b.empleada_id == 2 and b.tipo != "bloqueo"]  # ese día no atiende
+
+
+# --- Turnos seguidos con 2 empleadas (RF6) -----------------------------------------------------
+
+
+def test_opciones_seguidas_la_segunda_arranca_cuando_termina_la_primera(entorno):
+    sugeridas, otras = opciones_seguidas(entorno["repo"], entorno["config"], empleada_a=2, duracion_a=60,
+                                         empleada_b=1, duracion_b=90, fecha=MIE, ahora=AHORA)
+    assert sugeridas[0] == {"inicio_a": "14:00", "fin_a": "15:00", "inicio_b": "15:00", "fin_b": "16:30", "aviso": False}
+    assert all(o["fin_a"] == o["inicio_b"] for o in sugeridas + otras)
+    assert not {o["inicio_a"] for o in sugeridas} & {o["inicio_a"] for o in otras}
+    with pytest.raises(NoSePuedeAgendar, match="dos distintas"):
+        opciones_seguidas(entorno["repo"], entorno["config"], empleada_a=1, duracion_a=60, empleada_b=1,
+                          duracion_b=60, fecha=MIE, ahora=AHORA)
+
+
+def test_agendar_turnos_seguidos_con_codigo_de_grupo(entorno):
+    primero, segundo = agendar_turnos_seguidos(
+        entorno["repo"], entorno["cliente"], entorno["config"], clienta_id=entorno["ana"].id, empleada_a=2,
+        duracion_a=60, empleada_b=1, duracion_b=90, inicio_a=h("14:00"), ahora=AHORA, servicio="Uñas")
+    assert (primero.turno.inicio, primero.turno.fin, segundo.turno.inicio, segundo.turno.fin) == (
+        h("14:00"), h("15:00"), h("15:00"), h("16:30"))
+    assert primero.turno.grupo_id and primero.turno.grupo_id == segundo.turno.grupo_id
+    eventos = sorted(entorno["servicio"].eventos_activos(), key=lambda e: e["start"]["dateTime"])
+    assert [e["summary"] for e in eventos] == ["Ana Ruiz - Uñas - Nati", "Ana Ruiz - Uñas - Lara"]
+    assert {e["extendedProperties"]["private"]["grupo_id"] for e in eventos} == {primero.turno.grupo_id}
+    # La sincronización no los toma como turnos superpuestos ni pide revisarlos.
+    Sincronizador(entorno["repo"], entorno["cliente"], entorno["config"]).sincronizar(AHORA)
+    assert entorno["repo"].verificaciones() == []
+
+
+def test_turnos_seguidos_con_avisos(entorno):
+    _agendar(entorno, h("15:00"), dur=60, empleada=2)  # Nati ya tiene a Ana de 15 a 16
+    with pytest.raises(AvisosAlAgendar) as exc:
+        agendar_turnos_seguidos(entorno["repo"], entorno["cliente"], entorno["config"], clienta_id=entorno["ana"].id,
+                                empleada_a=1, duracion_a=60, empleada_b=2, duracion_b=60, inicio_a=h("14:00"),
+                                ahora=AHORA)
+    assert any("fuera del horario de Lara" in a for a in exc.value.avisos)
+    assert any("Se pisa con «Ana Ruiz - Nati»" in a for a in exc.value.avisos)
+    assert len(entorno["servicio"].eventos_activos()) == 1
+
+
+# --- Cancelar desde la vista del día (RF7) -------------------------------------------------------
+
+
+def test_cancelar_borra_el_evento_y_vuelve_el_libre(entorno):
+    repo, cliente, config = entorno["repo"], entorno["cliente"], entorno["config"]
+    g = _agendar(entorno, h("15:00"))
+    Sincronizador(repo, cliente, config).sincronizar(AHORA)
+    [cancelado] = cancelar_turno(repo, cliente, turno_id=g.turno.id, ahora=AHORA)
+    assert cancelado.turno.id == g.turno.id
+    assert repo.obtener_turno(g.turno.id).turno.estado.value == "cancelado"
+    assert "Ana Ruiz - Lara" not in [e["summary"] for e in entorno["servicio"].eventos_activos()]
+    r = Sincronizador(repo, cliente, config).sincronizar(AHORA + timedelta(seconds=15))
+    assert r.libres_creados == 1 and r.turnos_cancelados == 0
+    with pytest.raises(NoSePuedeAgendar, match="ya estaba cancelado"):
+        cancelar_turno(repo, cliente, turno_id=g.turno.id, ahora=AHORA)
+
+
+def test_cancelar_uno_o_los_dos_turnos_seguidos(entorno):
+    repo, cliente, config = entorno["repo"], entorno["cliente"], entorno["config"]
+    seguidos = lambda inicio: agendar_turnos_seguidos(  # noqa: E731
+        repo, cliente, config, clienta_id=entorno["ana"].id, empleada_a=2, duracion_a=60, empleada_b=1,
+        duracion_b=90, inicio_a=inicio, ahora=AHORA)
+    primero, segundo = seguidos(h("14:00"))
+    assert [g.turno.id for g in cancelar_turno(repo, cliente, turno_id=primero.turno.id, ahora=AHORA)] == [primero.turno.id]
+    assert repo.obtener_turno(segundo.turno.id).turno.estado.value == "activo"
+    tercero, cuarto = seguidos(h("16:30"))
+    cancelados = cancelar_turno(repo, cliente, turno_id=cuarto.turno.id, ahora=AHORA, con_grupo=True)
+    assert sorted(g.turno.id for g in cancelados) == sorted([tercero.turno.id, cuarto.turno.id])
+
+
+def test_no_cancela_si_cambio_en_el_calendar_o_ya_empezo(entorno):
+    repo, cliente = entorno["repo"], entorno["cliente"]
+    g = _agendar(entorno, h("15:00"))
+    evento = entorno["servicio"].eventos[g.turno.evento_google_id]
+    evento["summary"] = "Ana Ruiz - Lara (cambió)"
+    entorno["servicio"]._sellar(evento)
+    with pytest.raises(NoSePuedeAgendar, match="cambió en el Calendar"):
+        cancelar_turno(repo, cliente, turno_id=g.turno.id, ahora=AHORA)
+    assert repo.obtener_turno(g.turno.id).turno.estado.value == "activo"
+    with pytest.raises(NoSePuedeAgendar, match="ya empezó"):
+        cancelar_turno(repo, cliente, turno_id=g.turno.id, ahora=h("15:10"))
