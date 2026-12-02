@@ -27,7 +27,7 @@
       {% for c in colores %}
       <label class="color-opcion{% if c.ocupado %} ocupado{% endif %}" title="{{ c.nombre or '' }}{% if c.ocupado %} ({{ c.ocupado }}){% endif %}">
         <input type="radio" name="color" value="{{ c.id }}"{% if c.id == datos.color %} checked{% endif %}{% if c.ocupado and c.id != datos.color %} disabled{% endif %}>
-        <span class="muestra-color" style="--color: {{ c.fondo }}"></span>
+        <span class="muestra-color" style="background-color: {{ c.fondo }}"></span>
         <span class="color-nombre">{{ c.ocupado or c.nombre or '' }}</span>
       </label>
       {% endfor %}
