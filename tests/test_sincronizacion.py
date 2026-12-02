@@ -1,0 +1,335 @@
+"""Motor de sincronización (Etapa 3) contra el Google Calendar falso en memoria."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from turnos.base_datos import conectar
+from turnos.calendario_google import ClienteCalendar
+from turnos.config import ConfigSistema, cargar_config_desde_dict
+from turnos.modelos import EstadoTurno, EstadoVerificacion, MotivoVerificacion
+from turnos.repositorio import Repositorio
+from turnos.sincronizacion import ResultadoSync, Sincronizador
+
+
+TZ = ZoneInfo("America/Argentina/Buenos_Aires")
+AHORA = datetime(2026, 12, 1, 15, 30, tzinfo=TZ)  # martes
+MIE = date(2026, 12, 2)
+LARA, NATI = "4", "2"  # colorId clásico de cada una
+
+
+def h(hhmm: str, dia: date = MIE) -> datetime:
+    return datetime.combine(dia, time.fromisoformat(hhmm), tzinfo=TZ)
+
+
+def crear_config(**cambios: Any) -> ConfigSistema:
+    datos: dict[str, Any] = {
+        "zona_horaria": "America/Argentina/Buenos_Aires",
+        "fecha_implementacion": "2026-12-01",
+        "modo_solo_lectura": False,
+        "calendario_id": "cal-prueba",
+        "hoja_sheets_id": "x",
+        "credenciales_path": "credenciales/client_secret.json",
+        "password_local": "x",
+        "semanas_libre_adelante": 1,
+        "empleadas": [
+            {"id": 1, "nombre": "Lara", "color_id": LARA, "bloque_habitual_min": 90,
+             "horarios_por_dia": {"miercoles": {"inicio": "15:00", "fin": "19:30"}}},
+            {"id": 2, "nombre": "Nati", "color_id": NATI, "bloque_habitual_min": 60,
+             "horarios_por_dia": {"miercoles": {"inicio": "14:00", "fin": "19:00"}}},
+        ],
+    }
+    datos.update(cambios)
+    return cargar_config_desde_dict(datos)
+
+
+@dataclass
+class Entorno:
+    servicio: Any  # ServicioCalendarFalso de conftest.py
+    cliente: ClienteCalendar
+    repo: Repositorio
+    config: ConfigSistema
+
+    def sync(self, ahora: datetime = AHORA, **kw: Any) -> ResultadoSync:
+        return Sincronizador(self.repo, self.cliente, self.config, **kw).sincronizar(ahora)
+
+    def evento(self, titulo: str, ini: datetime, fin: datetime, color: str | None = None, **extra: Any) -> str:
+        campos: dict[str, Any] = {"summary": titulo, "start": {"dateTime": ini.isoformat()},
+                                  "end": {"dateTime": fin.isoformat()}, **extra}
+        if color:
+            campos["colorId"] = color
+        return self.servicio.agregar_evento(**campos)["id"]
+
+    def editar(self, evento_id: str, **campos: Any) -> None:
+        evento = self.servicio.eventos[evento_id]
+        evento.update(campos)
+        self.servicio._sellar(evento)
+
+    def borrar(self, evento_id: str) -> None:
+        self.editar(evento_id, status="cancelled")
+
+    def activos(self, titulo: str | None = None) -> list[tuple[str, str, str, str | None]]:
+        filas = []
+        for e in self.servicio.eventos_activos():
+            if titulo is None or e.get("summary") == titulo:
+                ini = datetime.fromisoformat(e["start"]["dateTime"]).astimezone(TZ)
+                fin = datetime.fromisoformat(e["end"]["dateTime"]).astimezone(TZ)
+                filas.append((e.get("summary"), f"{ini:%H:%M}", f"{fin:%H:%M}", e.get("colorId")))
+        return sorted(filas, key=lambda f: (f[3] or "", f[1]))
+
+    def id_de(self, titulo: str, desde: str) -> str:
+        for e in self.servicio.eventos_activos():
+            ini = datetime.fromisoformat(e["start"]["dateTime"]).astimezone(TZ)
+            if e.get("summary") == titulo and f"{ini:%H:%M}" == desde:
+                return e["id"]
+        raise KeyError((titulo, desde))
+
+    def turnos(self, estados=(EstadoTurno.ACTIVO,)):
+        return self.repo.turnos_entre(h("00:00"), h("00:00", MIE + timedelta(days=1)), estados=estados)
+
+    def pendientes(self, motivo: MotivoVerificacion | None = None):
+        return self.repo.verificaciones(motivo=motivo)
+
+
+@pytest.fixture
+def entorno(tmp_path, servicio_falso) -> Entorno:
+    servicio = servicio_falso
+    config = crear_config()
+    cliente = ClienteCalendar(servicio, "cal-prueba", TZ, solo_lectura=False)
+    conexion = conectar(tmp_path / "turnos.db")
+    yield Entorno(servicio, cliente, Repositorio(conexion, TZ), config)
+    conexion.close()
+
+
+LIBRES_MIERCOLES = [
+    ("LIBRE", "14:00", "15:00", NATI), ("LIBRE", "15:00", "16:00", NATI), ("LIBRE", "16:00", "17:00", NATI),
+    ("LIBRE", "17:00", "18:00", NATI), ("LIBRE", "18:00", "19:00", NATI),
+    ("LIBRE", "15:00", "16:30", LARA), ("LIBRE", "16:30", "18:00", LARA), ("LIBRE", "18:00", "19:30", LARA),
+]
+
+
+def test_primera_pasada_crea_los_libre_y_la_segunda_no_hace_nada(entorno):
+    r = entorno.sync()
+    assert r.libres_creados == 8 and entorno.activos("LIBRE") == LIBRES_MIERCOLES
+    assert len(entorno.repo.libres_con_evento()) == 8
+    inserciones = len(entorno.servicio.llamadas_de("insert"))
+    otra = entorno.sync(AHORA + timedelta(seconds=15))
+    assert otra.escrituras == 0 and len(entorno.servicio.llamadas_de("insert")) == inserciones
+
+
+def test_simular_no_escribe_en_el_calendar_ni_en_la_base(entorno):
+    entorno.evento("Ana Ruiz - Lara", h("16:30"), h("18:00"), LARA)
+    r = entorno.sync(simular=True)
+    assert len(r.sin_escribir["Crear LIBRE"]) == 7 and r.turnos_nuevos == 1
+    assert entorno.servicio.llamadas_de("insert") == []
+    assert entorno.repo.turnos_con_evento() == {} and entorno.repo.libres_con_evento() == {}
+
+
+def test_libre_ocupado_desde_el_celular_queda_como_turno_y_se_normaliza(entorno):
+    entorno.sync()
+    libre = entorno.id_de("LIBRE", "16:30")
+    entorno.editar(libre, summary="ana ruiz")  # la empleada escribe solo el nombre, con el color de Lara
+    entorno.editar(libre, colorId=LARA)
+    r = entorno.sync(AHORA + timedelta(seconds=15))
+    assert (r.libres_ocupados, r.turnos_nuevos, r.libres_creados, r.libres_borrados) == (1, 1, 0, 0)
+    [t] = entorno.turnos()
+    assert (t.turno.evento_google_id, t.turno.empleada_id, t.turno.inicio) == (libre, 1, h("16:30"))
+    assert libre not in entorno.repo.libres_con_evento()
+    # RF15: completa el formato estándar sin cambiar el nombre ni el horario
+    assert entorno.servicio.eventos[libre]["summary"] == "ana ruiz - Lara" and r.titulos_normalizados == 1
+    assert [v.motivo for v in entorno.pendientes()] == [MotivoVerificacion.NOMBRE_DESCONOCIDO]
+    assert entorno.sync(AHORA + timedelta(seconds=30)).escrituras == 0
+
+
+def test_turno_nuevo_encima_de_los_libre_los_corre(entorno):
+    entorno.sync()
+    entorno.evento("Carla Méndez - Nati", h("14:30"), h("15:30"), NATI)
+    r = entorno.sync(AHORA + timedelta(seconds=15))
+    assert r.turnos_nuevos == 1
+    nati = [f for f in entorno.activos("LIBRE") if f[3] == NATI]
+    assert nati == [("LIBRE", "15:30", "16:30", NATI), ("LIBRE", "16:30", "17:30", NATI),
+                    ("LIBRE", "17:30", "18:30", NATI)]
+
+
+def test_cancelacion_por_borrado_vuelve_a_crear_el_libre(entorno):
+    entorno.sync()
+    libre = entorno.id_de("LIBRE", "16:30")
+    entorno.editar(libre, summary="Ana Ruiz - Lara")
+    entorno.sync(AHORA + timedelta(seconds=15))
+    entorno.borrar(libre)
+    r = entorno.sync(AHORA + timedelta(seconds=30))
+    assert r.turnos_cancelados == 1 and r.libres_creados == 1
+    [t] = entorno.turnos(estados=list(EstadoTurno))
+    assert t.turno.estado == EstadoTurno.CANCELADO and t.turno.evento_google_id is None
+    assert ("LIBRE", "16:30", "18:00", LARA) in entorno.activos("LIBRE")
+    assert entorno.pendientes() == []  # lo pendiente del turno se cerró solo
+
+
+def test_cancelacion_por_volver_a_turno_libre_conserva_el_evento_y_lo_corrige(entorno):
+    entorno.sync()
+    libre = entorno.id_de("LIBRE", "16:30")
+    entorno.editar(libre, summary="Ana Ruiz - Lara")
+    entorno.sync(AHORA + timedelta(seconds=15))
+    entorno.editar(libre, summary="Turno libre")
+    r = entorno.sync(AHORA + timedelta(seconds=30))
+    assert r.turnos_cancelados == 1 and r.libres_creados == 0 and r.libres_corregidos == 1
+    assert entorno.servicio.eventos[libre]["summary"] == "LIBRE"  # mismo evento, normalizado
+    assert libre in entorno.repo.libres_con_evento()
+
+
+def test_turno_que_pasa_a_otra_empleada_recalcula_a_las_dos(entorno):
+    entorno.sync()
+    libre = entorno.id_de("LIBRE", "16:30")
+    entorno.editar(libre, summary="Ana Ruiz - Lara")
+    entorno.sync(AHORA + timedelta(seconds=15))
+    entorno.editar(libre, summary="Ana Ruiz - Nati", colorId=NATI, start={"dateTime": h("17:00").isoformat()},
+                   end={"dateTime": h("18:00").isoformat()})
+    r = entorno.sync(AHORA + timedelta(seconds=30))
+    assert r.turnos_modificados == 1
+    [t] = entorno.turnos()
+    assert (t.turno.empleada_id, t.turno.inicio) == (2, h("17:00"))
+    assert ("LIBRE", "16:30", "18:00", LARA) in entorno.activos("LIBRE")
+    assert ("LIBRE", "17:00", "18:00", NATI) not in entorno.activos("LIBRE")
+
+
+def test_bloqueo_por_convencion_no_borra_turnos_y_avisa(entorno):
+    entorno.sync()
+    libre = entorno.id_de("LIBRE", "16:30")
+    entorno.editar(libre, summary="Ana Ruiz - Lara")
+    entorno.sync(AHORA + timedelta(seconds=15))
+    bloqueo = entorno.evento("NO DISPONIBLE - Lara", h("16:30"), h("19:30"))
+    r = entorno.sync(AHORA + timedelta(seconds=30))
+    assert r.bloqueos_nuevos == 1 and r.libres_borrados == 1  # el LIBRE de 18:00 queda bajo el bloqueo
+    assert [t.turno.estado for t in entorno.turnos()] == [EstadoTurno.ACTIVO]
+    [v] = entorno.pendientes(MotivoVerificacion.CONFLICTO_BLOQUEO)
+    assert "bloqueo «NO DISPONIBLE - Lara»" in r.para_verificar[0]
+    assert entorno.sync(AHORA + timedelta(seconds=45)).verificaciones_nuevas == 0
+
+    entorno.borrar(bloqueo)
+    r = entorno.sync(AHORA + timedelta(seconds=60))
+    assert r.libres_creados == 1 and ("LIBRE", "18:00", "19:30", LARA) in entorno.activos("LIBRE")
+    assert entorno.pendientes(MotivoVerificacion.CONFLICTO_BLOQUEO) == []  # se resolvió solo
+
+
+def test_bloqueo_de_dia_completo_de_todo_el_local(entorno):
+    entorno.sync()
+    entorno.servicio.agregar_evento(summary="FERIADO", start={"date": "2026-12-02"}, end={"date": "2026-12-03"})
+    r = entorno.sync(AHORA + timedelta(seconds=15))
+    assert r.bloqueos_nuevos == 1 and r.libres_borrados == 8 and entorno.activos("LIBRE") == []
+
+
+def test_turnos_superpuestos_cargados_a_mano_un_solo_pendiente(entorno):
+    a = entorno.evento("Ana Ruiz - Lara", h("16:00"), h("17:30"), LARA)
+    entorno.evento("Carla Méndez - Lara", h("17:00"), h("18:00"), LARA)
+    entorno.evento("Ana Ruiz - Nati", h("17:00"), h("18:00"), NATI)  # misma clienta con otra empleada
+    r = entorno.sync()
+    [v] = entorno.pendientes(MotivoVerificacion.TURNOS_SUPERPUESTOS)
+    assert len(v.turno_ids) == 3 and r.para_verificar[-1].startswith("Turnos superpuestos")
+    assert entorno.sync(AHORA + timedelta(seconds=15)).verificaciones_nuevas == 0
+
+    entorno.repo.cambiar_estado_verificacion(v.id, EstadoVerificacion.RESUELTA)  # 'Dejar así'
+    entorno.repo.commit()
+    assert entorno.sync(AHORA + timedelta(seconds=30)).verificaciones_nuevas == 0
+    entorno.editar(a, start={"dateTime": h("16:15").isoformat()})  # cambió el horario: vuelve a aparecer
+    entorno.sync(AHORA + timedelta(seconds=45))
+    assert len(entorno.pendientes(MotivoVerificacion.TURNOS_SUPERPUESTOS)) == 1
+
+
+def test_turnos_que_dejan_de_pisarse_cierran_el_pendiente(entorno):
+    entorno.evento("Ana Ruiz - Lara", h("16:00"), h("17:30"), LARA)
+    b = entorno.evento("Carla Méndez - Lara", h("17:00"), h("18:00"), LARA)
+    entorno.sync()
+    entorno.editar(b, start={"dateTime": h("17:30").isoformat()}, end={"dateTime": h("18:30").isoformat()})
+    entorno.sync(AHORA + timedelta(seconds=15))
+    assert entorno.pendientes(MotivoVerificacion.TURNOS_SUPERPUESTOS) == []
+
+
+def test_no_toca_eventos_que_ya_empezaron(entorno):
+    entorno.evento("ana ruiz", h("15:00", date(2026, 12, 1)), h("16:30", date(2026, 12, 1)), LARA)
+    r = entorno.sync()
+    assert r.turnos_nuevos == 1 and r.titulos_normalizados == 0
+    assert entorno.servicio.llamadas_de("patch") == []
+
+
+def test_solo_lectura_registra_los_turnos_pero_no_escribe(entorno):
+    entorno.config = crear_config(modo_solo_lectura=True)
+    entorno.evento("ana ruiz", h("16:30"), h("18:00"), LARA)
+    r = entorno.sync()
+    assert r.turnos_nuevos == 1 and len(entorno.repo.turnos_con_evento()) == 1
+    assert set(r.sin_escribir) == {"Crear LIBRE", "Normalizar título y color"}
+    assert entorno.servicio.llamadas_de("insert") == [] and entorno.servicio.llamadas_de("patch") == []
+
+
+def test_series_libre_sin_migrar_no_se_tocan(entorno):
+    for desde, hasta in (("15:00", "16:30"), ("18:00", "19:30")):
+        entorno.evento("LIBRE", h(desde), h(hasta), LARA, recurringEventId="serie1")
+    entorno.evento("Ana Ruiz", h("16:30"), h("18:00"), LARA, recurringEventId="serie1")  # ocurrencia sobreescrita
+    r = entorno.sync()
+    assert r.turnos_nuevos == 1 and r.libres_creados == 0 and "sin migrar" in r.avisos[0]
+    assert entorno.servicio.llamadas_de("insert") == [] and entorno.servicio.llamadas_de("delete") == []
+
+
+def test_evento_movido_fuera_de_la_ventana_no_se_cancela(entorno):
+    turno = entorno.evento("Ana Ruiz - Lara", h("16:30"), h("18:00"), LARA)
+    entorno.sync()
+    lejos = MIE + timedelta(weeks=3)
+    entorno.editar(turno, start={"dateTime": h("16:30", lejos).isoformat()},
+                   end={"dateTime": h("18:00", lejos).isoformat()})
+    r = entorno.sync(AHORA + timedelta(seconds=15))
+    assert r.turnos_cancelados == 0 and r.turnos_modificados == 1
+    assert entorno.repo.turnos_con_evento()[turno].turno.inicio == h("16:30", lejos)
+
+
+def test_no_borra_un_libre_que_alguien_ocupo_en_el_medio(entorno, monkeypatch):
+    entorno.sync()
+    libre = entorno.id_de("LIBRE", "18:00")
+    entorno.evento("Ana Ruiz - Lara", h("17:30"), h("19:00"), LARA)  # obliga a mover los LIBRE de Lara
+    original = entorno.cliente.obtener_evento
+
+    def ocupado_justo_ahora(evento_id):
+        if evento_id == libre:  # una empleada lo ocupa entre la lectura y el borrado
+            entorno.editar(libre, summary="Carla Méndez - Lara")
+        return original(evento_id)
+
+    monkeypatch.setattr(entorno.cliente, "obtener_evento", ocupado_justo_ahora)
+    entorno.sync(AHORA + timedelta(seconds=15))
+    assert entorno.servicio.eventos[libre]["status"] == "confirmed"
+    assert entorno.servicio.eventos[libre]["summary"] == "Carla Méndez - Lara"
+    monkeypatch.undo()
+    r = entorno.sync(AHORA + timedelta(seconds=30))
+    assert r.libres_ocupados == 1  # la pasada siguiente lo toma como turno
+
+
+def test_limite_de_escrituras_por_pasada(entorno):
+    r = entorno.sync(max_escrituras=3)
+    assert r.libres_creados == 3 and r.quedan_escrituras
+    r = entorno.sync(AHORA + timedelta(seconds=15), max_escrituras=10)
+    assert r.libres_creados == 5 and not r.quedan_escrituras
+
+
+def test_eventos_de_todo_el_dia_que_no_son_bloqueos_no_son_turnos(entorno):
+    entorno.servicio.agregar_evento(summary="Cumple de mamá", start={"date": "2026-12-02"}, end={"date": "2026-12-03"})
+    r = entorno.sync()
+    assert r.turnos_nuevos == 0 and r.libres_creados == 8
+
+
+def test_libre_sin_color_de_ninguna_empleada_se_ignora(entorno):
+    ajeno = entorno.evento("LIBRE", h("10:00"), h("11:00"))
+    r = entorno.sync()
+    assert "sin color" in r.avisos[0] and ajeno not in entorno.repo.libres_con_evento()
+    assert ("LIBRE", "10:00", "11:00", None) in entorno.activos("LIBRE")  # no lo borra
+
+
+def test_al_corregir_el_titulo_se_cierra_el_pendiente_que_ya_no_aplica(entorno):
+    turno = entorno.evento("Ana Ruiz", h("16:30"), h("18:00"))  # sin color ni empleada
+    entorno.sync()
+    assert [v.motivo for v in entorno.pendientes()] == [MotivoVerificacion.SIN_COLOR,
+                                                        MotivoVerificacion.NOMBRE_DESCONOCIDO]
+    entorno.editar(turno, summary="Ana Ruiz - Lara", colorId=LARA)
+    entorno.sync(AHORA + timedelta(seconds=15))
+    assert [v.motivo for v in entorno.pendientes()] == [MotivoVerificacion.NOMBRE_DESCONOCIDO]

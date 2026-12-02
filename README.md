@@ -38,7 +38,15 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
 ### En curso
 - [ ] **Etapa 3 — Base local y sincronización** (empezada el 01/12/2026):
   - [x] Base local: tablas `empleadas`, `turnos`, `bloques_libres`, `bloqueos`, `verificaciones` (con `verificacion_turnos` para agrupar turnos superpuestos) y `estado_sync` en `datos/turnos.db`. Las fechas se guardan en UTC. `turnos/repositorio.py` las lee y escribe, y copia las empleadas de `config.json` a `empleadas` (si dos empleadas intercambian colores no hay choque, y la que sale de la config libera el suyo). Se agregó el motivo `turnos_superpuestos`.
-  - [ ] Motor de sincronización: casos manuales, cancelaciones, bloqueos, turnos superpuestos, recálculo de `LIBRE` y normalización (RF9–RF15).
+  - [x] Motor de sincronización (`turnos/sincronizacion.py`): en cada pasada lee los eventos desde ahora hasta `semanas_libre_adelante` semanas, los compara con la base y:
+    - detecta turno nuevo o duplicado, `LIBRE` ocupado (mismo evento, pasa a turno), turno modificado (horario, clienta, empleada o color) y cancelaciones (borrado o vuelta a `LIBRE`/`Turno libre`, el turno queda `cancelado` y suelta el evento);
+    - si un evento registrado desaparece, pregunta por él antes de darlo por borrado (puede haberse movido fuera de la ventana);
+    - reconoce bloqueos por convención (también de día completo) sin borrar turnos, y manda a verificación los turnos que quedan debajo;
+    - manda a verificación lo que no puede interpretar y junta en **un solo pendiente** los turnos superpuestos cargados a mano (misma clienta, o misma empleada con clientas distintas). Si se elige "Dejar así" no vuelve a aparecer salvo que cambie el horario, la empleada o la clienta de alguno, y si dejan de pisarse se cierra solo;
+    - recalcula los `LIBRE` de cada empleada y día (RF9) y escribe solo las diferencias, conservando los que coinciden exactamente y corrigiendo a `LIBRE` los que dicen `Turno libre`;
+    - normaliza título y color de los turnos futuros (RF15), salvo cuando el título trae un teléfono que todavía no está en la ficha;
+    - **seguridad (RF12):** nunca cambia horarios ni borra turnos, no toca eventos que ya empezaron y antes de cada escritura vuelve a leer el evento (con `etag`): si alguien lo cambió en el medio, no escribe y lo toma la pasada siguiente;
+    - hace como máximo 60 escrituras por pasada (el resto en la siguiente), no escribe en `modo_solo_lectura` y no toca los `LIBRE` mientras haya series `LIBRE` repetidas sin migrar. Con `simular=True` no escribe nada y devuelve lo que haría.
   - [ ] Proceso único cada 15 segundos, con espera progresiva ante errores y aviso sin conexión (RF13, RNF4).
   - [ ] Migración única de `LIBRE` repetidos (RF8), probada en el calendario de prueba.
 - [ ] **Etapa 4 — Pantalla web:** la pestaña **Clientas** ya funciona (01/12/2026). Ver [Pantalla web](#pantalla-web-clientas).
