@@ -18,6 +18,14 @@
 
   <fieldset class="campo{% if errores.color %} con-error{% endif %}">
     <legend>Color en Google Calendar</legend>
+    {% if sugerido %}
+      {% set texto_turnos = sugerido.cantidad ~ (' turno' if sugerido.cantidad == 1 else ' turnos') %}
+      {% if sugerido.id != datos.color %}
+      <p class="mensaje aviso">Sus turnos del Calendar («… - {{ empleada.nombre }}», {{ texto_turnos }}) tienen el color <strong>{{ sugerido.nombre or 'marcado' }}</strong>, no el elegido. Si es el suyo, elegilo abajo.</p>
+      {% else %}
+      <p class="ayuda">Es el color de sus turnos del Calendar («… - {{ empleada.nombre }}», {{ texto_turnos }}).</p>
+      {% endif %}
+    {% endif %}
     {% if sin_colores %}
       <p class="mensaje aviso">No se pudieron leer los colores de Google Calendar (sin conexión o falta iniciar sesión con Google). Probá de nuevo en un rato.</p>
     {% elif not colores_al_dia %}
@@ -29,6 +37,7 @@
         <input type="radio" name="color" value="{{ c.id }}"{% if c.id == datos.color %} checked{% endif %}{% if c.ocupado and c.id != datos.color %} disabled{% endif %}>
         <span class="muestra-color" style="background-color: {{ c.fondo }}"></span>
         <span class="color-nombre">{{ c.ocupado or c.nombre or '' }}</span>
+        {% if c.de_sus_turnos %}<span class="marca-turnos">sus turnos</span>{% endif %}
       </label>
       {% endfor %}
     </div>

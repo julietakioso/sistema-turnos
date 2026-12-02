@@ -331,3 +331,16 @@ def test_etiquetas_sin_nombre_muestran_el_nombre_del_color():
     assert nombre_de_color(OpcionColor("14d29b07", "#8E24AA")) == "Uva"
     assert nombre_de_color(OpcionColor("x", "#123456")) is None
     assert nombre_de_color(OpcionColor("y", "#8e24aa", "Juli")) == "Juli"  # el nombre que le pusieron gana
+
+
+def test_colores_de_sus_turnos_mira_solo_el_nombre_del_final(ruta, repo):
+    from turnos.empleadas import colores_de_sus_turnos
+    _turno(repo, 2, "cacao", titulo="Julieta Martínez - Juli")
+    _turno(repo, 2, "cacao", dias=2, titulo="Ana Ruiz - juli")
+    _turno(repo, 2, "uva", dias=3, titulo="Julieta Martínez")  # sin guion: no dice de quién es
+    _turno(repo, 1, "pistacho", dias=4, titulo="Juli Gómez - Lara")  # Juli es la clienta
+    juli = guardar_empleada(ruta, repo, empleada_id=2, nombre="Juli", color=NATI, bloque="60",
+                            horarios={2: [("14:00", "19:00")]}, ahora=AHORA)
+    assert colores_de_sus_turnos(repo, juli) == [("cacao", 2)]
+    _turno(repo, 2, "verde", dias=5, titulo="Sofía Paz - Nati")  # su nombre de antes también cuenta
+    assert colores_de_sus_turnos(repo, cargar_config(ruta).empleadas[1]) == [("cacao", 2), ("verde", 1)]

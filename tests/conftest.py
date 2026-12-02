@@ -141,6 +141,8 @@ class ServicioCalendarFalso:
         self.etiquetas = etiquetas
         # Si es True, al cortar una serie quedan sus ocurrencias modificadas (para probar la limpieza).
         self.conservar_excepciones = False
+        # Como Google en un calendario con etiquetas (2026): un colorId clásico se guarda como su etiqueta.
+        self.clasicos_a_etiqueta: dict[str, str] = {}
         self.calendarios = calendarios or [
             {"id": calendario_id, "summary": "Turnos prueba", "accessRole": "owner"}
         ]
@@ -224,9 +226,16 @@ class ServicioCalendarFalso:
         else:
             cuerpo.pop("eventLabelId", None)
         cuerpo.update(kind="calendar#event", status="confirmed")
+        self._clasico_a_etiqueta(cuerpo)
         self._sellar(cuerpo)
         self.eventos[cuerpo["id"]] = cuerpo
         return copy.deepcopy(cuerpo)
+
+    def _clasico_a_etiqueta(self, evento: dict[str, Any]) -> None:
+        etiqueta = self.clasicos_a_etiqueta.get(str(evento.get("colorId", "")))
+        if etiqueta:
+            evento.pop("colorId")
+            evento["eventLabelId"] = etiqueta
 
     def _chequear_borrado_y_etag(self, evento: dict[str, Any], headers: dict[str, str]) -> None:
         if evento.get("status") == "cancelled":
@@ -250,6 +259,7 @@ class ServicioCalendarFalso:
         else:
             cambios.pop("eventLabelId", None)  # Con la versión 0 la etiqueta no se toca
         evento.update(cambios)
+        self._clasico_a_etiqueta(evento)
         self._sellar(evento)
         if "recurrence" in cambios:
             self._aplicar_corte(evento)

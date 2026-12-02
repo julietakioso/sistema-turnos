@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
@@ -191,6 +192,21 @@ def proximo_id(config: ConfigSistema, repo: Repositorio) -> int:
 def nombres_guardados(repo: Repositorio) -> dict[int, str]:
     """Nombres de todas las empleadas que pasaron por el sistema, también las borradas."""
     return {f["id"]: f["nombre"] for f in repo.conexion.execute("SELECT id, nombre FROM empleadas")}
+
+
+def colores_de_sus_turnos(repo: Repositorio, empleada: Empleada) -> list[tuple[str, int]]:
+    """Colores de los turnos del Calendar que terminan con su nombre («… - Juli»), del más usado al menos.
+
+    El nombre se mira solo después del último guion y sin distinguir mayúsculas ni tildes, así
+    «Julieta Martínez - Juli» cuenta para Juli pero «Julieta Martínez» no.
+    """
+    nombres = {clave_de_nombre(n) for n in (empleada.nombre, *empleada.nombres_anteriores)}
+    cuenta: Counter[str] = Counter()
+    for fila in repo.conexion.execute("SELECT titulo, color FROM turnos WHERE color IS NOT NULL"):
+        partes = [p for p in re.split(r"\s*[-–—]\s*", fila["titulo"] or "") if p.strip()]
+        if len(partes) >= 2 and clave_de_nombre(partes[-1]) in nombres:
+            cuenta[fila["color"]] += 1
+    return cuenta.most_common()
 
 
 def colores_con_turnos_de_otras(repo: Repositorio, empleada_id: int | None, ahora: datetime) -> dict[str, tuple[str, int]]:

@@ -272,3 +272,31 @@ def test_empleada_limpia_los_nombres_anteriores() -> None:
     emp = Empleada(id=1, nombre="Juli", color_id="1", bloque_habitual_min=60, horarios_por_dia=franja,
                    nombres_anteriores=("EmpleadaDos", " empleadados ", "JULI", "Jul i"))
     assert emp.nombres_anteriores == ("EmpleadaDos", "Jul i")
+
+
+
+# --- La empleada va solo al final, después del último guion ----------------------------------
+
+
+def _con_juli() -> list[Empleada]:
+    franja = {1: FranjaHoraria(time(15, 0), time(19, 30))}
+    return [*_empleadas(), Empleada(id=3, nombre="Juli", color_id="7", bloque_habitual_min=60, horarios_por_dia=franja)]
+
+
+@pytest.mark.parametrize("final", ["Juli", "juli", "JULI", " Juli "])
+def test_nombre_de_la_empleada_al_final_con_o_sin_mayusculas(final) -> None:
+    r = interpretar_evento_calendar(f"Julieta Martínez -{final}", "7", _con_juli(), [])
+    assert r.empleada.nombre == "Juli" and r.nombre_clienta_detectado == "Julieta Martínez"
+    assert r.titulo_normalizado == "Julieta Martínez - Juli"
+    assert MotivoVerificacion.CONFLICTO_EMPLEADA not in r.motivos_verificacion
+
+
+def test_titulo_dado_vuelta_no_se_adivina() -> None:
+    r = interpretar_evento_calendar("Juli - Ana Ruiz", "7", _con_juli(), [])
+    assert MotivoVerificacion.TITULO_INVALIDO in r.motivos_verificacion
+    assert r.titulo_normalizado is None and not r.requiere_normalizar_calendar
+
+
+def test_clienta_con_nombre_de_empleada_y_servicio_no_toma_a_la_empleada_del_principio() -> None:
+    r = interpretar_evento_calendar("Juli Gómez - Uñas", "1", _con_juli(), [])
+    assert r.empleada.nombre == "Elena" and r.nombre_clienta_detectado == "Juli Gómez" and r.servicio == "Uñas"

@@ -38,6 +38,7 @@ from turnos.empleadas import (
     OpcionColor,
     borrar_empleada,
     colores_con_turnos_de_otras,
+    colores_de_sus_turnos,
     colores_disponibles,
     guardar_empleada,
     nombre_de_color,
@@ -326,13 +327,23 @@ def crear_app(
     @app.get("/nosotras")
     def lista_empleadas():  # noqa: ANN202
         cfg = config_actual()
-        colores, _ = colores_disponibles(repositorio(), leer_colores, ahora())
-        fondos = {c.id: _fondo_seguro(c.fondo) for c in colores}
-        empleadas = [
-            {"empleada": e, "fondo": fondos.get(e.color_id, COLOR_DESCONOCIDO), "horario": resumen_horario(e),
-             "bloque": BLOQUES.get(e.bloque_habitual_min, f"{e.bloque_habitual_min} min")}
-            for e in cfg.empleadas
-        ]
+        repo = repositorio()
+        colores, _ = colores_disponibles(repo, leer_colores, ahora())
+        por_id = {c.id: c for c in colores}
+        empleadas = []
+        for e in cfg.empleadas:
+            de_sus_turnos = colores_de_sus_turnos(repo, e)
+            otro_color = None
+            if de_sus_turnos and de_sus_turnos[0][0] != e.color_id:
+                sugerido = por_id.get(de_sus_turnos[0][0])
+                otro_color = (sugerido and nombre_de_color(sugerido)) or "otro color"
+            empleadas.append({
+                "empleada": e,
+                "fondo": _fondo_seguro(por_id[e.color_id].fondo) if e.color_id in por_id else COLOR_DESCONOCIDO,
+                "horario": resumen_horario(e),
+                "bloque": BLOQUES.get(e.bloque_habitual_min, f"{e.bloque_habitual_min} min"),
+                "otro_color": otro_color,
+            })
         return render_template("nosotras.html", pestana_activa="nosotras", empleadas=empleadas,
                                resaltar=request.args.get("resaltar", type=int),
                                de_ejemplo=empleadas_de_ejemplo(cfg.empleadas))
@@ -402,6 +413,10 @@ def crear_app(
             elif c.id in en_turnos:
                 ocupado = f"turnos de {en_turnos[c.id][0]}"
             opciones.append({"id": c.id, "fondo": _fondo_seguro(c.fondo), "nombre": nombre_de_color(c), "ocupado": ocupado})
+        de_sus_turnos = colores_de_sus_turnos(repo, empleada) if empleada is not None else []
+        sugerido = de_sus_turnos[0] if de_sus_turnos else None
+        for opcion in opciones:
+            opcion["de_sus_turnos"] = sugerido is not None and opcion["id"] == sugerido[0]
         conocidos = {c.id for c in colores}
         if datos["color"] and datos["color"] not in conocidos:
             # Su color actual no está entre los del calendario (por ejemplo, un colorId clásico).
@@ -416,6 +431,10 @@ def crear_app(
             datos=datos,
             errores=errores or {},
             colores=opciones,
+            sugerido=None if sugerido is None else {
+                "id": sugerido[0], "cantidad": sugerido[1],
+                "nombre": next((o["nombre"] for o in opciones if o["id"] == sugerido[0]), None),
+            },
             colores_al_dia=al_dia and bool(colores),
             sin_colores=not colores,
             bloques=bloques,

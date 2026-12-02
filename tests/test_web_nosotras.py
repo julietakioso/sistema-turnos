@@ -261,3 +261,20 @@ def test_el_color_de_la_borrada_con_turnos_queda_reservado(navegador, tmp_path):
     assert re.search(r'value="2"\s+disabled', texto) and "turnos de Nati" in texto
     respuesta = _formulario(navegador, color="2")
     assert respuesta.status_code == 422 and "1 turno de Nati" in _texto(respuesta)
+
+
+
+def test_muestra_el_color_que_usan_sus_turnos_del_calendar(navegador, tmp_path):
+    repo = _repo(tmp_path)
+    repo.sincronizar_empleadas(cargar_config(tmp_path / "config.json").empleadas)
+    inicio = datetime.combine(datetime.now(TZ).date() + timedelta(days=2), time(10), tzinfo=TZ)
+    repo.insertar_turno(Turno(inicio, inicio + timedelta(hours=1), empleada_id=2, evento_google_id="e1"),
+                        "Julieta Martínez - nati", "6", ORIGEN_CALENDAR)
+    repo.commit()
+    texto = _texto(navegador.get("/nosotras"))
+    assert "Sus turnos del Calendar tienen el color Mandarina" in texto
+    texto = _texto(navegador.get("/nosotras/2/editar"))
+    assert "tienen el color <strong>Mandarina</strong>, no el elegido" in texto and "sus turnos</span>" in texto
+    _formulario(navegador, "/nosotras/2/editar", nombre="Nati", color="6", bloque="60", dias={0: [("09:00", "13:00")]})
+    assert "Es el color de sus turnos del Calendar" in _texto(navegador.get("/nosotras/2/editar"))
+    assert "revisá su color" not in _texto(navegador.get("/nosotras"))

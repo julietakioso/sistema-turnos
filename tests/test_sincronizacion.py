@@ -407,3 +407,21 @@ def test_titulos_con_el_nombre_de_antes_pasan_al_nombre_nuevo(entorno):
     assert r.titulos_normalizados == 2
     assert sorted(t.turno.empleada_id for t in entorno.turnos()) == [1, 2]
     assert entorno.sync(AHORA + timedelta(seconds=15)).escrituras == 0
+
+
+
+def test_color_clasico_que_google_guarda_como_etiqueta_no_se_corrige_en_cada_pasada(entorno):
+    # En un calendario con etiquetas, Google guarda el colorId "4" de Lara como la etiqueta del mismo color.
+    entorno.servicio.clasicos_a_etiqueta = {LARA: "etiqueta-flamenco"}
+    primera = entorno.sync()
+    assert primera.libres_creados == 8
+    assert {f[3] for f in entorno.activos("LIBRE") if f[3] != NATI} == {None}  # Lara: etiqueta, sin colorId
+    for segundos in (15, 30):
+        r = entorno.sync(AHORA + timedelta(seconds=segundos))
+        assert (r.escrituras, r.libres_corregidos, r.quedan_escrituras) == (0, 0, False)
+    # Un turno cargado a mano con esa etiqueta es de Lara y no se "corrige" el color.
+    turno = entorno.evento("Ana Ruiz - Lara", h("15:00"), h("16:30"), eventLabelId="etiqueta-flamenco")
+    r = entorno.sync(AHORA + timedelta(seconds=45))
+    [t] = [g for g in entorno.turnos() if g.turno.evento_google_id == turno]
+    assert t.turno.empleada_id == 1 and r.titulos_normalizados == 0
+    assert entorno.sync(AHORA + timedelta(seconds=60)).escrituras == 0
