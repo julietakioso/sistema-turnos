@@ -45,6 +45,7 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - manda a verificación lo que no puede interpretar y junta en **un solo pendiente** los turnos superpuestos cargados a mano (misma clienta, o misma empleada con clientas distintas). Si se elige "Dejar así" no vuelve a aparecer salvo que cambie el horario, la empleada o la clienta de alguno, y si dejan de pisarse se cierra solo;
     - recalcula los `LIBRE` de cada empleada y día (RF9) y escribe solo las diferencias, conservando los que coinciden exactamente y corrigiendo a `LIBRE` los que dicen `Turno libre`;
     - normaliza título y color de los turnos futuros (RF15), salvo cuando el título trae un teléfono que todavía no está en la ficha;
+    - si la clienta se carga después en Clientas, en la pasada siguiente el turno queda vinculado a su ficha, se completa el título (también los nombres de tres palabras, como «Juan Cruz Neira») y se cierran los pendientes que ya no aplican. Lo que se dejó como estaba no vuelve a verificación;
     - **seguridad (RF12):** nunca cambia horarios ni borra turnos, no toca eventos que ya empezaron y antes de cada escritura vuelve a leer el evento (con `etag`): si alguien lo cambió en el medio, no escribe y lo toma la pasada siguiente;
     - hace como máximo 60 escrituras por pasada (el resto en la siguiente), no escribe en `modo_solo_lectura` y no toca los `LIBRE` mientras haya series `LIBRE` repetidas sin migrar. Con `simular=True` no escribe nada y devuelve lo que haría.
   - [x] Proceso de sincronización (`turnos/proceso_sync.py`): una pasada cada `intervalo_sync_segundos` (15 s por defecto).
@@ -75,7 +76,7 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - Con las empleadas de ejemplo (EmpleadaUno…) la sincronización no toca `LIBRE` ni títulos y `migrar-libres` no corre. `migrar-libres` ahora muestra el avance mientras crea los `LIBRE`.
     - La empleada se lee solo del final del título, después del último guion, sin distinguir mayúsculas ni tildes («Julieta Martínez - juli» es de Juli; «Julieta Martínez» no). Un título dado vuelta («Juli - Ana Ruiz») va a verificación en vez de adivinarse.
     - Si Google guarda un color con otro ID (un colorId clásico pasa a su etiqueta), la sincronización lo anota y lo toma como el mismo color: antes lo "corregía" en cada pasada sin parar.
-    - Pruebas: 73 nuevas (355 en total).
+    - Pruebas: 75 nuevas (357 en total).
   - Falta de la Etapa 4: Agenda, Recordatorios, los bloqueos de Nosotras y el panel de verificación.
 
 ### Pendiente de implementar

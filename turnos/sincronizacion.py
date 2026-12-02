@@ -47,6 +47,7 @@ from turnos.repositorio import (
     LibreGuardado,
     Repositorio,
     TurnoGuardado,
+    VerificacionGuardada,
     a_texto,
 )
 from turnos.titulos import (
@@ -119,6 +120,7 @@ class ResultadoSync:
     libres_borrados: int = 0
     libres_corregidos: int = 0
     titulos_normalizados: int = 0
+    clientas_vinculadas: int = 0
     acciones: list[str] = field(default_factory=list)
     para_verificar: list[str] = field(default_factory=list)
     sin_escribir: dict[str, list[str]] = field(default_factory=dict)  # lo que no se escribió y por qué
@@ -178,6 +180,9 @@ class Sincronizador:
             self._r.eventos_leidos = len(eventos)
             self._clientas = self.repo.clientas()
             self._turnos = self.repo.turnos_con_evento()
+            self._con_pendientes_de_titulo = {
+                i for v in self.repo.verificaciones() if v.motivo in MOTIVOS_DE_TITULO for i in v.turno_ids
+            }
             self._libres = self.repo.libres_con_evento()
             self._bloqueos = self.repo.bloqueos_con_evento()
 
@@ -368,6 +373,7 @@ class Sincronizador:
         cambio_color = (ev.color or None) != (g.color or None)
         if not (cambio_horario or cambio_titulo or cambio_color):
             if t.estado == EstadoTurno.ACTIVO:
+                g = self._vincular_clienta(g, interp)
                 self._candidato_a_normalizar(g, interp)  # por si una normalización anterior no llegó a escribirse
             return
         if t.estado == EstadoTurno.IGNORADO:
@@ -479,14 +485,35 @@ class Sincronizador:
                 self._accion(f"Bloqueo borrado en el Calendar: {describir(g.titulo, g.bloqueo.inicio, g.bloqueo.fin)}")
 
     # ================================================================ verificaciones (RF15-RF17, RF10)
-    def _verificar_titulo(self, g: TurnoGuardado, interp: ResultadoInterpretacion) -> None:
-        if g.turno.inicio.date() < self.config.fecha_implementacion:
-            return  # el panel muestra pendientes desde la fecha de implementación (RF16)
+    def _vincular_clienta(self, g: TurnoGuardado, interp: ResultadoInterpretacion) -> TurnoGuardado:
+        """Turno que no cambió, pero la clienta se cargó (o se corrigió su ficha) después (RF16).
+
+        Queda vinculado a su ficha y se cierran los pendientes de título que ya no aplican. Sin cambios
+        en el evento no se crean pendientes nuevos: lo que se dejó como estaba no vuelve a aparecer.
+        """
+        t = g.turno
+        if t.clienta_id is None and interp.clienta_exacta is not None:
+            g = self.repo.actualizar_turno(replace(t, clienta_id=interp.clienta_exacta.id), g.titulo, g.color, g.origen)
+            self._turnos[t.evento_google_id] = g
+            self._r.clientas_vinculadas += 1
+            self._accion(f"Turno vinculado a {interp.clienta_exacta.nombre_completo}: {describir(g.titulo, t.inicio, t.fin)}")
+        if t.id in self._con_pendientes_de_titulo:
+            self._cerrar_pendientes_de_titulo(g, interp)
+        return g
+
+    def _cerrar_pendientes_de_titulo(self, g: TurnoGuardado, interp: ResultadoInterpretacion) -> list[VerificacionGuardada]:
+        """Cierra los pendientes del título que ya no aplican y devuelve los que tenía el turno."""
         motivos = set(interp.motivos_verificacion)
         pendientes = self.repo.verificaciones_de_turno(g.turno.id)
         for v in pendientes:
             if v.motivo in MOTIVOS_DE_TITULO and v.motivo not in motivos:
                 self.repo.cambiar_estado_verificacion(v.id, EstadoVerificacion.RESUELTA)
+        return pendientes
+
+    def _verificar_titulo(self, g: TurnoGuardado, interp: ResultadoInterpretacion) -> None:
+        if g.turno.inicio.date() < self.config.fecha_implementacion:
+            return  # el panel muestra pendientes desde la fecha de implementación (RF16)
+        pendientes = self._cerrar_pendientes_de_titulo(g, interp)
         ya = {v.motivo for v in pendientes}
         sugerida = interp.clientas_sugeridas[0].id if interp.clientas_sugeridas else None
         for motivo in interp.motivos_verificacion:
