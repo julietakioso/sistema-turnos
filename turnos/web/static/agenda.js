@@ -294,6 +294,17 @@
     boton.title = listo ? "" : (datos.solo_lectura ? "Modo solo lectura" : "Elegí clienta, empleada, duración y horario");
   }
 
+  // Un solo envío: un doble clic no puede agendar el mismo turno dos veces.
+  let enviado = false;
+  $("form-agendar").addEventListener("submit", (ev) => {
+    if (enviado) { ev.preventDefault(); return; }
+    enviado = true;
+    setTimeout(() => {
+      $("form-agendar").querySelectorAll('button[type="submit"]').forEach((b) => { b.disabled = true; });
+    }, 0);
+  });
+  window.addEventListener("pageshow", () => { enviado = false; actualizar(); });
+
   // ---------------------------------------------------------------- vista del día: filtros, zoom, ampliar
   $("filtros").addEventListener("click", (ev) => {
     const chip = ev.target.closest(".chip");

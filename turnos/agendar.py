@@ -171,9 +171,11 @@ def _ubicar(dia: DiaAgenda, orden: list[int]) -> None:
             b.ancho = 100 / len(claves)
             b.col = claves.index(b.empleada_id) * b.ancho
     dia.bloques = bloques
-    if bloques:
-        primero = min(b.inicio for b in bloques).astimezone(bloques[0].inicio.tzinfo).time()
-        ultimo = max(b.fin for b in bloques)
+    # El horario visible lo marcan los turnos y el tiempo libre; un bloqueo de todo el día no lo estira.
+    con_horario = [b for b in bloques if b.tipo != "bloqueo"]
+    if con_horario:
+        primero = min(b.inicio for b in con_horario).time()
+        ultimo = max(b.fin for b in con_horario)
         if primero < dia.desde:
             dia.desde = time(primero.hour)
         if ultimo.date() > dia.fecha:

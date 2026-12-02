@@ -355,6 +355,9 @@ def crear_app(
         for b in dia.bloques:
             inicio_min = b.inicio.hour * 60 + b.inicio.minute if b.inicio.date() == fecha else 0
             fin_min = b.fin.hour * 60 + b.fin.minute if b.fin.date() == fecha else 24 * 60
+            inicio_min, fin_min = max(inicio_min, minutos_desde), min(fin_min, minutos_hasta)
+            if fin_min <= inicio_min:
+                continue
             bloques.append({
                 "tipo": b.tipo, "emp": b.empleada_id, "titulo": b.titulo, "turno_id": b.turno_id,
                 "alerta": b.alerta, "nuevo": b.turno_id is not None and b.turno_id == resaltar,

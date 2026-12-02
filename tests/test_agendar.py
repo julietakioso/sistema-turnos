@@ -227,3 +227,12 @@ def test_horarios_sugeridos_y_otros(entorno):
     assert sugeridos[-1] == {"inicio": "19:00", "fin": "19:30", "hueco": True}
     with pytest.raises(NoSePuedeAgendar):
         opciones_de_horario(repo, config, 7, MIE, 60, AHORA)
+
+
+
+def test_bloqueo_de_todo_el_dia_no_estira_la_vista(entorno):
+    entorno["repo"].insertar_bloqueo(Bloqueo(h("00:00"), h("00:00", MIE + timedelta(days=1)), empleada_id=2,
+                                             evento_google_id="b1"), "FRANCO - Nati")
+    dia = armar_dia(entorno["repo"], entorno["config"], MIE, AHORA)
+    assert (dia.desde, dia.hasta) == (time(9), time(19, 30))
+    assert not [b for b in dia.bloques if b.empleada_id == 2 and b.tipo != "bloqueo"]  # ese día no atiende
