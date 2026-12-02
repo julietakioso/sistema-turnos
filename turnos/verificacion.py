@@ -145,6 +145,7 @@ class Vinculado:
     clienta: Clienta
     titulo_cambiado: bool
     telefono_guardado: bool
+    seguidos: int = 0  # en Dos juntos, cuántos turnos más quedaron a su nombre
 
 
 def vincular_clienta(repo: Repositorio, cliente: ClienteCalendar | None, config: ConfigSistema, *,
@@ -161,19 +162,27 @@ def vincular_clienta(repo: Repositorio, cliente: ClienteCalendar | None, config:
         raise NoSePuedeResolver("Elegí una clienta de la lista.") from exc
     datos = clienta_del_pendiente(repo, config, v)
 
-    titulo = _titulo_con_clienta(repo, config, g, clienta)
+    # Dos juntos es de una sola clienta: el otro turno, si todavía no tiene clienta, queda con la misma.
+    seguidos = [o for o in repo.turnos_del_grupo(g.turno.grupo_id)
+                if o.turno.id != g.turno.id and o.turno.clienta_id is None] if g.turno.grupo_id else []
+    listos: list[TurnoGuardado] = []
     cambiado = False
-    if titulo and titulo != g.titulo and g.turno.inicio >= ahora and g.turno.evento_google_id:
-        g = _cambiar_titulo(cliente, g, titulo)  # primero el Calendar: si falla, no cambia nada
-        cambiado = True
-    g = repo.actualizar_turno(replace(g.turno, clienta_id=clienta.id), g.titulo, g.color, g.origen)
-    for p in repo.verificaciones_de_turno(g.turno.id):
-        if p.motivo in MOTIVOS_DE_CLIENTA:
-            repo.cambiar_estado_verificacion(p.id, EstadoVerificacion.RESUELTA)
+    for i, t in enumerate([g, *seguidos]):
+        titulo = _titulo_con_clienta(repo, config, t, clienta)
+        if titulo and titulo != t.titulo and t.turno.inicio >= ahora and t.turno.evento_google_id:
+            t = _cambiar_titulo(cliente, t, titulo)  # primero el Calendar: si falla, no cambia nada en la base
+            cambiado = cambiado or i == 0
+        listos.append(t)
+    for t in listos:
+        repo.actualizar_turno(replace(t.turno, clienta_id=clienta.id), t.titulo, t.color, t.origen)
+        for p in repo.verificaciones_de_turno(t.turno.id):
+            if p.motivo in MOTIVOS_DE_CLIENTA:
+                repo.cambiar_estado_verificacion(p.id, EstadoVerificacion.RESUELTA)
     telefono = completar_telefono and _completar_telefono(repo, clienta, datos.telefono_titulo if datos else None)
     repo.commit()
     pedir_sincronizacion(repo, ahora)
-    return Vinculado(g, obtener_clienta(repo.conexion, clienta.id), cambiado, telefono)
+    return Vinculado(repo.obtener_turno(g.turno.id), obtener_clienta(repo.conexion, clienta.id), cambiado, telefono,
+                     len(seguidos))
 
 
 def agregar_clienta(repo: Repositorio, cliente: ClienteCalendar | None, config: ConfigSistema, *,

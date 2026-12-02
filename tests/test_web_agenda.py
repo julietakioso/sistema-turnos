@@ -112,10 +112,35 @@ def test_avisos_y_agendar_igual(entorno):
 
 
 def test_errores_se_explican_sin_agendar(entorno):
-    texto = _texto(_agendar(entorno, clienta_id=""))
-    assert "Elegí una clienta" in texto
+    texto = _texto(_agendar(entorno, clienta_id="", clienta_nombre=""))
+    assert "Escribí el nombre de la clienta o elegila de la lista." in texto
+    assert "sin guiones" in _texto(_agendar(entorno, clienta_id="", clienta_nombre="Ana - Juli"))
+    assert "Escribí solo el nombre" in _texto(_agendar(entorno, clienta_id="", clienta_nombre="Mica 1122334455"))
     assert _agendar(entorno, inicio="").status_code == 422
     assert entorno["servicio"].eventos_activos() == []
+
+
+def test_agendar_con_el_nombre_sin_cargar_a_la_clienta(entorno):
+    respuesta = _agendar(entorno, clienta_id="", clienta_nombre="mica")
+    assert respuesta.status_code == 302
+    [evento] = entorno["servicio"].eventos_activos()
+    assert evento["summary"] == "Mica - Lara"
+    [g] = entorno["repo"].turnos_con_evento().values()
+    assert g.turno.clienta_id is None and len(entorno["repo"].clientas()) == 1  # no se cargó ninguna clienta
+    [v] = entorno["repo"].verificaciones()
+    assert v.turno_ids == (g.turno.id,)
+    texto = _texto(entorno["navegador"].get(respuesta.headers["Location"]))
+    assert "Turno agendado: Mica con Lara" in texto and "Mica no está en Clientas: quedó en Verificación" in texto
+    assert "clienta que no está en la lista" in texto and 'name="nombre" value="Mica"' in texto
+
+
+def test_con_el_nombre_justo_de_una_clienta_es_ella(entorno):
+    assert _agendar(entorno, clienta_id="", clienta_nombre="ana ruiz").status_code == 302
+    [g] = entorno["repo"].turnos_con_evento().values()
+    assert g.turno.clienta_id == entorno["ana"].id and entorno["repo"].verificaciones() == []
+    guardar_clienta(entorno["repo"].conexion, nombre="Ana", apellido="Ruiz", telefono=None)  # otra Ana Ruiz
+    texto = _texto(_agendar(entorno, clienta_id="", clienta_nombre="Ana Ruiz", inicio="12:00"))
+    assert "Hay 2 clientas que se llaman Ana Ruiz: elegí la que es de la lista" in texto
 
 
 def test_en_solo_lectura_se_ve_pero_no_se_agenda(entorno):

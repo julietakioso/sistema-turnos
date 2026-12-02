@@ -379,6 +379,9 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .sug-nombre { font-weight: 600; }
 .sugerencias .tel { color: var(--texto-suave); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
 .sugerencias .nueva { color: var(--acento-oscuro); font-weight: 600; border-top: 1px solid var(--borde); border-radius: 0 0 8px 8px; margin-top: 4px; }
+.clienta-libre { margin: 4px 0 0; font-size: 0.85rem; color: var(--texto-suave); display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+.clienta-libre[hidden] { display: none; }
+.clienta-libre .boton-texto { color: var(--acento-oscuro); text-decoration: underline; padding: 0.15rem 0.2rem; }
 .nueva-clienta { border: 1px solid var(--acento); background: var(--acento-suave); border-radius: 10px; padding: 10px 12px; margin-top: 6px; display: grid; gap: 8px; }
 .nueva-clienta[hidden] { display: none; }
 .nueva-fila { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }

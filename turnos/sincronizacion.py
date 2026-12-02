@@ -373,7 +373,9 @@ class Sincronizador:
         self._turnos[ev.id] = guardado
         self._r.turnos_nuevos += 1
         self._accion(f"{'LIBRE ocupado' if sobre_libre else 'Turno nuevo'}: {_describir_evento(ev)}")
-        if not (del_sistema and clienta_id is not None):
+        if not del_sistema:
+            # Los que agenda el sistema ya salen bien; si la clienta no estaba en la lista, el pendiente
+            # lo crea el sistema al agendar (en Dos juntos, uno solo para los dos turnos).
             self._verificar_titulo(guardado, interp)
         self._fechas_revisar.add(ev.inicio.date())
         self._candidato_a_normalizar(guardado, interp)

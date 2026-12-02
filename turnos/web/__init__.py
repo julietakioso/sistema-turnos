@@ -42,6 +42,7 @@ from turnos.clientas import (
     DatosClientaInvalidosError,
     guardar_clienta,
     homonimas,
+    limpiar_nombre,
     listar_clientas,
     obtener_clienta,
 )
@@ -512,14 +513,30 @@ def crear_app(
         fecha = cancelados[0].turno.inicio.date()
         return redirect(url_for("agenda", fecha=fecha.isoformat(), _anchor="vista-dia"))
 
+    def _clienta_del_formulario(f) -> dict:  # noqa: ANN001
+        """La clienta elegida de la lista o, si no está, el nombre escrito (RF1)."""
+        texto = f.get("clienta_id") or ""
+        return {"clienta_id": int(texto) if texto.isdigit() else None, "nombre_clienta": f.get("clienta_nombre", "")}
+
+    def _quien(t, f) -> tuple[str, str]:  # noqa: ANN001
+        """Nombre para el mensaje y, si no está en Clientas, qué quedó para después."""
+        if t.clienta_id is not None:
+            try:
+                return obtener_clienta(conexion(), t.clienta_id).nombre_completo, ""
+            except ClientaNoEncontradaError:
+                return f.get("clienta_nombre") or "", ""
+        nombre = limpiar_nombre(f.get("clienta_nombre"))
+        return nombre, (f" {nombre} no está en Clientas: quedó en Verificación para cargarla cuando quieras "
+                        "(hace falta para el recordatorio por WhatsApp).")
+
     def _agendar_dos(f, fecha: date) -> tuple:  # noqa: ANN001
         cfg = config_vigente()
         hora = leer_hora(f.get("inicio_a"))
         if hora is None:
             raise NoSePuedeAgendar("Elegí un horario.")
         return agendar_turnos_seguidos(
-            repositorio(), cliente_google(), cfg,
-            clienta_id=int(f["clienta_id"]), empleada_a=int(f.get("a") or 0), duracion_a=int(f.get("da") or 0),
+            repositorio(), cliente_google(), cfg, **_clienta_del_formulario(f),
+            empleada_a=int(f.get("a") or 0), duracion_a=int(f.get("da") or 0),
             empleada_b=int(f.get("b") or 0), duracion_b=int(f.get("db") or 0),
             inicio_a=datetime.combine(fecha, hora, tzinfo=cfg.zona_horaria), ahora=ahora(),
             confirmado=f.get("confirmar") == "1", servicio=" ".join((f.get("servicio") or "").split()) or None,
@@ -533,8 +550,6 @@ def crear_app(
                                                 "servicio", "modo", "a", "da", "b", "db", "inicio_a")}
         if f.get("modo") == "dos":
             try:
-                if not (f.get("clienta_id") or "").isdigit():
-                    raise NoSePuedeAgendar("Elegí una clienta de la lista o agregala como nueva.")
                 primero, segundo = _agendar_dos(f, fecha)
             except AvisosAlAgendar as exc:
                 return mostrar_agenda(fecha, seleccion=seleccion, avisos=exc.avisos), 409
@@ -544,20 +559,19 @@ def crear_app(
             nombres = {e.id: e.nombre for e in config_vigente().empleadas}
             detalle = " y ".join(f"{nombres.get(g.turno.empleada_id, '')} ({texto_hora(g.turno.inicio.time())}–"
                                  f"{texto_hora(g.turno.fin.time())})" for g in (primero, segundo))
-            flash(f"Turnos seguidos agendados: {f.get('clienta_nombre') or primero.titulo} con {detalle}, "
-                  f"{_fecha_larga(fecha, ahora().date()).lower()}.", "exito")
+            nombre, despues = _quien(primero.turno, f)
+            flash(f"Turnos seguidos agendados: {nombre or primero.titulo} con {detalle}, "
+                  f"{_fecha_larga(fecha, ahora().date()).lower()}.{despues}", "exito")
             return redirect(url_for("agenda", fecha=fecha.isoformat(), resaltar=f"{primero.turno.id},{segundo.turno.id}",
                                     _anchor="vista-dia"))
         hora = leer_hora(f.get("inicio"))
         try:
             if hora is None:
                 raise NoSePuedeAgendar("Elegí un horario.")
-            if not (f.get("clienta_id") or "").isdigit():
-                raise NoSePuedeAgendar("Elegí una clienta de la lista o agregala como nueva.")
             cfg = config_vigente()
             guardado = agendar_turno(
-                repositorio(), cliente_google(), cfg,
-                clienta_id=int(f["clienta_id"]), empleada_id=int(f.get("empleada") or 0),
+                repositorio(), cliente_google(), cfg, **_clienta_del_formulario(f),
+                empleada_id=int(f.get("empleada") or 0),
                 inicio=datetime.combine(fecha, hora, tzinfo=cfg.zona_horaria),
                 duracion_min=int(f.get("dur") or 0), ahora=ahora(), confirmado=f.get("confirmar") == "1",
                 servicio=" ".join((f.get("servicio") or "").split()) or None,
@@ -569,9 +583,10 @@ def crear_app(
             return mostrar_agenda(fecha, seleccion=seleccion), 422
         t = guardado.turno
         empleada = next((e.nombre for e in config_vigente().empleadas if e.id == t.empleada_id), "")
-        flash(f"Turno agendado: {f.get('clienta_nombre') or guardado.titulo} con {empleada}, "
-              f"{_fecha_larga(fecha, ahora().date()).lower()} de {texto_hora(t.inicio.time())} a {texto_hora(t.fin.time())}.",
-              "exito")
+        nombre, despues = _quien(t, f)
+        flash(f"Turno agendado: {nombre or guardado.titulo} con {empleada}, "
+              f"{_fecha_larga(fecha, ahora().date()).lower()} de {texto_hora(t.inicio.time())} a {texto_hora(t.fin.time())}."
+              f"{despues}", "exito")
         return redirect(url_for("agenda", fecha=fecha.isoformat(), resaltar=t.id, _anchor="vista-dia"))
 
     # ================================================================ Verificación (RF16)
@@ -589,7 +604,8 @@ def crear_app(
         return f"turno del {_cuando(g.turno.inicio, g.turno.fin)}"
 
     def _extras(r) -> str:  # noqa: ANN001
-        texto = f" En el Calendar ahora dice «{r.turno.titulo}»." if r.titulo_cambiado else ""
+        texto = " El turno seguido también quedó a su nombre." if r.seguidos else ""
+        texto += f" En el Calendar ahora dice «{r.turno.titulo}»." if r.titulo_cambiado else ""
         return texto + (" Se guardó el teléfono del turno en su ficha." if r.telefono_guardado else "")
 
     @app.post("/verificacion/<int:verificacion_id>/clienta")

@@ -224,3 +224,43 @@ def test_un_pendiente_resuelto_no_se_resuelve_dos_veces(e):
         e.vincular(v, ana.id)
     with pytest.raises(NoSePuedeResolver, match="ya se resolvió"):
         ignorar_turno(e.repo, verificacion_id=v.id, ahora=AHORA)
+
+
+# --- Turnos agendados en la Agenda sin cargar a la clienta (RF1) ---------------------------
+
+
+def test_agendado_sin_cargar_a_la_clienta_queda_un_pendiente(e):
+    from turnos.agendar import agendar_turno
+    g = agendar_turno(e.repo, e.cliente, CONFIG, nombre_clienta="micaela paz", empleada_id=1, inicio=h("15:00"),
+                      duracion_min=90, ahora=AHORA)
+    assert e.titulo(g.turno.evento_google_id) == "Micaela Paz - Lara" and g.turno.clienta_id is None
+    e.sync(AHORA + timedelta(seconds=15))  # la sincronización no agrega otro
+    [v] = e.repo.verificaciones()
+    assert v.motivo == MotivoVerificacion.NOMBRE_DESCONOCIDO and v.turno_ids == (g.turno.id,)
+    r = e.agregar(v, nombre="Micaela", apellido="Paz", telefono="11 5566 7788")
+    assert r.turno.turno.clienta_id == r.clienta.id and not r.titulo_cambiado and e.repo.verificaciones() == []
+
+
+def test_dos_juntos_sin_cargar_a_la_clienta_se_resuelve_una_vez_para_los_dos(e):
+    from turnos.agendar import agendar_turnos_seguidos
+    primero, segundo = agendar_turnos_seguidos(
+        e.repo, e.cliente, CONFIG, nombre_clienta="mica", empleada_a=2, duracion_a=60, empleada_b=1, duracion_b=90,
+        inicio_a=h("15:00"), ahora=AHORA)
+    e.sync(AHORA + timedelta(seconds=15))
+    [v] = e.repo.verificaciones()
+    assert v.turno_ids == (primero.turno.id,)
+    r = e.agregar(v, nombre="Micaela", apellido="Paz")
+    assert r.seguidos == 1
+    assert e.titulo(primero.turno.evento_google_id) == "Micaela Paz - Nati"
+    assert e.titulo(segundo.turno.evento_google_id) == "Micaela Paz - Lara"
+    assert {e.repo.obtener_turno(x.turno.id).turno.clienta_id for x in (primero, segundo)} == {r.clienta.id}
+    assert e.repo.verificaciones() == []
+
+
+def test_si_la_sincronizacion_lo_ve_primero_no_pide_revisarlo(e):
+    e.servicio.agregar_evento(summary="Mica - Lara", colorId=LARA, start={"dateTime": h("15:00").isoformat()},
+                              end={"dateTime": h("16:30").isoformat()},
+                              extendedProperties={"private": {"origen": "sistema"}})
+    e.sync()
+    [g] = e.repo.turnos_con_evento().values()
+    assert g.turno.clienta_id is None and e.repo.verificaciones() == []  # el pendiente lo pone quien agenda

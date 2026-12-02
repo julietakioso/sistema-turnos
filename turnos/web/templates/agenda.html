@@ -29,9 +29,10 @@
     </div>
     <div class="grupo clienta">
       <label class="rotulo" for="clienta">Clienta</label>
-      <input id="clienta" placeholder="Nombre, apellido o teléfono" value="{{ seleccion.clienta_nombre or '' }}"
+      <input id="clienta" placeholder="Nombre de la clienta (o buscala por apellido o teléfono)" value="{{ seleccion.clienta_nombre or '' }}"
              class="{% if seleccion.clienta_id %}elegida{% endif %}" role="combobox" aria-expanded="false" aria-controls="sugerencias">
       <ul class="sugerencias" id="sugerencias" role="listbox" hidden></ul>
+      <p class="clienta-libre" id="clienta-libre" hidden><span id="clienta-libre-texto"></span> <button type="button" class="boton-texto chico" id="cargar-ahora">Cargarla ahora</button></p>
       <input id="servicio" name="servicio" class="servicio" placeholder="Servicio (opcional): va en el título, por ejemplo «Uñas»" maxlength="40" value="{{ seleccion.servicio or '' }}">
       <div class="nueva-clienta" id="nueva-clienta" hidden>
         <div class="nueva-fila">

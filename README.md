@@ -102,6 +102,7 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - **Verificación (RF16):** en «clienta que no está en la lista», «nombre compuesto» y «el teléfono es de otra clienta» se puede **Agregar clienta** (nombre, apellido y teléfono precargados del título), elegir **Es otra clienta** (sugeridas y buscador) o **Ignorar** el evento (no ocupa horario ni lleva recordatorio). Al elegir la clienta, el título del Calendar queda con su nombre; antes se vuelve a leer el evento y, si cambió, no se toca. Los turnos que ya empezaron solo se vinculan en la base (RF12). Al terminar, la Agenda vuelve al mismo día con lo que estaba elegido.
     - Si falta iniciar sesión con Google o no hay conexión, la Agenda lo avisa en vez de dar error.
     - Pruebas: 26 nuevas (421 en total).
+  - [x] **Agendar sin cargar a la clienta** (02/12/2026): en la Agenda alcanza con escribir el nombre. Si está escrito justo como una clienta de la lista, es ella; si no está, el turno se agenda con ese nombre y queda en Verificación («clienta que no está en la lista») para cargarla después, como cuando se agenda desde el celular. En Dos juntos queda un solo pendiente y al resolverlo los dos turnos quedan a su nombre. Pruebas: 5 nuevas (426 en total).
   - Falta de la Etapa 4: el resto de los botones de Verificación (empleada en conflicto, sin color, superpuestos, bloqueos, empleada de baja y «Cambiar turno»), Recordatorios y los bloqueos de Nosotras.
 
 ### Pendiente de implementar
@@ -175,7 +176,7 @@ Después abrí http://127.0.0.1:5000 en el navegador y entrá con la contraseña
 Es la pantalla principal (`python -m turnos.web`, pestaña **Agenda**).
 
 1. **Fecha:** ◀ ▶ para cambiar de día, o tocar la fecha para abrir el calendario del mes (con ◀ ▶ para cambiar de mes).
-2. **Clienta:** escribir nombre, apellido o parte del teléfono y elegirla de la lista. Si no está, la última opción es «+ Nueva clienta»: se carga ahí mismo y queda elegida. El servicio es opcional y va en el título («Ana Ruiz - Uñas - Juli»).
+2. **Clienta:** escribir nombre, apellido o parte del teléfono y elegirla de la lista. Si no está, hay dos caminos: agendar igual con el nombre escrito (el turno queda en Verificación para cargarla después, por ejemplo cuando se tenga su teléfono), o «+ Nueva clienta» / «Cargarla ahora» para cargarla en el momento. El servicio es opcional y va en el título («Ana Ruiz - Uñas - Juli»).
 3. **Empleada y duración:** al lado de cada una se ve su horario de ese día; al elegirla se marca su duración habitual (se puede cambiar).
 4. **Horario:** los sugeridos van pegados al inicio o al turno anterior. «Otros horarios» muestra todos cada 15 min. Ninguno empieza después del último turno del día (18:30, se cambia en Nosotras). «Fuera de horario» y «Sobreturno» permiten escribir la hora; al agendar, el sistema avisa (sobreturno, fuera de su horario, cuántos minutos se pisa con otro turno, un bloqueo o la clienta con otro turno a la vez) y hay que tocar «Agendar igual».
 5. **Agendar:** el turno aparece en el Calendar con su título y el color de la empleada, y los `LIBRE` de ese rato se acomodan solos. En la vista del día queda remarcado.
