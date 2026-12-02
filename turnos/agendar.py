@@ -15,6 +15,7 @@ from datetime import date, datetime, time, timedelta
 
 from turnos.agenda import (
     calcular_bloques_libre_dia,
+    sugerir_turnos_seguidos,
     calcular_tramos_libres_dia,
     horarios_otros,
     restar_intervalos,
@@ -28,16 +29,19 @@ from turnos.calendario_google import (
     ClienteCalendar,
     ErrorGoogle,
     EventoCalendar,
+    EventoCambiadoError,
+    EventoNoEncontradoError,
     ModoSoloLecturaError,
     nuevo_id_evento,
 )
 from turnos.clientas import ClientaNoEncontradaError, obtener_clienta
 from turnos.empleadas import DIAS, texto_hora
-from turnos.modelos import ConfigSistema, Empleada, Turno
+from turnos.modelos import ConfigSistema, Empleada, EstadoTurno, EstadoVerificacion, Turno
 from turnos.proceso_sync import pedir_sincronizacion
 from turnos.repositorio import (
     ORIGEN_SISTEMA,
     PROP_CLIENTA,
+    PROP_GRUPO,
     PROP_ORIGEN,
     Repositorio,
     TurnoGuardado,
@@ -95,6 +99,7 @@ class BloqueDia:
     color: str | None = None
     turno_id: int | None = None
     alerta: bool = False  # el turno tiene algo para revisar
+    grupo_id: str | None = None  # turno seguido con dos empleadas (RF6)
     col: float = 0.0  # ubicación en la vista (porcentaje del ancho)
     ancho: float = 100.0
 
@@ -126,7 +131,7 @@ def armar_dia(repo: Repositorio, config: ConfigSistema, fecha: date, ahora: date
         t = g.turno
         emp = por_id.get(t.empleada_id) if t.empleada_id is not None else None
         bloques.append(BloqueDia("turno", t.empleada_id if emp else None, t.inicio, t.fin, g.titulo,
-                                 g.color or (emp.color_id if emp else None), t.id, t.id in con_pendientes))
+                                 g.color or (emp.color_id if emp else None), t.id, t.id in con_pendientes, t.grupo_id))
     for b in bloqueos_g:
         inicio, fin = max(b.bloqueo.inicio, desde), min(b.bloqueo.fin, hasta)
         bloques.append(BloqueDia("bloqueo", b.bloqueo.empleada_id, inicio, fin, b.titulo or "Bloqueo"))
@@ -292,33 +297,57 @@ def agendar_turno(
     if cliente is None:
         raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
 
-    titulo = formatear_titulo_estandar(clienta.nombre_completo, emp.nombre, servicio)
-    try:
-        ev = cliente.crear_evento(titulo, inicio, fin, color_id=emp.color_id, evento_id=nuevo_id_evento(),
-                                  propiedades={PROP_ORIGEN: ORIGEN_SISTEMA, PROP_CLIENTA: str(clienta.id)})
-    except ModoSoloLecturaError as exc:
-        raise NoSePuedeAgendar("El sistema está en modo solo lectura (config.json): no se pueden agendar turnos.") from exc
-    except SinConexionError as exc:
-        raise NoSePuedeAgendar("Sin conexión con Google: el turno no se agendó. Probá de nuevo en un rato.") from exc
-    except SesionRequeridaError as exc:
-        raise NoSePuedeAgendar("Hay que volver a iniciar sesión con Google: el turno no se agendó.") from exc
-    except ErrorGoogle as exc:
-        raise NoSePuedeAgendar(f"Google no aceptó el turno: {exc}") from exc
-
     repo.sincronizar_empleadas(config.empleadas)  # por si todavía no corrió ninguna sincronización
-    guardado = _guardar(repo, ev, clienta.id, emp.id, servicio)
+    guardado = _crear_y_guardar(repo, cliente, emp, clienta, inicio, fin, servicio)
     pedir_sincronizacion(repo, ahora)  # para que acomode los LIBRE de ese día (RF9)
     return guardado
 
 
+class _Google:
+    """Traduce los errores de Google a mensajes para la pantalla."""
+
+    def __init__(self, que: str) -> None:
+        self.que = que
+
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, tipo, exc, _tb) -> bool:  # noqa: ANN001
+        if exc is None or isinstance(exc, NoSePuedeAgendar):
+            return False
+        if isinstance(exc, ModoSoloLecturaError):
+            raise NoSePuedeAgendar(f"El sistema está en modo solo lectura (config.json): {self.que}.") from exc
+        if isinstance(exc, SinConexionError):
+            raise NoSePuedeAgendar(f"Sin conexión con Google: {self.que}. Probá de nuevo en un rato.") from exc
+        if isinstance(exc, SesionRequeridaError):
+            raise NoSePuedeAgendar(f"Hay que volver a iniciar sesión con Google: {self.que}.") from exc
+        if isinstance(exc, ErrorGoogle):
+            raise NoSePuedeAgendar(f"Google no lo aceptó ({exc}): {self.que}.") from exc
+        return False
+
+
+def _crear_y_guardar(repo: Repositorio, cliente: ClienteCalendar | None, emp: Empleada, clienta, inicio: datetime,  # noqa: ANN001
+                     fin: datetime, servicio: str | None, grupo_id: str | None = None) -> TurnoGuardado:
+    if cliente is None:
+        raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
+    titulo = formatear_titulo_estandar(clienta.nombre_completo, emp.nombre, servicio)
+    propiedades = {PROP_ORIGEN: ORIGEN_SISTEMA, PROP_CLIENTA: str(clienta.id)}
+    if grupo_id:
+        propiedades[PROP_GRUPO] = grupo_id
+    with _Google("el turno no se agendó"):
+        ev = cliente.crear_evento(titulo, inicio, fin, color_id=emp.color_id, evento_id=nuevo_id_evento(),
+                                  propiedades=propiedades)
+    return _guardar(repo, ev, clienta.id, emp.id, servicio, grupo_id)
+
+
 def _guardar(repo: Repositorio, ev: EventoCalendar, clienta_id: int, empleada_id: int,
-             servicio: str | None) -> TurnoGuardado:
+             servicio: str | None, grupo_id: str | None = None) -> TurnoGuardado:
     existente = repo.turnos_con_evento().get(ev.id)
     if existente is None:
         try:
             existente = repo.insertar_turno(
                 Turno(ev.inicio, ev.fin, clienta_id=clienta_id, empleada_id=empleada_id,
-                      evento_google_id=ev.id, servicio=servicio),
+                      evento_google_id=ev.id, servicio=servicio, grupo_id=grupo_id),
                 ev.titulo, ev.color, ORIGEN_SISTEMA,
             )
         except sqlite3.IntegrityError:
@@ -331,3 +360,132 @@ def _guardar(repo: Repositorio, ev: EventoCalendar, clienta_id: int, empleada_id
                                           existente.titulo, existente.color, ORIGEN_SISTEMA)
     repo.commit()
     return existente
+
+
+# ==================================================================== turnos seguidos con 2 empleadas (RF6)
+def _fmt_seguido(o) -> dict:  # noqa: ANN001
+    return {"inicio_a": f"{o.inicio_a:%H:%M}", "fin_a": f"{o.fin_a:%H:%M}", "inicio_b": f"{o.inicio_b:%H:%M}",
+            "fin_b": f"{o.fin_b:%H:%M}", "aviso": o.aviso_simultaneo_clienta}
+
+
+def opciones_seguidas(repo: Repositorio, config: ConfigSistema, *, empleada_a: int, duracion_a: int, empleada_b: int,
+                      duracion_b: int, fecha: date, ahora: datetime,
+                      clienta_id: int | None = None) -> tuple[list[dict], list[dict]]:
+    """Opciones donde la 2° empleada está libre justo cuando termina la 1° (RF6)."""
+    if empleada_a == empleada_b:
+        raise NoSePuedeAgendar("Para turnos con 2 empleadas, elegí dos distintas.")
+    emp_a, emp_b = _empleada(config, empleada_a), _empleada(config, empleada_b)
+    for minutos in (duracion_a, duracion_b):
+        try:
+            validar_duracion_min(minutos)
+        except ValueError as exc:
+            raise NoSePuedeAgendar("Elegí la duración de cada turno.") from exc
+    desde, hasta = _medianoche(fecha, config), _medianoche(fecha + timedelta(days=1), config)
+    turnos = [g.turno for g in repo.turnos_entre(desde, hasta)]
+    bloqueos = [b.bloqueo for b in repo.bloqueos_entre(desde, hasta)]
+    tz = config.zona_horaria
+    sugeridas = sugerir_turnos_seguidos(emp_a, duracion_a, emp_b, duracion_b, fecha, turnos, bloqueos, tz,
+                                        ahora=ahora, clienta_id=clienta_id)
+    ya = {o.inicio_a for o in sugeridas}
+    otras = [o for o in sugerir_turnos_seguidos(emp_a, duracion_a, emp_b, duracion_b, fecha, turnos, bloqueos, tz,
+                                                ahora=ahora, clienta_id=clienta_id, modo_otros=True)
+             if o.inicio_a not in ya]
+    return [_fmt_seguido(o) for o in sugeridas], [_fmt_seguido(o) for o in otras]
+
+
+def agendar_turnos_seguidos(
+    repo: Repositorio,
+    cliente: ClienteCalendar | None,
+    config: ConfigSistema,
+    *,
+    clienta_id: int,
+    empleada_a: int,
+    duracion_a: int,
+    empleada_b: int,
+    duracion_b: int,
+    inicio_a: datetime,
+    ahora: datetime,
+    confirmado: bool = False,
+    servicio: str | None = None,
+) -> tuple[TurnoGuardado, TurnoGuardado]:
+    """Agenda dos turnos seguidos de la misma clienta con dos empleadas, con un código de grupo (RF6)."""
+    if empleada_a == empleada_b:
+        raise NoSePuedeAgendar("Para turnos con 2 empleadas, elegí dos distintas.")
+    for minutos in (duracion_a, duracion_b):
+        try:
+            validar_duracion_min(minutos)
+        except ValueError as exc:
+            raise NoSePuedeAgendar("Elegí la duración de cada turno (de 15 min a 2 h).") from exc
+    emp_a, emp_b = _empleada(config, empleada_a), _empleada(config, empleada_b)
+    try:
+        clienta = obtener_clienta(repo.conexion, clienta_id)
+    except ClientaNoEncontradaError as exc:
+        raise NoSePuedeAgendar("Elegí una clienta de la lista o agregala como nueva.") from exc
+    if servicio and re.search(r"[-–—]", servicio):
+        raise NoSePuedeAgendar("El servicio va sin guiones: en el Calendar el guion separa las partes del título.")
+    fin_a = inicio_a + timedelta(minutes=duracion_a)
+    inicio_b, fin_b = fin_a, fin_a + timedelta(minutes=duracion_b)
+    if inicio_a < ahora - timedelta(minutes=5):
+        raise NoSePuedeAgendar("Ese horario ya pasó.")
+    avisos = revisar_turno(repo, config, clienta_id=clienta.id, empleada_id=emp_a.id, inicio=inicio_a, fin=fin_a)
+    avisos += revisar_turno(repo, config, clienta_id=clienta.id, empleada_id=emp_b.id, inicio=inicio_b, fin=fin_b)
+    if avisos and not confirmado:
+        raise AvisosAlAgendar(avisos)
+    repo.sincronizar_empleadas(config.empleadas)
+    grupo_id = f"g{nuevo_id_evento()[:12]}"
+    primero = _crear_y_guardar(repo, cliente, emp_a, clienta, inicio_a, fin_a, servicio, grupo_id)
+    try:
+        segundo = _crear_y_guardar(repo, cliente, emp_b, clienta, inicio_b, fin_b, servicio, grupo_id)
+    except NoSePuedeAgendar as exc:
+        pedir_sincronizacion(repo, ahora)
+        raise NoSePuedeAgendar(
+            f"Se agendó el 1° turno ({emp_a.nombre}, {texto_hora(inicio_a.time())}–{texto_hora(fin_a.time())}) "
+            f"pero el 2° no. {exc} Agendá el 2° aparte o cancelá el 1° tocándolo en la vista del día."
+        ) from exc
+    pedir_sincronizacion(repo, ahora)
+    return primero, segundo
+
+
+# ==================================================================== cancelar desde la vista del día (RF7)
+def cancelar_turno(repo: Repositorio, cliente: ClienteCalendar | None, *, turno_id: int, ahora: datetime,
+                   con_grupo: bool = False) -> list[TurnoGuardado]:
+    """Borra el turno del Calendar y lo cancela; con ``con_grupo``, también el otro de un turno seguido.
+
+    Antes de borrar vuelve a leer el evento: si alguien lo cambió en el Calendar, no lo toca (RF12).
+    Los LIBRE de ese rato los vuelve a crear la sincronización.
+    """
+    try:
+        g = repo.obtener_turno(turno_id)
+    except KeyError as exc:
+        raise NoSePuedeAgendar("Ese turno ya no existe.") from exc
+    if g.turno.estado != EstadoTurno.ACTIVO:
+        raise NoSePuedeAgendar("Ese turno ya estaba cancelado.")
+    turnos = [g]
+    if con_grupo and g.turno.grupo_id:
+        turnos += [o for o in repo.turnos_del_grupo(g.turno.grupo_id) if o.turno.id != g.turno.id]
+    if any(t.turno.inicio < ahora for t in turnos):
+        raise NoSePuedeAgendar("Ese turno ya empezó: no se cancela desde el sistema.")
+    if cliente is None:
+        raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
+    for t in turnos:
+        evento_id = t.turno.evento_google_id
+        with _Google("el turno no se canceló"):
+            try:
+                actual = cliente.obtener_evento(evento_id) if evento_id else None
+            except EventoNoEncontradoError:
+                actual = None
+            if actual is not None:
+                if (actual.inicio, actual.fin, actual.titulo) != (t.turno.inicio, t.turno.fin, t.titulo):
+                    raise NoSePuedeAgendar("Ese turno cambió en el Calendar hace un momento: esperá unos segundos "
+                                           "a que se actualice y probá de nuevo.")
+                try:
+                    cliente.borrar_evento(actual.id, etag_esperado=actual.etag)
+                except EventoCambiadoError as exc:
+                    raise NoSePuedeAgendar("Ese turno cambió en el Calendar hace un momento: esperá unos segundos "
+                                           "a que se actualice y probá de nuevo.") from exc
+        repo.cancelar_turno(t.turno.id)
+        for v in repo.verificaciones_de_turno(t.turno.id):
+            repo.cambiar_estado_verificacion(v.id, EstadoVerificacion.RESUELTA)
+        repo.commit()
+    pedir_sincronizacion(repo, ahora)  # vuelven los LIBRE de ese rato (RF9)
+    return turnos

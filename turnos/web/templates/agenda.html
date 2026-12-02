@@ -13,17 +13,18 @@
   <input type="hidden" name="dur" id="f-dur" value="{{ seleccion.dur or '' }}">
   <input type="hidden" name="inicio" id="f-inicio" value="{{ seleccion.inicio or '' }}">
   <input type="hidden" name="manual" id="f-manual" value="{{ seleccion.manual or '' }}">
+  <input type="hidden" name="modo" id="f-modo" value="{{ seleccion.modo or 'uno' }}">
+  {% for n in ("a", "da", "b", "db", "inicio_a") %}<input type="hidden" name="{{ n }}" id="f-{{ n }}" value="{{ seleccion[n] or '' }}">{% endfor %}
 
   <div class="fila-agendar">
     <div class="grupo">
       <span class="rotulo">Fecha</span>
       <div class="selector-fecha">
         <a class="flecha" href="{{ url_for('agenda', fecha=anterior) }}" data-fecha="{{ anterior }}" aria-label="Día anterior">◀</a>
-        <label class="fecha-texto" title="Elegir otra fecha">{{ fecha_texto }}
-          <input type="date" id="fecha" value="{{ fecha.isoformat() }}" aria-label="Elegir fecha">
-        </label>
+        <button type="button" class="fecha-texto" id="abrir-cal" aria-haspopup="dialog" aria-expanded="false" title="Elegir otra fecha">{{ fecha_texto }}</button>
         <a class="flecha" href="{{ url_for('agenda', fecha=siguiente) }}" data-fecha="{{ siguiente }}" aria-label="Día siguiente">▶</a>
       </div>
+      <div class="mini-cal" id="mini-cal" role="dialog" aria-label="Elegir fecha" hidden></div>
       {% if not es_hoy %}<a class="ir-hoy" href="{{ url_for('agenda', fecha=hoy) }}" data-fecha="{{ hoy }}">Volver a hoy</a>{% endif %}
     </div>
     <div class="grupo clienta">
@@ -48,6 +49,15 @@
   </div>
 
   <div class="grupo">
+    <span class="rotulo">Turno con</span>
+    <div class="segmentos" id="modos" role="tablist">
+      <button type="button" class="activo" data-modo="uno" role="tab">1 empleada</button>
+      <button type="button" data-modo="dos" role="tab">2 empleadas</button>
+    </div>
+  </div>
+
+  <div id="bloque-uno" class="bloque-modo">
+  <div class="grupo">
     <span class="rotulo">Empleada <span class="opcional">· horario de ese día</span></span>
     <div class="chips" id="empleadas">
       {% for e in empleadas %}
@@ -71,6 +81,33 @@
       <label for="inicio-manual">Hora de inicio</label>
       <input id="inicio-manual" class="hora-turno" placeholder="10:30" inputmode="decimal" maxlength="5" autocomplete="off">
       <span class="ayuda" id="ayuda-manual"></span>
+    </div>
+  </div>
+  </div>
+
+  <div id="bloque-dos" class="bloque-modo" hidden>
+    <div class="dos-columnas">
+      {% for campo, dur, titulo in (("a", "da", "1° Empleada"), ("b", "db", "2° Empleada")) %}
+      <div class="grupo">
+        <span class="rotulo">{{ titulo }} <span class="opcional">· horario de ese día</span></span>
+        <div class="chips" data-campo="{{ campo }}">
+          {% for e in empleadas %}
+          <button type="button" class="chip chip-empleada" data-valor="{{ e.id }}" data-bloque="{{ e.bloque }}">
+            <span class="punto" style="background-color: {{ e.color }}"></span><b>{{ e.nombre }}</b><span class="horario">{{ e.franjas }}</span>
+          </button>
+          {% endfor %}
+        </div>
+        <span class="rotulo sub">Duración del {{ titulo[:2] }} turno</span>
+        <div class="chips chips-dur" data-campo="{{ dur }}">
+          {% for minutos, texto in duraciones %}<button type="button" class="chip" data-valor="{{ minutos }}">{{ texto }}</button>{% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="grupo">
+      <span class="rotulo">Horarios <span class="opcional">· inicio del 1° turno → inicio del 2°</span></span>
+      <div class="chips" id="opciones"><span class="ayuda-chips">Elegí las dos empleadas y cuánto dura cada turno.</span></div>
+      <div class="chips" id="otras-opciones" hidden></div>
     </div>
   </div>
 
@@ -108,13 +145,34 @@
         {% if not loop.last %}<div class="linea media" style="top: calc(var(--h) * {{ top + 30 }} / 60)"></div>{% endif %}
       {% endfor %}
       {% for b in bloques %}
-      <div class="evento {{ b.tipo }}{% if b.alerta %} alerta{% endif %}{% if b.nuevo %} nuevo{% endif %}{% if b.alto < 45 %} corto{% endif %}"
+      <div class="evento {{ b.tipo }}{% if b.alerta %} alerta{% endif %}{% if b.nuevo %} nuevo{% endif %}{% if b.alto < 45 %} corto{% endif %}{% if b.tipo in ('turno', 'libre', 'tiempo', 'hueco') %} tocable{% endif %}"
            data-emp="{{ b.emp if b.emp is not none else '' }}" data-ini="{{ b.ini }}" data-fin="{{ b.fin }}" data-col="{{ b.col }}" data-ancho="{{ b.ancho }}"
            {% if b.turno_id %}data-turno="{{ b.turno_id }}"{% endif %} title="{{ b.titulo }} · {{ b.horario }}"
            style="{% if b.color %}--c: {{ b.color }}; {% endif %}top: calc(var(--h) * {{ b.top }} / 60 + 1px); height: calc(var(--h) * {{ b.alto }} / 60 - 3px); left: {{ b.col }}%; width: calc({{ b.ancho }}% - 4px);">
         <b>{% if b.alerta %}⚠ {% endif %}{{ b.titulo }}</b><span>{{ b.horario }}</span>
       </div>
       {% endfor %}
+      <div class="detalle-turno" id="detalle-turno" role="dialog" aria-label="Turno" hidden>
+        <button type="button" class="cerrar" id="cerrar-detalle" aria-label="Cerrar">✕</button>
+        <b id="dt-titulo"></b>
+        <span id="dt-horario" class="verif-horario"></span>
+        <span id="dt-grupo" class="dt-grupo" hidden></span>
+        <p class="ayuda" id="dt-nota" hidden></p>
+        <div class="acciones-detalle" id="dt-acciones">
+          <button type="button" class="boton-secundario chico peligro" id="dt-cancelar">Cancelar turno</button>
+        </div>
+        <form method="post" class="confirmar-cancelar" id="dt-confirmar" hidden>
+          <input type="hidden" name="csrf" value="{{ token_csrf }}">
+          <input type="hidden" name="fecha" value="{{ fecha.isoformat() }}">
+          <input type="hidden" name="grupo" id="dt-con-grupo" value="">
+          <p>Se borra del Calendar y vuelve a quedar libre. ¿Seguro?</p>
+          <div class="acciones-detalle">
+            <button type="submit" class="boton chico boton-peligro" id="dt-si">Sí, cancelar</button>
+            <button type="submit" class="boton chico boton-peligro" id="dt-si-grupo" hidden>Cancelar los dos</button>
+            <button type="button" class="boton-secundario chico" id="dt-no">No</button>
+          </div>
+        </form>
+      </div>
       {% if not bloques %}<p class="dia-vacio">{{ 'Nadie atiende este día.' if empleadas else 'Cargá las empleadas en Nosotras.' }}</p>{% endif %}
     </div>
   </section>
@@ -133,6 +191,6 @@
     {% endfor %}
   </aside>
 </div>
-<script id="datos-agenda" type="application/json">{{ {"clientas": clientas, "empleadas": empleadas, "seleccion": seleccion, "fecha": fecha.isoformat(), "solo_lectura": solo_lectura}|tojson }}</script>
+<script id="datos-agenda" type="application/json">{{ {"clientas": clientas, "empleadas": empleadas, "seleccion": seleccion, "fecha": fecha.isoformat(), "hoy": hoy, "solo_lectura": solo_lectura, "turnos": turnos_info}|tojson }}</script>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='agenda.js') }}"></script>{% endblock %}

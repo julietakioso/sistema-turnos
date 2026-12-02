@@ -154,3 +154,41 @@ def test_servicio_opcional_va_en_el_titulo(entorno):
     [evento] = entorno["servicio"].eventos_activos()
     assert evento["summary"] == "Ana Ruiz - Uñas - Lara"
     assert "sin guiones" in _texto(_agendar(entorno, inicio="12:00", servicio="Uñas - pies"))
+
+
+def test_turnos_con_dos_empleadas_desde_la_pantalla(entorno):
+    lunes = FECHA + timedelta(days=(7 - FECHA.weekday()) % 7)  # Nati atiende los lunes de 14 a 19
+    navegador = entorno["navegador"]
+    r = navegador.get(f"/agenda/seguidos?a=1&da=60&b=2&db=90&fecha={lunes.isoformat()}").get_json()
+    assert r["sugeridos"][0] == {"inicio_a": "13:00", "fin_a": "14:00", "inicio_b": "14:00", "fin_b": "15:30", "aviso": False}
+    respuesta = navegador.post("/agenda/turno", data={
+        "modo": "dos", "fecha": lunes.isoformat(), "clienta_id": str(entorno["ana"].id), "clienta_nombre": "Ana Ruiz",
+        "a": "1", "da": "60", "b": "2", "db": "90", "inicio_a": "13:00", "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302 and "resaltar=" in respuesta.headers["Location"]
+    eventos = sorted(entorno["servicio"].eventos_activos(), key=lambda e: e["start"]["dateTime"])
+    assert [e["summary"] for e in eventos] == ["Ana Ruiz - Lara", "Ana Ruiz - Nati"]
+    texto = _texto(navegador.get(respuesta.headers["Location"]))
+    assert "Turnos seguidos agendados: Ana Ruiz con Lara (13:00–14:00) y Nati (14:00–15:30)" in texto
+    # Al tocar uno de los dos, el detalle dice con quién sigue (o con quién empezó).
+    assert r'"grupo": "Nati 14:00\u201315:30"' in texto and r'"grupo": "Lara 13:00\u201314:00"' in texto
+
+
+def test_cancelar_desde_la_vista_del_dia(entorno):
+    navegador = entorno["navegador"]
+    _agendar(entorno)
+    [g] = entorno["repo"].turnos_con_evento().values()
+    texto = _texto(navegador.get(f"/agenda?fecha={FECHA.isoformat()}"))
+    assert f'data-turno="{g.turno.id}"' in texto and '"cancelable": true' in texto
+    respuesta = navegador.post(f"/agenda/turno/{g.turno.id}/cancelar", data={"fecha": FECHA.isoformat(), "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302
+    assert entorno["servicio"].eventos_activos() == []
+    assert "Se canceló el turno Ana Ruiz - Lara (Lara 10:00–11:00)." in _texto(navegador.get(respuesta.headers["Location"]))
+    respuesta = navegador.post(f"/agenda/turno/{g.turno.id}/cancelar", data={"fecha": FECHA.isoformat(), "csrf": _csrf(navegador)})
+    assert "ya estaba cancelado" in _texto(navegador.get(respuesta.headers["Location"]))
+    assert navegador.post(f"/agenda/turno/{g.turno.id}/cancelar", data={}).status_code == 400  # sin token
+
+
+def test_calendario_del_mes_y_detalle_de_turnos(entorno):
+    texto = _texto(entorno["navegador"].get("/agenda"))
+    assert 'id="mini-cal"' in texto and 'id="abrir-cal"' in texto and 'id="detalle-turno"' in texto
+    assert 'data-modo="dos"' in texto
