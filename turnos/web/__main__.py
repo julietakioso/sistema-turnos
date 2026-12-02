@@ -5,13 +5,30 @@ from __future__ import annotations
 import argparse
 import sys
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from turnos.base_datos import RUTA_POR_DEFECTO
+from turnos.calendario_google import ClienteCalendar, crear_servicio
 from turnos.config import ConfigError, cargar_config
+from turnos.empleadas import OpcionColor, colores_de_google
 from turnos.proceso_sync import ProcesoSync, fabrica_desde_config
+from turnos.sesion_google import cargar_credenciales, rutas_credenciales
 from turnos.web import crear_app
+
+ESPERA_COLORES_SEGUNDOS = 10
+
+
+def lector_de_colores(ruta_config: Path) -> Callable[[], list[OpcionColor]]:
+    """Lee los colores del calendario para Nosotras, sin reintentos: si no hay conexión, se usa la copia."""
+    def leer() -> list[OpcionColor]:
+        config = cargar_config(ruta_config)
+        credenciales = cargar_credenciales(rutas_credenciales(config, ruta_config.resolve().parent).token)
+        cliente = ClienteCalendar(crear_servicio(credenciales, ESPERA_COLORES_SEGUNDOS), config.calendario_id,
+                                  config.zona_horaria, solo_lectura=True, reintentos=0)
+        return colores_de_google(cliente)
+
+    return leer
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -39,7 +56,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         config = cargar_config(ruta_config)
         ruta_base = Path(args.base_datos) if args.base_datos else ruta_config.resolve().parent / RUTA_POR_DEFECTO
-        app = crear_app(config, ruta_base)
+        app = crear_app(config, ruta_base, ruta_config=ruta_config, leer_colores=lector_de_colores(ruta_config))
     except (ConfigError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
@@ -47,8 +64,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     proceso = None
     if not args.sin_sincronizar:
         # La sincronización corre en segundo plano mientras la pantalla está abierta (RNF4).
-        proceso = ProcesoSync(ruta_base, config, fabrica_desde_config(config, ruta_config.resolve().parent),
-                              avisar=lambda texto: print(f"Sincronización: {texto}", file=sys.stderr))
+        proceso = ProcesoSync(ruta_base, config, fabrica_desde_config(config, ruta_config.resolve().parent, ruta_config),
+                              avisar=lambda texto: print(f"Sincronización: {texto}", file=sys.stderr),
+                              ruta_config=ruta_config)
         threading.Thread(target=proceso.correr, name="sincronizacion", daemon=True).start()
         print(f"Sincronizando con Google Calendar cada {config.intervalo_sync_segundos} s.")
     print(f"Sistema de turnos: abrí http://127.0.0.1:{args.puerto} en el navegador. Para cerrarlo, Ctrl+C.")

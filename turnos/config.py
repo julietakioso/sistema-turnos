@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import unicodedata
+from dataclasses import replace
 from datetime import date, time
 from pathlib import Path
 from typing import Any
@@ -168,6 +169,9 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
                     unidas_dia.append(curr)
             horarios[dia_idx] = tuple(unidas_dia)
 
+        anteriores_raw = emp.get("colores_anteriores", [])
+        if not isinstance(anteriores_raw, list):
+            raise ConfigError(f"colores_anteriores de '{nombre}' debe ser una lista.")
         try:
             empleadas.append(
                 Empleada(
@@ -176,10 +180,19 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
                     color_id=color_id,
                     bloque_habitual_min=bloque_min,
                     horarios_por_dia=horarios,
+                    colores_anteriores=tuple(str(x) for x in anteriores_raw),
                 )
             )
         except ValueError as exc:
             raise ConfigError(str(exc)) from exc
+
+    # Un color anterior que hoy es el color de alguna empleada deja de contar como anterior.
+    actuales = {e.color_id for e in empleadas}
+    empleadas = [
+        replace(e, colores_anteriores=tuple(x for x in e.colores_anteriores if x not in actuales))
+        if set(e.colores_anteriores) & actuales else e
+        for e in empleadas
+    ]
 
     return ConfigSistema(
         zona_horaria=tz,
@@ -231,17 +244,49 @@ def config_a_dict(config: ConfigSistema) -> dict[str, Any]:
                     for dia_idx, franjas in sorted(emp.horarios_por_dia.items())
                     if franjas
                 },
+                **({"colores_anteriores": list(emp.colores_anteriores)} if emp.colores_anteriores else {}),
             }
             for emp in config.empleadas
         ],
     }
 
 
+CLAVES_EMPLEADA = frozenset(
+    {"id", "nombre", "color_id", "bloque_habitual_min", "horarios_por_dia", "colores_anteriores"}
+)
+
+
+def _mezclar(previo: dict[str, Any], nuevo: dict[str, Any], propias: frozenset[str] | set[str]) -> dict[str, Any]:
+    """``nuevo`` con las claves de ``previo`` que el sistema no maneja, en el orden del archivo."""
+    resultado = {k: nuevo[k] if k in nuevo else v for k, v in previo.items() if k in nuevo or k not in propias}
+    for k, v in nuevo.items():
+        resultado.setdefault(k, v)
+    return resultado
+
+
+def _conservar_claves_ajenas(data: dict[str, Any], path: Path) -> dict[str, Any]:
+    """Lo que se haya agregado a mano en config.json y el sistema no usa (notas, etc.) queda como estaba."""
+    try:
+        previo = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return data
+    if not isinstance(previo, dict):
+        return data
+    resultado = _mezclar(previo, data, set(data))
+    previas = {
+        str(e.get("id")): e for e in previo.get("empleadas") or [] if isinstance(e, dict)
+    } if isinstance(previo.get("empleadas"), list) else {}
+    resultado["empleadas"] = [
+        _mezclar(previas.get(str(e["id"]), {}), e, CLAVES_EMPLEADA) for e in data["empleadas"]
+    ]
+    return resultado
+
+
 def guardar_config(config: ConfigSistema, ruta: str | Path) -> None:
     """Valida y guarda la configuración en disco de forma atómica (por ejemplo al editar horarios en Nosotras)."""
-    data = config_a_dict(config)
-    cargar_config_desde_dict(data)
     path = Path(ruta)
+    data = _conservar_claves_ajenas(config_a_dict(config), path)
+    cargar_config_desde_dict(data)
     contenido = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     tmp_path: Path | None = None
     try:

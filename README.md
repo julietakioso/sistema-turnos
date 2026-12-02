@@ -66,11 +66,17 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
   - `turnos/clientas.py`: alta, edición y búsqueda (sin tildes ni mayúsculas, nombre y apellido en cualquier orden o al menos 3 dígitos del teléfono), teléfono validado con `phonenumbers` y único entre clientas, aviso de homónimas y limpieza de nombres (espacios de más; si vienen todo en minúscula o en mayúscula, se capitalizan).
   - `turnos/web/`: app Flask solo en `127.0.0.1`, con la contraseña `password_local` (RNF5) y protección de formularios. Tiene las pestañas del diseño (por ahora solo Clientas está activa), la lista alfabética con buscador en vivo y el formulario de alta y edición con selector de país y prefijo `+54 9`.
   - `tests/`: 45 pruebas nuevas (224 en total).
-  - Falta de la Etapa 4: Agenda, Recordatorios, Nosotras, el panel de verificación y la tabla `VERIFICACIONES`.
+  - [x] Pestaña **Nosotras** (01/12/2026): agregar, editar y borrar empleadas desde la pantalla, sin tocar `config.json` a mano. Ver [Nosotras](#nosotras-agregar-editar-y-borrar-empleadas).
+    - `turnos/empleadas.py`: validación (nombre único y sin guiones, color único, 1h o 1h30, al menos un día, franjas en cuartos de hora sin pisarse), guardado atómico en `config.json` y copia a la tabla `empleadas`. Los números de empleadas borradas no se reutilizan.
+    - Colores: se eligen entre las etiquetas del calendario (o la paleta clásica si no tiene) con una copia local por si no hay conexión. Al cambiar el color, el anterior queda en `colores_anteriores` y sus turnos se siguen reconociendo; la sincronización los pasa al color nuevo. Un color que todavía está en turnos futuros de otra empleada (también de una borrada) no se puede elegir.
+    - Borrar: nunca borra turnos. Sus turnos desde ahora van a verificación (motivo `empleada_de_baja`, se cierra solo cuando el turno pasa a otra), la sincronización borra sus `LIBRE` futuros y libera su color.
+    - La sincronización relee `config.json` cuando cambia, sin reiniciar. Al guardar se conserva lo que se haya agregado a mano en `config.json` y el sistema no usa.
+    - Pruebas: 49 nuevas (331 en total).
+  - Falta de la Etapa 4: Agenda, Recordatorios, los bloqueos de Nosotras y el panel de verificación.
 
 ### Pendiente de implementar
 - [ ] **Etapa 3:** Base local **SQLite** (modo WAL) + proceso único de sincronización rápida cada **15 segundos** (configurable, con backoff ante errores de red/cuota e inmediata tras cada cambio local) + detección de turnos superpuestos cargados desde el celular (van a verificación como un solo pendiente) + prueba de migración única de series `LIBRE` repetidas (independizando primero turnos futuros sobreescritos antes de cortar la serie).
-- [ ] **Etapa 4 (resto):** Agenda, Recordatorios, Nosotras y verificaciones en la pantalla web (respetando el diseño validado abajo).
+- [ ] **Etapa 4 (resto):** Agenda, Recordatorios, bloqueos en Nosotras y verificaciones en la pantalla web (respetando el diseño validado abajo).
 - [ ] **Etapa 5:** Importación histórica automática de clientas en el primer arranque y actualización a demanda en un solo sentido (`Sistema → Google Sheets`).
 - [ ] **Etapa 6:** Recordatorios por WhatsApp del día siguiente (un mensaje por clienta y día con el horario del 1° turno, aviso si falta teléfono, reseteo al reprogramar o cambiar de clienta).
 - [ ] **Etapa 7:** Paso seguro al local (primero unos días en `modo_solo_lectura: true`, luego fijar `fecha_implementacion`, migrar y habilitar escritura).
@@ -81,7 +87,7 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
 
 ## Decisiones de diseño UI ya validadas (Etapa 4)
 - **Pestañas superiores:** `Agenda` | `Recordatorios` | `Clientas` (sin contador numérico total) | `Nosotras`.
-- **Pestaña `Nosotras`:** agrupa (1) la **configuración por empleada**: selector del **color de Google Calendar** (paleta de eventos leída dinámicamente desde `colors.get` → `event`, único por empleada; al cambiarlo actualiza también `EMPLEADAS` y el color de sus `LIBRE` futuros), **editor de horarios semanales** (días activos, **una o más franjas horarias por día** admitiendo horario cortado mañana y tarde, y duración habitual interna para generar los bloques `LIBRE`, guardando de forma atómica en `config.json` y recalculando solo `LIBRE` futuros) y (2) los **bloqueos de horarios o días** (elegir empleada o todo el local → `Por horario` o `Por día completo` → fecha(s) con calendario `◀`/`▶` → horarios solo si es por horario; nunca borra turnos tomados: los turnos pisados pasan al panel de **Verificación** con opción de **reasignar a otra empleada disponible**, botón **`Cambiar turno`** que abre `Agenda` en modo reprogramación o cancelar con confirmación).
+- **Pestaña `Nosotras`:** agrupa (1) la **configuración por empleada**: selector del **color de Google Calendar** (etiquetas del calendario o, si no tiene, paleta clásica de `colors.get` → `event`, leídas dinámicamente; único por empleada; al cambiarlo actualiza también `EMPLEADAS` y el color de sus `LIBRE` futuros), **editor de horarios semanales** (días activos, **una o más franjas horarias por día** admitiendo horario cortado mañana y tarde, y duración habitual interna para generar los bloques `LIBRE`, guardando de forma atómica en `config.json` y recalculando solo `LIBRE` futuros) y (2) los **bloqueos de horarios o días** (elegir empleada o todo el local → `Por horario` o `Por día completo` → fecha(s) con calendario `◀`/`▶` → horarios solo si es por horario; nunca borra turnos tomados: los turnos pisados pasan al panel de **Verificación** con opción de **reasignar a otra empleada disponible**, botón **`Cambiar turno`** que abre `Agenda` en modo reprogramación o cancelar con confirmación).
 - **Panel lateral derecho siempre visible (aprox. 1/3):** muestra todos los pendientes de verificación con su `motivo`. En `Nombre compuesto`, permite editar la sugerencia de Nombre/Apellido **o elegir otra clienta existente**.
 - **Formulario de agendar:**
   - Fila 1: **Fecha** (con calendario custom cuyas flechas de mes son izquierda/derecha `◀`/`▶`) y al lado **Clienta** (autocompletado con el teléfono de cada sugerencia; **se limpia automáticamente al agendar un turno**). La última sugerencia es siempre **`+ Nueva clienta: <lo escrito>`**, que abre un alta rápida (nombre, apellido y teléfono opcional) sin perder lo elegido; **`Guardar y usar`** la deja seleccionada en el turno (RF1).
@@ -135,6 +141,19 @@ Después abrí http://127.0.0.1:5000 en el navegador y entrá con la contraseña
 
 ---
 
+## Nosotras: agregar, editar y borrar empleadas
+
+En la pantalla, pestaña **Nosotras**: `+ Nueva empleada`, `Editar` o `Borrar`. Los cambios se guardan en `config.json` y la sincronización los toma enseguida, sin reiniciar.
+
+- **Nombre:** como va en el título de los turnos («Ana Ruiz - Juli»). No puede repetirse ni llevar guiones.
+- **Color:** el de la empleada en Google Calendar. Los que ya son de otra aparecen tachados. Si se le cambia el color, sus turnos ya cargados con el color viejo se siguen reconociendo como de ella y el sistema los pasa al nuevo.
+- **Duración habitual (1h o 1h30) y días con sus horarios:** con eso se arman sus `LIBRE`. Para horario cortado, `+ Otra franja`. Las horas se pueden escribir `9`, `9:30` o `1430`.
+- **Borrar:** pide confirmación y muestra sus turnos desde hoy. Ningún turno se borra: quedan para pasarlos a otra empleada (panel de verificación). Sus `LIBRE` futuros se borran del Calendar y su color queda libre.
+- Si cambia el nombre, los títulos viejos del Calendar no se tocan: el sistema reconoce los turnos por el color.
+- En `"modo_solo_lectura": true`, los cambios se guardan pero los `LIBRE` del Calendar se actualizan recién al desactivarlo.
+
+---
+
 ## Sincronización con Google Calendar
 
 La pantalla web (`python -m turnos.web`) sincroniza sola mientras está abierta. Para probarla o verla en detalle desde la consola:
@@ -157,10 +176,11 @@ python -m turnos.sincronizar             # queda andando (Ctrl+C para cortar)
 Con el calendario de prueba (el principal de la cuenta personal de Julieta) y con la pantalla del sistema cerrada:
 
 1. `git pull` para bajar la Etapa 3.
-2. Opcional: en `config.json`, `"semanas_libre_adelante": 2` para que la prueba cree menos `LIBRE` (después se vuelve a 6).
-3. `python -m turnos.sincronizar --simular`: muestra los turnos que reconoce, lo que mandaría a verificación y el aviso de que hay `LIBRE` repetidos sin migrar. No escribe nada.
-4. `python -m turnos.cli_google migrar-libres`: muestra qué series corta y qué turnos copia, y pide confirmación.
-5. `python -m turnos.sincronizar`: queda andando y muestra cada cambio. Desde el celular:
+2. Cargar las empleadas reales: `python -m turnos.web --sin-sincronizar`, pestaña **Nosotras**. Poner los nombres reales, el color de cada una y sus horarios, y borrar las de ejemplo que no existan. Después cerrar la pantalla (Ctrl+C).
+3. En `config.json`: `"modo_solo_lectura": false` para que el sistema pueda escribir en el calendario de prueba y, opcional, `"semanas_libre_adelante": 2` para que la prueba cree menos `LIBRE` (después se vuelve a 6).
+4. `python -m turnos.sincronizar --simular`: muestra los turnos que reconoce, lo que mandaría a verificación y el aviso de que hay `LIBRE` repetidos sin migrar. No escribe nada.
+5. `python -m turnos.cli_google migrar-libres`: muestra qué series corta y qué turnos copia, y pide confirmación.
+6. `python -m turnos.sincronizar`: queda andando y muestra cada cambio. Desde el celular:
    - escribir el nombre de una clienta en un `LIBRE` (con el color de la empleada) → en menos de 15 s queda como turno y el título se completa con la empleada;
    - borrar ese turno, o volver a llamarlo `LIBRE` → el turno se cancela y el `LIBRE` vuelve;
    - cargar `NO DISPONIBLE - Empleada` encima de un turno → el turno no se borra y pasa a verificación.

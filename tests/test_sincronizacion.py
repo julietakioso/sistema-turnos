@@ -333,3 +333,49 @@ def test_al_corregir_el_titulo_se_cierra_el_pendiente_que_ya_no_aplica(entorno):
     entorno.editar(turno, summary="Ana Ruiz - Lara", colorId=LARA)
     entorno.sync(AHORA + timedelta(seconds=15))
     assert [v.motivo for v in entorno.pendientes()] == [MotivoVerificacion.NOMBRE_DESCONOCIDO]
+
+
+# ------------------------------------------------------------------ empleadas que cambian en Nosotras
+def _empleadas(lara_color: str = LARA, lara_anteriores: tuple[str, ...] = (), con_nati: bool = True) -> list[dict[str, Any]]:
+    empleadas: list[dict[str, Any]] = [
+        {"id": 1, "nombre": "Lara", "color_id": lara_color, "bloque_habitual_min": 90,
+         "horarios_por_dia": {"miercoles": {"inicio": "15:00", "fin": "19:30"}},
+         "colores_anteriores": list(lara_anteriores)},
+    ]
+    if con_nati:
+        empleadas.append({"id": 2, "nombre": "Nati", "color_id": NATI, "bloque_habitual_min": 60,
+                          "horarios_por_dia": {"miercoles": {"inicio": "14:00", "fin": "19:00"}}})
+    return empleadas
+
+
+def test_empleada_borrada_sus_libre_se_van_y_sus_turnos_quedan_para_verificar(entorno):
+    entorno.sync()
+    turno = entorno.evento("Ana Ruiz - Nati", h("14:00"), h("15:00"), NATI)
+    entorno.sync(AHORA + timedelta(seconds=15))
+    entorno.config = crear_config(empleadas=_empleadas(con_nati=False))
+    r = entorno.sync(AHORA + timedelta(seconds=30))
+    # Sus LIBRE se borran; el turno no se toca.
+    assert [f for f in entorno.activos() if f[3] == NATI] == [("Ana Ruiz - Nati", "14:00", "15:00", NATI)]
+    assert r.libres_borrados == 4
+    [pendiente] = entorno.pendientes(MotivoVerificacion.EMPLEADA_DE_BAJA)
+    assert list(pendiente.turno_ids) == [entorno.turnos()[0].turno.id]
+    assert any(texto.startswith("Empleada dada de baja: ") for texto in r.para_verificar)
+    assert entorno.sync(AHORA + timedelta(seconds=45)).verificaciones_nuevas == 0  # no se repite
+    # Cuando el turno pasa a Lara, el pendiente se cierra solo.
+    entorno.editar(turno, summary="Ana Ruiz - Lara", colorId=LARA)
+    entorno.sync(AHORA + timedelta(seconds=60))
+    assert entorno.pendientes(MotivoVerificacion.EMPLEADA_DE_BAJA) == []
+    assert [t.turno.empleada_id for t in entorno.turnos()] == [1]
+
+
+def test_cambio_de_color_pasa_sus_turnos_y_sus_libre_al_color_nuevo(entorno):
+    entorno.sync()
+    turno = entorno.evento("Ana Ruiz - Lara", h("15:00"), h("16:30"), LARA)
+    entorno.sync(AHORA + timedelta(seconds=15))
+    entorno.config = crear_config(empleadas=_empleadas(lara_color="9", lara_anteriores=(LARA,)))
+    entorno.sync(AHORA + timedelta(seconds=30))
+    assert entorno.servicio.eventos[turno]["colorId"] == "9"
+    assert [t.turno.empleada_id for t in entorno.turnos()] == [1]
+    assert {f[3] for f in entorno.activos("LIBRE") if f[1] >= "16:30" and f[3] != NATI} == {"9"}
+    # Solo queda el aviso de siempre por la clienta que no está en la lista: nada por el cambio de color.
+    assert [v.motivo for v in entorno.pendientes()] == [MotivoVerificacion.NOMBRE_DESCONOCIDO]

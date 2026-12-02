@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block titulo %}Nosotras · Sistema de turnos{% endblock %}
+{% block contenido %}
+<div class="encabezado">
+  <h1>Nosotras</h1>
+  <a class="boton" href="{{ url_for('nueva_empleada') }}">+ Nueva empleada</a>
+</div>
+<p class="texto-suave intro">El color es el que tiene cada una en Google Calendar. Con los días y horarios el sistema arma sus <strong>LIBRE</strong>.</p>
+
+<ul class="lista-empleadas">
+  {% for item in empleadas %}
+  {% set e = item.empleada %}
+  <li id="empleada-{{ e.id }}" class="empleada{% if e.id == resaltar %} resaltada{% endif %}">
+    <span class="muestra-color" style="--color: {{ item.fondo }}" aria-hidden="true"></span>
+    <div class="empleada-datos">
+      <div class="empleada-titulo">
+        <span class="nombre">{{ e.nombre }}</span>
+        <span class="etiqueta" title="Duración habitual de sus turnos: con esa medida se arman sus LIBRE">Turnos de {{ item.bloque }}</span>
+      </div>
+      <dl class="horario">
+        {% for dia, franjas in item.horario %}
+        <div><dt>{{ dia }}</dt><dd>{{ franjas }}</dd></div>
+        {% endfor %}
+      </dl>
+    </div>
+    <div class="empleada-acciones">
+      <a class="boton-secundario" href="{{ url_for('editar_empleada', empleada_id=e.id) }}">Editar</a>
+      <a class="boton-texto peligro" href="{{ url_for('borrar_empleada_pantalla', empleada_id=e.id) }}">Borrar</a>
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% endblock %}

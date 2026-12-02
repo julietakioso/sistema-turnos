@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block titulo %}Borrar a {{ empleada.nombre }} · Sistema de turnos{% endblock %}
+{% block contenido %}
+<a href="{{ url_for('lista_empleadas') }}" class="volver">‹ Volver a Nosotras</a>
+<h1>¿Borrar a {{ empleada.nombre }}?</h1>
+
+<div class="tarjeta confirmacion">
+  {% if ultima %}
+    <p>Tiene que quedar al menos una empleada. Agregá a otra antes de borrar a {{ empleada.nombre }}.</p>
+    <div class="acciones"><a href="{{ url_for('lista_empleadas') }}" class="boton-secundario">Volver</a></div>
+  {% else %}
+    <ul class="consecuencias">
+      <li>Deja de estar en el sistema y su color queda libre para otra empleada.</li>
+      <li>Sus <strong>LIBRE</strong> desde ahora se borran del Calendar.</li>
+      {% if turnos %}
+      <li><strong>Ningún turno se borra.</strong> {{ 'Su turno' if turnos|length == 1 else 'Sus ' ~ turnos|length ~ ' turnos' }} desde hoy {{ 'queda' if turnos|length == 1 else 'quedan' }} para pasarlos a otra empleada:</li>
+      {% else %}
+      <li>No tiene turnos desde hoy.</li>
+      {% endif %}
+    </ul>
+    {% if turnos %}
+    <ul class="turnos-afectados">
+      {% for t in turnos[:12] %}<li><span class="cuando">{{ t.cuando }}</span> {{ t.titulo }}</li>{% endfor %}
+      {% if turnos|length > 12 %}<li class="texto-suave">y {{ turnos|length - 12 }} más</li>{% endif %}
+    </ul>
+    {% endif %}
+    <form method="post" class="acciones">
+      <input type="hidden" name="csrf" value="{{ token_csrf }}">
+      <button type="submit" class="boton boton-peligro">Sí, borrar a {{ empleada.nombre }}</button>
+      <a href="{{ url_for('lista_empleadas') }}" class="boton-secundario">Cancelar</a>
+    </form>
+  {% endif %}
+</div>
+{% endblock %}

@@ -13,8 +13,8 @@
     {% if session.get('ingresada') %}
     <nav class="pestanas" aria-label="Secciones">
       {% for clave, nombre in pestanas %}
-        {% if clave == 'clientas' %}
-          <a href="{{ url_for('lista_clientas') }}" class="pestana{% if pestana_activa == clave %} activa{% endif %}"{% if pestana_activa == clave %} aria-current="page"{% endif %}>{{ nombre }}</a>
+        {% if clave in pestanas_activas %}
+          <a href="{{ url_for(pestanas_activas[clave]) }}" class="pestana{% if pestana_activa == clave %} activa{% endif %}"{% if pestana_activa == clave %} aria-current="page"{% endif %}>{{ nombre }}</a>
         {% else %}
           <span class="pestana deshabilitada" title="Próximamente">{{ nombre }}</span>
         {% endif %}
