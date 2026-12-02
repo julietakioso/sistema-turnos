@@ -2,7 +2,11 @@
 
 Un solo archivo en la PC (por defecto ``datos/turnos.db``, ignorado por Git: RNF1), en modo
 WAL para que la pantalla web y la sincronización puedan leer y escribir a la vez. El esquema
-se crea solo la primera vez y se va ampliando por etapas (por ahora, la tabla de clientas).
+se crea solo la primera vez y se va ampliando por etapas: clientas (Etapa 4) y la copia local
+de turnos, LIBRE, bloqueos y verificaciones que mantiene la sincronización (Etapa 3).
+
+Las fechas y horas se guardan en UTC (ISO 8601) para que ordenarlas y compararlas como texto
+sea siempre correcto; al leerlas se pasan a la zona horaria del sistema.
 """
 
 from __future__ import annotations
@@ -19,6 +23,81 @@ CREATE TABLE IF NOT EXISTS clientas (
     apellido TEXT NOT NULL,
     telefono TEXT UNIQUE,          -- E.164 sin '+' (ej. 5491122334455) o NULL si no tiene (RF18/RF19)
     fecha_alta TEXT NOT NULL       -- AAAA-MM-DD
+);
+
+-- Etapa 3: copia local de lo que hay en el Calendar (RF8-RF13). El Calendar es la agenda
+-- compartida; esta copia permite detectar qué cambió y recalcular los LIBRE.
+CREATE TABLE IF NOT EXISTS empleadas (
+    id INTEGER PRIMARY KEY,                 -- el mismo id que en config.json (fuente de verdad, RNF2)
+    nombre TEXT NOT NULL,
+    color_id TEXT NOT NULL UNIQUE,          -- etiqueta de color (eventLabelId) o colorId clásico (RF17)
+    bloque_habitual_min INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS turnos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    clienta_id INTEGER REFERENCES clientas(id),
+    empleada_id INTEGER REFERENCES empleadas(id),
+    empleada_conflicto_id INTEGER REFERENCES empleadas(id),  -- RF17: el color y el título no coinciden
+    evento_google_id TEXT UNIQUE,           -- NULL cuando el turno se cancela (RF10)
+    inicio TEXT NOT NULL,                   -- UTC
+    fin TEXT NOT NULL,
+    servicio TEXT,
+    estado TEXT NOT NULL DEFAULT 'activo' CHECK (estado IN ('activo', 'cancelado', 'ignorado')),
+    grupo_id TEXT,                          -- turnos seguidos con 2 empleadas
+    titulo TEXT NOT NULL DEFAULT '',        -- último título visto en el Calendar
+    color TEXT,                             -- último color visto (etiqueta o colorId)
+    origen TEXT NOT NULL DEFAULT 'calendar' CHECK (origen IN ('calendar', 'sistema'))
+);
+CREATE INDEX IF NOT EXISTS idx_turnos_inicio ON turnos(inicio);
+
+CREATE TABLE IF NOT EXISTS bloques_libres (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    empleada_id INTEGER NOT NULL REFERENCES empleadas(id),
+    evento_google_id TEXT UNIQUE,
+    inicio TEXT NOT NULL,
+    fin TEXT NOT NULL,
+    titulo TEXT NOT NULL DEFAULT 'LIBRE',
+    color TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_libres_inicio ON bloques_libres(inicio);
+
+CREATE TABLE IF NOT EXISTS bloqueos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    empleada_id INTEGER REFERENCES empleadas(id),   -- NULL: bloquea todo el local (ej. feriado)
+    evento_google_id TEXT UNIQUE,
+    inicio TEXT NOT NULL,
+    fin TEXT NOT NULL,
+    motivo TEXT NOT NULL DEFAULT '',
+    titulo TEXT NOT NULL DEFAULT '',
+    color TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_bloqueos_inicio ON bloqueos(inicio);
+
+-- Pendientes del panel de verificación (RF16). La pantalla llega en la Etapa 4.
+CREATE TABLE IF NOT EXISTS verificaciones (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    turno_id INTEGER REFERENCES turnos(id),
+    clienta_sugerida_id INTEGER REFERENCES clientas(id),
+    titulo_original TEXT NOT NULL DEFAULT '',
+    motivo TEXT NOT NULL,
+    estado TEXT NOT NULL DEFAULT 'pendiente' CHECK (estado IN ('pendiente', 'resuelta', 'ignorada')),
+    creada TEXT NOT NULL,                   -- UTC
+    firma TEXT                              -- turnos superpuestos: qué turnos y horarios agrupa
+);
+CREATE INDEX IF NOT EXISTS idx_verificaciones_estado ON verificaciones(estado);
+
+-- Un pendiente de turnos superpuestos agrupa dos o más turnos (RF10/RF16).
+CREATE TABLE IF NOT EXISTS verificacion_turnos (
+    verificacion_id INTEGER NOT NULL REFERENCES verificaciones(id) ON DELETE CASCADE,
+    turno_id INTEGER NOT NULL REFERENCES turnos(id),
+    PRIMARY KEY (verificacion_id, turno_id)
+);
+
+-- Datos sueltos de la sincronización: última vez que anduvo, último error, etc.
+CREATE TABLE IF NOT EXISTS estado_sync (
+    clave TEXT PRIMARY KEY,
+    valor TEXT NOT NULL
 );
 """
 
