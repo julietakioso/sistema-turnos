@@ -1,0 +1,308 @@
+"""Alta, edición y baja de empleadas desde la pestaña Nosotras (RF7, v1.4).
+
+``config.json`` sigue siendo la fuente de verdad de las empleadas (RNF2): cada cambio se valida,
+se guarda de forma atómica y se copia a la tabla ``empleadas``. La sincronización toma la config
+nueva en la pasada siguiente y recalcula los ``LIBRE``.
+
+- **Alta:** nombre único (sin distinguir mayúsculas ni tildes), un color de Google que no tenga
+  otra empleada, duración habitual y al menos un día con horario. Su número interno nunca repite
+  el de una empleada borrada, porque sus turnos viejos la siguen nombrando.
+- **Cambio de color:** el color anterior se sigue reconociendo como suyo, para que los turnos ya
+  cargados con ese color no queden sin empleada; la sincronización los pasa al color nuevo.
+  Un color que todavía está en turnos futuros de otra empleada no se puede elegir: si no, esos
+  turnos pasarían a ser de la empleada nueva.
+- **Baja:** nunca borra turnos. Sus turnos desde ahora pasan a verificación para pasarlos a otra
+  empleada, sus ``LIBRE`` futuros los borra la sincronización y su color queda libre.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from datetime import datetime, time, timedelta
+from pathlib import Path
+
+from turnos.config import ConfigError, cargar_config, guardar_config
+from turnos.modelos import ConfigSistema, Empleada, EstadoTurno, FranjaHoraria, MotivoVerificacion
+from turnos.repositorio import Repositorio, TurnoGuardado, a_texto, de_texto
+from turnos.sincronizacion import firma_baja
+from turnos.titulos import normalizar_texto_busqueda
+
+DIAS = ("Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo")
+DIAS_CORTOS = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
+BLOQUES = {60: "1h", 90: "1h30"}
+HORIZONTE_TURNOS = timedelta(days=800)
+_HORA = re.compile(r"^\s*(\d{1,2})(?:[:.]?(\d{2}))?\s*$")
+
+# Nombres que muestra Google Calendar para la paleta clásica (colors.get).
+NOMBRES_COLORES_CLASICOS = {
+    "1": "Lavanda", "2": "Salvia", "3": "Uva", "4": "Flamenco", "5": "Banana", "6": "Mandarina",
+    "7": "Pavo real", "8": "Grafito", "9": "Arándano", "10": "Albahaca", "11": "Tomate",
+}
+CLAVE_COLORES = "colores_google"
+COLORES_VIGENTES = timedelta(hours=6)
+
+
+class DatosEmpleadaInvalidosError(ValueError):
+    def __init__(self, errores: dict[str, str]) -> None:
+        super().__init__("Revisá los datos marcados.")
+        self.errores = errores
+
+
+class BajaNoPermitidaError(ValueError):
+    pass
+
+
+# ==================================================================== horarios
+def leer_hora(texto: str | None) -> time | None:
+    """'9', '9:30', '09:30' o '0930' → hora. None si no es una hora válida."""
+    coincide = _HORA.match(texto or "")
+    if not coincide:
+        return None
+    horas, minutos = int(coincide.group(1)), int(coincide.group(2) or 0)
+    if horas > 23 or minutos > 59:
+        return None
+    return time(horas, minutos)
+
+
+def texto_hora(valor: time) -> str:
+    return f"{valor.hour}:{valor.minute:02d}"
+
+
+def resumen_horario(empleada: Empleada) -> list[tuple[str, str]]:
+    """[('Lun', '9:00–13:00 y 15:00–19:00'), ...] para mostrar en la lista."""
+    return [
+        (DIAS_CORTOS[dia], " y ".join(f"{texto_hora(f.inicio)}–{texto_hora(f.fin)}" for f in franjas))
+        for dia, franjas in sorted(empleada.horarios_por_dia.items())
+        if franjas
+    ]
+
+
+def _leer_horarios(horarios: dict[int, list[tuple[str, str]]], errores: dict[str, str]) -> dict[int, tuple[FranjaHoraria, ...]]:
+    resultado: dict[int, tuple[FranjaHoraria, ...]] = {}
+    for dia, pares in sorted(horarios.items()):
+        franjas: list[FranjaHoraria] = []
+        problema = None
+        for desde_txt, hasta_txt in pares:
+            if not (desde_txt or "").strip() and not (hasta_txt or "").strip():
+                continue
+            desde, hasta = leer_hora(desde_txt), leer_hora(hasta_txt)
+            if desde is None or hasta is None:
+                problema = "Completá las dos horas de cada franja, así: 9:00 a 13:00."
+            elif desde.minute % 15 or hasta.minute % 15:
+                problema = "Usá horarios en punto, y cuarto, y media o menos cuarto."
+            elif desde >= hasta:
+                problema = f"La franja {texto_hora(desde)} a {texto_hora(hasta)} termina antes de empezar."
+            else:
+                franjas.append(FranjaHoraria(desde, hasta))
+            if problema:
+                break
+        if problema is None and not franjas:
+            problema = "Cargá el horario de este día o destildalo."
+        franjas.sort(key=lambda f: f.inicio)
+        for anterior, actual in zip(franjas, franjas[1:]):
+            if problema is None and actual.inicio < anterior.fin:
+                problema = (f"Las franjas {texto_hora(anterior.inicio)}–{texto_hora(anterior.fin)} y "
+                            f"{texto_hora(actual.inicio)}–{texto_hora(actual.fin)} se pisan.")
+        if problema:
+            errores[f"dia_{dia}"] = problema
+        else:
+            resultado[dia] = tuple(franjas)
+    return resultado
+
+
+# ==================================================================== colores de Google
+@dataclass(frozen=True)
+class OpcionColor:
+    id: str
+    fondo: str
+    nombre: str | None = None
+
+
+def colores_de_google(cliente) -> list[OpcionColor]:  # noqa: ANN001
+    """Colores para elegir: las etiquetas del calendario (los 24 de Google) o, si no tiene, la paleta clásica."""
+    etiquetas = cliente.obtener_etiquetas_color()
+    if etiquetas:
+        return [OpcionColor(e.id, e.fondo, e.nombre) for e in etiquetas if e.id]
+    return [OpcionColor(c.id, c.fondo, NOMBRES_COLORES_CLASICOS.get(c.id))
+            for c in cliente.obtener_paleta_colores().values()]
+
+
+def colores_guardados(repo: Repositorio) -> tuple[list[OpcionColor], datetime | None]:
+    try:
+        datos = json.loads(repo.leer_estado(CLAVE_COLORES) or "{}")
+        colores = [OpcionColor(str(c["id"]), str(c.get("fondo") or ""), c.get("nombre")) for c in datos.get("colores", [])]
+        return colores, de_texto(datos["leidos"], repo.tz) if datos.get("leidos") else None
+    except (ValueError, KeyError, TypeError):
+        return [], None
+
+
+def guardar_colores(repo: Repositorio, colores: list[OpcionColor], ahora: datetime) -> None:
+    repo.guardar_estado(CLAVE_COLORES, json.dumps(
+        {"leidos": a_texto(ahora), "colores": [{"id": c.id, "fondo": c.fondo, "nombre": c.nombre} for c in colores]},
+        ensure_ascii=False,
+    ))
+    repo.commit()
+
+
+def colores_disponibles(repo: Repositorio, leer: Callable[[], list[OpcionColor]] | None,
+                        ahora: datetime) -> tuple[list[OpcionColor], bool]:
+    """Colores de Google con copia local: se releen cada tanto y, sin conexión, se usa la copia.
+
+    Devuelve los colores y si están al día (False si no se pudieron leer y se usó la copia).
+    """
+    guardados, leidos = colores_guardados(repo)
+    if leer is None or (guardados and leidos is not None and ahora - leidos < COLORES_VIGENTES):
+        return guardados, True
+    try:
+        nuevos = leer()
+    except Exception:  # sin conexión, sesión vencida, etc.: sirve la copia
+        return guardados, False
+    if nuevos:
+        guardar_colores(repo, nuevos, ahora)
+        return nuevos, True
+    return guardados, False
+
+
+# ==================================================================== alta, edición y baja
+def proximo_id(config: ConfigSistema, repo: Repositorio) -> int:
+    en_base = repo.conexion.execute("SELECT MAX(id) FROM empleadas").fetchone()[0] or 0
+    return max([en_base, *(e.id for e in config.empleadas)]) + 1
+
+
+def nombres_guardados(repo: Repositorio) -> dict[int, str]:
+    """Nombres de todas las empleadas que pasaron por el sistema, también las borradas."""
+    return {f["id"]: f["nombre"] for f in repo.conexion.execute("SELECT id, nombre FROM empleadas")}
+
+
+def colores_con_turnos_de_otras(repo: Repositorio, empleada_id: int | None, ahora: datetime) -> dict[str, tuple[str, int]]:
+    """Color → (nombre, cantidad) de turnos futuros que lo llevan y son de otra empleada.
+
+    Ese color no se puede dar a otra: la sincronización tomaría esos turnos como de ella.
+    """
+    nombres = nombres_guardados(repo)
+    resultado: dict[str, tuple[str, int]] = {}
+    for g in repo.turnos_entre(ahora, ahora + HORIZONTE_TURNOS):
+        t = g.turno
+        if t.inicio < ahora or not g.color or t.empleada_id is None or t.empleada_id == empleada_id:
+            continue
+        nombre, cantidad = resultado.get(g.color, (nombres.get(t.empleada_id, "otra empleada"), 0))
+        resultado[g.color] = (nombre, cantidad + 1)
+    return resultado
+
+
+def guardar_empleada(
+    ruta_config: str | Path,
+    repo: Repositorio,
+    *,
+    nombre: str,
+    color: str,
+    bloque: str | int,
+    horarios: dict[int, list[tuple[str, str]]],
+    empleada_id: int | None = None,
+    ahora: datetime | None = None,
+) -> Empleada:
+    """Agrega una empleada nueva o guarda los cambios de una existente (``empleada_id``)."""
+    config = cargar_config(ruta_config)
+    ahora = ahora or datetime.now(config.zona_horaria)
+    existente = None
+    if empleada_id is not None:
+        existente = next((e for e in config.empleadas if e.id == empleada_id), None)
+        if existente is None:
+            raise KeyError(f"No existe la empleada {empleada_id}.")
+
+    errores: dict[str, str] = {}
+    nombre_limpio = " ".join((nombre or "").split())
+    if not nombre_limpio:
+        errores["nombre"] = "Falta el nombre."
+    elif re.search(r"[-–—]", nombre_limpio):
+        errores["nombre"] = "Sin guiones: en el Calendar el guion separa a la clienta de la empleada."
+    else:
+        igual = next((e for e in config.empleadas if e.id != empleada_id
+                      and normalizar_texto_busqueda(e.nombre) == normalizar_texto_busqueda(nombre_limpio)), None)
+        if igual is not None:
+            errores["nombre"] = f"Ya hay una empleada que se llama {igual.nombre}."
+    color = (color or "").strip()
+    if not color:
+        errores["color"] = "Elegí un color."
+    else:
+        duena = next((e for e in config.empleadas if e.id != empleada_id and e.color_id == color), None)
+        en_turnos = colores_con_turnos_de_otras(repo, empleada_id, ahora).get(color)
+        if duena is not None:
+            errores["color"] = f"Ese color ya es de {duena.nombre}."
+        elif en_turnos is not None:
+            nombre_otra, cantidad = en_turnos
+            errores["color"] = (f"Ese color todavía está en {cantidad} turno{'s' if cantidad != 1 else ''} de "
+                                f"{nombre_otra} desde hoy: si lo usa otra, pasarían a ser de ella. "
+                                "Se libera cuando esos turnos tengan otro color.")
+    try:
+        bloque_min = int(bloque)
+    except (TypeError, ValueError):
+        bloque_min = 0
+    actual = existente.bloque_habitual_min if existente else None
+    if bloque_min not in BLOQUES and bloque_min != actual:
+        errores["bloque"] = "Elegí 1h o 1h30."
+    horarios_ok = _leer_horarios(horarios, errores)
+    if not horarios_ok and not any(k.startswith("dia_") for k in errores):
+        errores["horarios"] = "Marcá al menos un día y cargá su horario."
+    if errores:
+        raise DatosEmpleadaInvalidosError(errores)
+
+    anteriores = list(existente.colores_anteriores) if existente else []
+    if existente is not None and existente.color_id != color:
+        anteriores.append(existente.color_id)
+    nueva = Empleada(
+        id=existente.id if existente else proximo_id(config, repo),
+        nombre=nombre_limpio,
+        color_id=color,
+        bloque_habitual_min=bloque_min,
+        horarios_por_dia=horarios_ok,
+        colores_anteriores=tuple(anteriores),
+    )
+    empleadas = [
+        nueva if e.id == nueva.id else replace(e, colores_anteriores=tuple(c for c in e.colores_anteriores if c != color))
+        for e in config.empleadas
+    ]
+    if existente is None:
+        empleadas.append(nueva)
+    _guardar(replace(config, empleadas=tuple(empleadas)), ruta_config, repo)
+    return nueva
+
+
+def turnos_desde(repo: Repositorio, config: ConfigSistema, empleada_id: int, ahora: datetime) -> list[TurnoGuardado]:
+    """Turnos activos de la empleada que todavía no empezaron (desde la fecha de implementación)."""
+    return [
+        g for g in repo.turnos_entre(ahora, ahora + HORIZONTE_TURNOS)
+        if g.turno.empleada_id == empleada_id and g.turno.inicio >= ahora
+        and g.turno.inicio.date() >= config.fecha_implementacion
+    ]
+
+
+def borrar_empleada(ruta_config: str | Path, repo: Repositorio, empleada_id: int,
+                    ahora: datetime | None = None) -> list[TurnoGuardado]:
+    """Saca a la empleada de la config. Devuelve sus turnos desde ahora, que quedan para verificar."""
+    config = cargar_config(ruta_config)
+    ahora = ahora or datetime.now(config.zona_horaria)
+    if not any(e.id == empleada_id for e in config.empleadas):
+        raise KeyError(f"No existe la empleada {empleada_id}.")
+    if len(config.empleadas) == 1:
+        raise BajaNoPermitidaError("Tiene que quedar al menos una empleada.")
+    _guardar(replace(config, empleadas=tuple(e for e in config.empleadas if e.id != empleada_id)), ruta_config, repo)
+    turnos = turnos_desde(repo, config, empleada_id, ahora)
+    for g in turnos:
+        if g.turno.estado == EstadoTurno.ACTIVO and not repo.existe_firma(firma_baja(g.turno)):
+            repo.crear_verificacion(MotivoVerificacion.EMPLEADA_DE_BAJA, ahora, turno_ids=[g.turno.id],
+                                    titulo_original=g.titulo, firma=firma_baja(g.turno))
+    repo.commit()
+    return turnos
+
+
+def _guardar(config: ConfigSistema, ruta_config: str | Path, repo: Repositorio) -> None:
+    try:
+        guardar_config(config, ruta_config)
+    except ConfigError as exc:
+        raise DatosEmpleadaInvalidosError({"general": f"No se pudo guardar: {exc}"}) from exc
+    repo.sincronizar_empleadas(config.empleadas)
+    repo.commit()

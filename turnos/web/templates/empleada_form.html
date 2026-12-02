@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block titulo %}{{ 'Editar a ' ~ empleada.nombre if empleada else 'Nueva empleada' }} · Sistema de turnos{% endblock %}
+{% block contenido %}
+<a href="{{ url_for('lista_empleadas') }}" class="volver">‹ Volver a Nosotras</a>
+<h1>{{ 'Editar a ' ~ empleada.nombre if empleada else 'Nueva empleada' }}</h1>
+
+{% if errores %}<div class="mensaje error" role="alert">{{ errores.general or 'Revisá los datos marcados.' }}</div>{% endif %}
+
+<form method="post" class="tarjeta formulario" id="form-empleada" novalidate>
+  <input type="hidden" name="csrf" value="{{ token_csrf }}">
+
+  <div class="campo campo-corto{% if errores.nombre %} con-error{% endif %}">
+    <label for="nombre">Nombre</label>
+    <input id="nombre" name="nombre" value="{{ datos.nombre }}" autocomplete="off" required{% if errores.nombre or not empleada %} autofocus{% endif %}{% if errores.nombre %} aria-invalid="true" aria-describedby="error-nombre"{% endif %}>
+    {% if errores.nombre %}<p class="error-campo" id="error-nombre">{{ errores.nombre }}</p>
+    {% else %}<p class="ayuda">Como va en el título de los turnos: «Ana Ruiz - <span id="vista-nombre">{{ datos.nombre or 'Nombre' }}</span>».</p>{% endif %}
+  </div>
+
+  <fieldset class="campo{% if errores.color %} con-error{% endif %}">
+    <legend>Color en Google Calendar</legend>
+    {% if sin_colores %}
+      <p class="mensaje aviso">No se pudieron leer los colores de Google Calendar (sin conexión o falta iniciar sesión con Google). Probá de nuevo en un rato.</p>
+    {% elif not colores_al_dia %}
+      <p class="ayuda">Sin conexión con Google: son los colores de la última vez que se leyeron.</p>
+    {% endif %}
+    <div class="colores" role="radiogroup">
+      {% for c in colores %}
+      <label class="color-opcion{% if c.ocupado %} ocupado{% endif %}" title="{{ c.nombre or '' }}{% if c.ocupado %} ({{ c.ocupado }}){% endif %}">
+        <input type="radio" name="color" value="{{ c.id }}"{% if c.id == datos.color %} checked{% endif %}{% if c.ocupado and c.id != datos.color %} disabled{% endif %}>
+        <span class="muestra-color" style="--color: {{ c.fondo }}"></span>
+        <span class="color-nombre">{{ c.ocupado or c.nombre or '' }}</span>
+      </label>
+      {% endfor %}
+    </div>
+    {% if errores.color %}<p class="error-campo">{{ errores.color }}</p>
+    {% else %}<p class="ayuda">Los colores tachados ya son de otra empleada. Los turnos que se cargan a mano en el Calendar con este color son de ella.</p>{% endif %}
+  </fieldset>
+
+  <fieldset class="campo{% if errores.bloque %} con-error{% endif %}">
+    <legend>Duración habitual de sus turnos</legend>
+    <div class="opciones-bloque">
+      {% for minutos, texto in bloques.items() %}
+      <label class="opcion"><input type="radio" name="bloque" value="{{ minutos }}"{% if datos.bloque == minutos|string %} checked{% endif %}> {{ texto }}</label>
+      {% endfor %}
+    </div>
+    {% if errores.bloque %}<p class="error-campo">{{ errores.bloque }}</p>
+    {% else %}<p class="ayuda">Con esa medida el sistema arma sus LIBRE y sugiere horarios.</p>{% endif %}
+  </fieldset>
+
+  <fieldset class="campo{% if errores.horarios %} con-error{% endif %}">
+    <legend>Días y horarios</legend>
+    {% if errores.horarios %}<p class="error-campo">{{ errores.horarios }}</p>{% endif %}
+    <div class="dias">
+      {% for nombre_dia in dias %}
+      {% set d = loop.index0 %}
+      {% set dia = datos.dias[d] %}
+      <div class="dia{% if dia.activo %} activo{% endif %}{% if errores['dia_' ~ d] %} con-error{% endif %}" data-dia="{{ d }}">
+        <label class="dia-nombre"><input type="checkbox" name="dia_{{ d }}" value="1"{% if dia.activo %} checked{% endif %}> {{ nombre_dia }}</label>
+        <div class="franjas">
+          <p class="no-atiende">No atiende</p>
+          {% for desde, hasta in dia.franjas %}
+          <div class="franja">
+            <input class="hora" name="desde_{{ d }}" value="{{ desde }}" inputmode="decimal" maxlength="5" placeholder="9:00" autocomplete="off" aria-label="{{ nombre_dia }}: desde">
+            <span>a</span>
+            <input class="hora" name="hasta_{{ d }}" value="{{ hasta }}" inputmode="decimal" maxlength="5" placeholder="13:00" autocomplete="off" aria-label="{{ nombre_dia }}: hasta">
+            <button type="button" class="boton-texto quitar-franja" aria-label="Quitar esta franja" title="Quitar esta franja">✕</button>
+          </div>
+          {% endfor %}
+          <button type="button" class="boton-texto agregar-franja">+ Otra franja (horario cortado)</button>
+          {% if errores['dia_' ~ d] %}<p class="error-campo">{{ errores['dia_' ~ d] }}</p>{% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </fieldset>
+
+  <div class="acciones">
+    <button type="submit" class="boton">{{ 'Guardar cambios' if empleada else 'Agregar empleada' }}</button>
+    <a href="{{ url_for('lista_empleadas') }}" class="boton-secundario">Cancelar</a>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='nosotras.js') }}"></script>{% endblock %}

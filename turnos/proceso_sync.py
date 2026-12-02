@@ -23,7 +23,7 @@ from pathlib import Path
 
 from turnos.base_datos import conectar
 from turnos.calendario_google import ClienteCalendar
-from turnos.config import ConfigSistema
+from turnos.config import ConfigError, ConfigSistema, cargar_config
 from turnos.repositorio import Repositorio, a_texto, de_texto
 from turnos.sesion_google import ErrorGoogle, SesionRequeridaError, SinConexionError
 from turnos.sincronizacion import ResultadoSync, Sincronizador
@@ -120,6 +120,7 @@ class ProcesoSync:
         avisar: Callable[[str], None] | None = None,
         reloj: Callable[[], datetime] | None = None,
         dormir: Callable[[float, threading.Event], bool] | None = None,
+        ruta_config: str | Path | None = None,
     ) -> None:
         self.ruta = Path(ruta_base_datos)
         self.config = config
@@ -130,6 +131,9 @@ class ProcesoSync:
         self.reloj = reloj or (lambda: datetime.now(config.zona_horaria))
         self.dormir = dormir or (lambda segundos, evento: evento.wait(segundos))
         self.id = nuevo_id_de_proceso()
+        # Si se cambian las empleadas desde Nosotras, la pasada siguiente usa la config nueva.
+        self.ruta_config = Path(ruta_config) if ruta_config else None
+        self._version_config = self._version_de_config()
         self.despertar = threading.Event()
         self.detener = threading.Event()
 
@@ -152,6 +156,8 @@ class ProcesoSync:
             cliente: ClienteCalendar | None = None
             errores = 0
             while True:
+                if self._recargar_config_si_cambio():
+                    cliente = None  # por si cambió el calendario o el modo solo lectura
                 try:
                     if cliente is None:
                         cliente = self.fabrica_cliente()
@@ -189,6 +195,24 @@ class ProcesoSync:
             finally:
                 conexion.close()
 
+    def _version_de_config(self) -> float | None:
+        try:
+            return self.ruta_config.stat().st_mtime_ns if self.ruta_config else None
+        except OSError:
+            return None
+
+    def _recargar_config_si_cambio(self) -> bool:
+        version = self._version_de_config()
+        if version is None or version == self._version_config:
+            return False
+        self._version_config = version
+        try:
+            self.config = cargar_config(self.ruta_config)
+        except ConfigError as exc:
+            self.avisar(f"config.json cambió pero tiene un error ({exc}): se sigue con la anterior.")
+            return False
+        return True
+
     def _registrar_falla(self, repo: Repositorio, texto: str, exc: BaseException) -> None:
         repo.conexion.rollback()
         if not self.simular:
@@ -223,5 +247,16 @@ class ProcesoSync:
                 renovado = self.reloj()
 
 
-def fabrica_desde_config(config: ConfigSistema, base: Path) -> Callable[[], ClienteCalendar]:
-    return lambda: ClienteCalendar.desde_config(config, base)
+def fabrica_desde_config(config: ConfigSistema, base: Path,
+                         ruta_config: str | Path | None = None) -> Callable[[], ClienteCalendar]:
+    """Crea el cliente de Google; con ``ruta_config`` relee la config (por si cambió) cada vez."""
+    def crear() -> ClienteCalendar:
+        actual = config
+        if ruta_config is not None:
+            try:
+                actual = cargar_config(ruta_config)
+            except ConfigError:
+                pass
+        return ClienteCalendar.desde_config(actual, base)
+
+    return crear

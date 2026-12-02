@@ -68,7 +68,7 @@ def resumen(r: ResultadoSync, simular: bool, con_pendientes: bool = True) -> lis
     return lineas
 
 
-def main(argv: Sequence[str] | None = None, *, fabrica: FabricaCliente = fabrica_desde_config,
+def main(argv: Sequence[str] | None = None, *, fabrica: FabricaCliente | None = None,
          salida: TextIO | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m turnos.sincronizar",
                                      description="Sincronización con Google Calendar (Etapa 3).")
@@ -124,8 +124,9 @@ def main(argv: Sequence[str] | None = None, *, fabrica: FabricaCliente = fabrica
         fallas.append(texto)
         print(f"[{datetime.now(config.zona_horaria):%H:%M:%S}] {texto}", file=sys.stderr)
 
-    proceso = ProcesoSync(ruta_base, config, fabrica(config, base), simular=args.simular, informar=informar,
-                          avisar=avisar)
+    crear_cliente = fabrica(config, base) if fabrica else fabrica_desde_config(config, base, ruta_config)
+    proceso = ProcesoSync(ruta_base, config, crear_cliente, simular=args.simular, informar=informar,
+                          avisar=avisar, ruta_config=ruta_config)
     if config.modo_solo_lectura and not args.simular:
         print("modo_solo_lectura está activado en config.json: lee y registra, pero no escribe en el Calendar.",
               file=out)

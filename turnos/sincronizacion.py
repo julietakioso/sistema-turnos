@@ -77,10 +77,16 @@ MOTIVOS_TEXTO = {
     MotivoVerificacion.CAMBIO_TURNO_SEGUIDO: "cambió un turno seguido",
     MotivoVerificacion.TELEFONO_EXISTENTE: "el teléfono es de otra clienta",
     MotivoVerificacion.CONFLICTO_BLOQUEO: "turno bajo un bloqueo",
+    MotivoVerificacion.EMPLEADA_DE_BAJA: "empleada dada de baja",
     MotivoVerificacion.TURNOS_SUPERPUESTOS: "turnos superpuestos",
 }
 
 _DIAS = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
+
+
+def firma_baja(turno: Turno) -> str:
+    """Un pendiente por turno de una empleada que se borró (si se elige 'Dejar así', no vuelve)."""
+    return f"baja|{turno.id}|{turno.empleada_id}"
 
 
 def describir(titulo: str, inicio: datetime, fin: datetime, todo_el_dia: bool = False) -> str:
@@ -183,6 +189,7 @@ class Sincronizador:
 
             for fecha in sorted(self._fechas_revisar):
                 self._revisar_dia(fecha)
+            self._revisar_bajas()
             self._commit()
 
             if self._serie_libre:
@@ -467,6 +474,24 @@ class Sincronizador:
         self._revisar_superpuestos(turnos)
         self._revisar_bloqueos(inicio, fin, turnos)
 
+    def _revisar_bajas(self) -> None:
+        """Turnos futuros de empleadas que ya no están en config.json (se borraron en Nosotras).
+
+        Nunca se borran: quedan para pasarlos a otra empleada. El pendiente se resuelve solo cuando
+        el turno pasa a una empleada vigente (por ejemplo, cambiándole el color) o se cancela.
+        """
+        for g in self.repo.turnos_entre(self._ahora, self._hasta):
+            t = g.turno
+            if (t.empleada_id is None or t.empleada_id in self._por_id or t.inicio < self._ahora
+                    or t.inicio.date() < self.config.fecha_implementacion):
+                continue
+            if not self.repo.existe_firma(firma_baja(t)):
+                self._crear_verificacion(MotivoVerificacion.EMPLEADA_DE_BAJA, g, g.titulo, firma=firma_baja(t))
+        for v in self.repo.verificaciones(motivo=MotivoVerificacion.EMPLEADA_DE_BAJA):
+            turnos = [self.repo.obtener_turno(i).turno for i in v.turno_ids]
+            if all(t.estado != EstadoTurno.ACTIVO or t.empleada_id in self._por_id for t in turnos):
+                self.repo.cambiar_estado_verificacion(v.id, EstadoVerificacion.RESUELTA)
+
     def _revisar_superpuestos(self, turnos: list[TurnoGuardado]) -> None:
         """Un solo pendiente por grupo de turnos que se pisan cargados a mano (RF10/RF16)."""
         claves = {g.turno.id: self._clave_clienta(g) for g in turnos}
@@ -566,6 +591,12 @@ class Sincronizador:
                     if g.titulo != TITULO_LIBRE or (g.color or None) != emp.color_id:
                         self._corregir_libre(g, emp.color_id, puede)
             fecha += timedelta(days=1)
+        # LIBRE de empleadas que se dieron de baja en Nosotras: ya no corresponden.
+        for (empleada_id, _fecha), guardados in libres.items():
+            if empleada_id not in self._por_id:
+                for g in guardados:
+                    if g.bloque.inicio >= self._ahora:
+                        self._borrar_libre(g, puede)
 
     def _borrar_libre(self, g: LibreGuardado, puede: bool) -> None:
         detalle = describir(g.titulo, g.bloque.inicio, g.bloque.fin)

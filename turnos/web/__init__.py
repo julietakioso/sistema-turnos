@@ -1,4 +1,4 @@
-"""Pantalla web local del sistema de turnos (Etapa 4). Por ahora tiene la pestaña Clientas.
+"""Pantalla web local del sistema de turnos (Etapa 4). Por ahora tiene las pestañas Clientas y Nosotras.
 
 Corre solo en la PC (127.0.0.1) y pide la contraseña simple de ``config.json`` (RNF5).
 Todos los formularios llevan un token propio para que otra página abierta en el navegador
@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import hmac
 import os
+import re
 import secrets
 import sqlite3
+from collections.abc import Callable
 from datetime import datetime
+from itertools import zip_longest
 from pathlib import Path
 
 from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
@@ -25,8 +28,23 @@ from turnos.clientas import (
     listar_clientas,
     obtener_clienta,
 )
-from turnos.modelos import ConfigSistema
-from turnos.proceso_sync import AVISO_SESION, AVISO_SIN_CONEXION, EstadoSync, estado_actual
+from turnos.config import ConfigError, cargar_config
+from turnos.empleadas import (
+    BLOQUES,
+    DIAS,
+    BajaNoPermitidaError,
+    DatosEmpleadaInvalidosError,
+    OpcionColor,
+    borrar_empleada,
+    colores_con_turnos_de_otras,
+    colores_disponibles,
+    guardar_empleada,
+    resumen_horario,
+    texto_hora,
+    turnos_desde,
+)
+from turnos.modelos import ConfigSistema, Empleada
+from turnos.proceso_sync import AVISO_SESION, AVISO_SIN_CONEXION, EstadoSync, estado_actual, pedir_sincronizacion
 from turnos.repositorio import Repositorio
 from turnos.telefonos import (
     PAISES_TELEFONO,
@@ -43,6 +61,9 @@ PESTANAS: tuple[tuple[str, str], ...] = (
     ("nosotras", "Nosotras"),
 )
 PREFIJOS = {region: prefijo_telefono(region) for region, _ in PAISES_TELEFONO}
+COLOR_DESCONOCIDO = "#b4b0bf"
+_COLOR_HEX = re.compile(r"^#[0-9a-fA-F]{3,8}$")
+_DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 NOMBRE_ARCHIVO_CLAVE = ".clave_sesion"
 
 
@@ -98,12 +119,24 @@ def presentar_estado_sync(estado: EstadoSync) -> dict[str, str]:
             "detalle": f"Última sincronización: {estado.ultima:%H:%M:%S}"}
 
 
+def _fondo_seguro(fondo: str | None) -> str:
+    return fondo if fondo and _COLOR_HEX.match(fondo) else COLOR_DESCONOCIDO
+
+
+def _cuando(inicio: datetime, fin: datetime) -> str:
+    return f"{_DIAS_SEMANA[inicio.weekday()]} {inicio.day}/{inicio.month} {texto_hora(inicio.time())}–{texto_hora(fin.time())}"
+
+
 def crear_app(
     config: ConfigSistema,
     ruta_base_datos: str | Path,
     *,
     clave_secreta: str | None = None,
+    ruta_config: str | Path | None = None,
+    leer_colores: Callable[[], list[OpcionColor]] | None = None,
 ) -> Flask:
+    """Arma la pantalla. Con ``ruta_config`` se habilita Nosotras (alta, edición y baja de empleadas);
+    ``leer_colores`` trae los colores del calendario de Google para elegir el de cada empleada."""
     if not config.password_local.strip():
         raise ValueError("Falta 'password_local' en config.json: es la contraseña para entrar al sistema.")
     ruta = Path(ruta_base_datos)
@@ -115,8 +148,12 @@ def crear_app(
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Strict",
     )
+    pestanas_activas = {"clientas": "lista_clientas"}
+    if ruta_config is not None:
+        pestanas_activas["nosotras"] = "lista_empleadas"
     app.jinja_env.globals.update(
         pestanas=PESTANAS,
+        pestanas_activas=pestanas_activas,
         telefono_visual=formatear_telefono_visual,
         normalizar=normalizar_texto_busqueda,
     )
@@ -243,5 +280,164 @@ def crear_app(
     @app.route("/clientas/<int:clienta_id>/editar", methods=["GET", "POST"])
     def editar_clienta(clienta_id: int):  # noqa: ANN202
         return formulario(clienta_id)
+
+    # ================================================================ Nosotras (RF7)
+    def repositorio() -> Repositorio:
+        return Repositorio(conexion(), config.zona_horaria)
+
+    def ahora() -> datetime:
+        return datetime.now(config.zona_horaria).replace(microsecond=0)
+
+    def config_actual() -> ConfigSistema:
+        if ruta_config is None:
+            abort(404)
+        try:
+            return cargar_config(ruta_config)
+        except ConfigError as exc:
+            abort(500, description=f"config.json tiene un error: {exc}")
+
+    def buscar_empleada(empleada_id: int) -> tuple[ConfigSistema, Empleada]:
+        cfg = config_actual()
+        empleada = next((e for e in cfg.empleadas if e.id == empleada_id), None)
+        if empleada is None:
+            abort(404)
+        return cfg, empleada
+
+    def avisar_y_sincronizar(cfg: ConfigSistema) -> None:
+        pedir_sincronizacion(repositorio(), ahora())
+        if cfg.modo_solo_lectura:
+            flash("El sistema está en modo solo lectura (config.json): los LIBRE del Calendar se van a "
+                  "actualizar recién cuando se desactive.", "aviso")
+
+    @app.get("/nosotras")
+    def lista_empleadas():  # noqa: ANN202
+        cfg = config_actual()
+        colores, _ = colores_disponibles(repositorio(), leer_colores, ahora())
+        fondos = {c.id: _fondo_seguro(c.fondo) for c in colores}
+        empleadas = [
+            {"empleada": e, "fondo": fondos.get(e.color_id, COLOR_DESCONOCIDO), "horario": resumen_horario(e),
+             "bloque": BLOQUES.get(e.bloque_habitual_min, f"{e.bloque_habitual_min} min")}
+            for e in cfg.empleadas
+        ]
+        return render_template("nosotras.html", pestana_activa="nosotras", empleadas=empleadas,
+                               resaltar=request.args.get("resaltar", type=int))
+
+    def formulario_empleada(empleada_id: int | None):  # noqa: ANN202
+        if empleada_id is None:
+            cfg, empleada = config_actual(), None
+        else:
+            cfg, empleada = buscar_empleada(empleada_id)
+
+        if request.method == "GET":
+            dias = {d: {"activo": False, "franjas": [("", "")]} for d in range(7)}
+            if empleada is not None:
+                for d, franjas in empleada.horarios_por_dia.items():
+                    dias[d] = {"activo": bool(franjas), "franjas": [
+                        (texto_hora(f.inicio), texto_hora(f.fin)) for f in franjas] or [("", "")]}
+            datos = {
+                "nombre": empleada.nombre if empleada else "",
+                "color": empleada.color_id if empleada else "",
+                "bloque": str(empleada.bloque_habitual_min) if empleada else "60",
+                "dias": dias,
+            }
+            return mostrar_formulario_empleada(cfg, empleada, datos)
+
+        dias = {}
+        horarios: dict[int, list[tuple[str, str]]] = {}
+        for d in range(7):
+            pares = [(desde, hasta) for desde, hasta in zip_longest(
+                request.form.getlist(f"desde_{d}"), request.form.getlist(f"hasta_{d}"), fillvalue="")]
+            activo = bool(request.form.get(f"dia_{d}"))
+            dias[d] = {"activo": activo, "franjas": [p for p in pares if p[0].strip() or p[1].strip()] or [("", "")]}
+            if activo:
+                horarios[d] = pares
+        datos = {
+            "nombre": request.form.get("nombre", ""),
+            "color": request.form.get("color", ""),
+            "bloque": request.form.get("bloque", ""),
+            "dias": dias,
+        }
+        try:
+            guardada = guardar_empleada(ruta_config, repositorio(), empleada_id=empleada_id, nombre=datos["nombre"],
+                                        color=datos["color"], bloque=datos["bloque"], horarios=horarios, ahora=ahora())
+        except DatosEmpleadaInvalidosError as exc:
+            return mostrar_formulario_empleada(cfg, empleada, datos, exc.errores), 422
+
+        if empleada is None:
+            flash(f"Se agregó a {guardada.nombre}.", "exito")
+        else:
+            flash(f"Se guardaron los cambios de {guardada.nombre}.", "exito")
+            if empleada.nombre != guardada.nombre:
+                flash(f"Los turnos que ya están en el Calendar con «{empleada.nombre}» en el título no se cambian solos: "
+                      "el sistema los reconoce por el color.", "aviso")
+        avisar_y_sincronizar(cfg)
+        return redirect(url_for("lista_empleadas", resaltar=guardada.id, _anchor=f"empleada-{guardada.id}"))
+
+    def mostrar_formulario_empleada(cfg, empleada, datos, errores=None):  # noqa: ANN001, ANN202
+        repo = repositorio()
+        colores, al_dia = colores_disponibles(repo, leer_colores, ahora())
+        empleada_id = empleada.id if empleada else None
+        duenas = {e.color_id: e.nombre for e in cfg.empleadas if e.id != empleada_id}
+        en_turnos = colores_con_turnos_de_otras(repo, empleada_id, ahora())
+        opciones = []
+        for c in colores:
+            ocupado = None
+            if c.id in duenas:
+                ocupado = f"de {duenas[c.id]}"
+            elif c.id in en_turnos:
+                ocupado = f"turnos de {en_turnos[c.id][0]}"
+            opciones.append({"id": c.id, "fondo": _fondo_seguro(c.fondo), "nombre": c.nombre, "ocupado": ocupado})
+        conocidos = {c.id for c in colores}
+        if datos["color"] and datos["color"] not in conocidos:
+            # Su color actual no está entre los del calendario (por ejemplo, un colorId clásico).
+            opciones.insert(0, {"id": datos["color"], "fondo": COLOR_DESCONOCIDO, "nombre": "Color actual", "ocupado": None})
+        bloques = dict(BLOQUES)
+        if empleada is not None and empleada.bloque_habitual_min not in bloques:
+            bloques[empleada.bloque_habitual_min] = f"{empleada.bloque_habitual_min} min"
+        return render_template(
+            "empleada_form.html",
+            pestana_activa="nosotras",
+            empleada=empleada,
+            datos=datos,
+            errores=errores or {},
+            colores=opciones,
+            colores_al_dia=al_dia and bool(colores),
+            sin_colores=not colores,
+            bloques=bloques,
+            dias=DIAS,
+        )
+
+    @app.route("/nosotras/nueva", methods=["GET", "POST"])
+    def nueva_empleada():  # noqa: ANN202
+        return formulario_empleada(None)
+
+    @app.route("/nosotras/<int:empleada_id>/editar", methods=["GET", "POST"])
+    def editar_empleada(empleada_id: int):  # noqa: ANN202
+        return formulario_empleada(empleada_id)
+
+    @app.route("/nosotras/<int:empleada_id>/borrar", methods=["GET", "POST"])
+    def borrar_empleada_pantalla(empleada_id: int):  # noqa: ANN202
+        cfg, empleada = buscar_empleada(empleada_id)
+        repo = repositorio()
+        if request.method == "POST":
+            try:
+                turnos = borrar_empleada(ruta_config, repo, empleada_id, ahora())
+            except BajaNoPermitidaError as exc:
+                flash(str(exc), "error")
+                return redirect(url_for("lista_empleadas"))
+            if turnos:
+                cantidad = len(turnos)
+                flash(f"Se borró a {empleada.nombre}. Sus {cantidad} turnos desde hoy no se borraron: quedaron "
+                      "para pasarlos a otra empleada." if cantidad != 1 else
+                      f"Se borró a {empleada.nombre}. Su turno desde hoy no se borró: quedó para pasarlo a otra empleada.",
+                      "exito")
+            else:
+                flash(f"Se borró a {empleada.nombre}.", "exito")
+            avisar_y_sincronizar(cfg)
+            return redirect(url_for("lista_empleadas"))
+        turnos = [{"cuando": _cuando(g.turno.inicio, g.turno.fin), "titulo": g.titulo}
+                  for g in turnos_desde(repo, cfg, empleada_id, ahora())]
+        return render_template("empleada_borrar.html", pestana_activa="nosotras", empleada=empleada,
+                               turnos=turnos, ultima=len(cfg.empleadas) == 1)
 
     return app

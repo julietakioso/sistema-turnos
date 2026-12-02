@@ -31,6 +31,7 @@ class MotivoVerificacion(str, Enum):
     CAMBIO_TURNO_SEGUIDO = "cambio_turno_seguido"
     TELEFONO_EXISTENTE = "telefono_existente"
     CONFLICTO_BLOQUEO = "conflicto_bloqueo"
+    EMPLEADA_DE_BAJA = "empleada_de_baja"  # Turno futuro de una empleada que se borró en Nosotras
     TURNOS_SUPERPUESTOS = "turnos_superpuestos"  # Cargados a mano en el Calendar (RF10/RF16)
 
 
@@ -76,6 +77,8 @@ class Empleada:
     # Clave: día de la semana de datetime.date.weekday() (0 = lunes ... 6 = domingo)
     # Valor: una o más franjas horarias ordenadas y sin superposición (admite horario cortado).
     horarios_por_dia: dict[int, tuple[FranjaHoraria, ...]] = field(default_factory=dict)
+    # Colores que tuvo antes: sus turnos ya cargados con esos colores se siguen reconociendo (RF17).
+    colores_anteriores: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.nombre.strip():
@@ -115,6 +118,8 @@ class Empleada:
                     unidas.append(curr)
             normalizados[dia_idx] = tuple(unidas)
         object.__setattr__(self, "horarios_por_dia", normalizados)
+        anteriores = tuple(dict.fromkeys(str(c).strip() for c in self.colores_anteriores if str(c).strip()))
+        object.__setattr__(self, "colores_anteriores", tuple(c for c in anteriores if c != self.color_id))
 
     def franjas_para_fecha(self, fecha: date, tz: ZoneInfo) -> tuple[Intervalo, ...]:
         franjas = self.horarios_por_dia.get(fecha.weekday(), ())

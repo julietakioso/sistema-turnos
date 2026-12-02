@@ -187,6 +187,9 @@ def _buscar_empleada_por_color(
     for emp in empleadas:
         if emp.color_id == color_limpio:
             return emp
+    for emp in empleadas:  # turnos cargados con un color que la empleada tuvo antes (RF17)
+        if color_limpio in emp.colores_anteriores:
+            return emp
     return None
 
 

@@ -1,0 +1,251 @@
+"""Pestaña Nosotras: agregar, editar y borrar empleadas desde la pantalla."""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from turnos.base_datos import conectar
+from turnos.config import cargar_config
+from turnos.empleadas import OpcionColor
+from turnos.modelos import MotivoVerificacion, Turno
+from turnos.proceso_sync import CLAVE_PEDIDO
+from turnos.repositorio import ORIGEN_CALENDAR, Repositorio
+from turnos.web import crear_app
+
+TZ = ZoneInfo("America/Argentina/Buenos_Aires")
+CONTRASENA = "clave-del-local"
+COLORES = [OpcionColor(str(i), f"#{i:02d}{i:02d}{i:02d}", nombre)
+           for i, nombre in enumerate(["Lavanda", "Salvia", "Uva", "Flamenco", "Banana", "Mandarina",
+                                       "Pavo real", "Grafito", "Arándano"], start=1)]
+CONFIG = {
+    "zona_horaria": "America/Argentina/Buenos_Aires",
+    "fecha_implementacion": "2026-01-01",
+    "modo_solo_lectura": False,
+    "password_local": CONTRASENA,
+    "empleadas": [
+        {"id": 1, "nombre": "Lara", "color_id": "4", "bloque_habitual_min": 90,
+         "horarios_por_dia": {"miercoles": {"inicio": "15:00", "fin": "19:30"}}},
+        {"id": 2, "nombre": "Nati", "color_id": "2", "bloque_habitual_min": 60,
+         "horarios_por_dia": {"lunes": [{"inicio": "09:00", "fin": "13:00"}, {"inicio": "15:00", "fin": "19:00"}]}},
+    ],
+}
+
+
+class Lector:
+    """Colores de Google de mentira; ``falla`` simula estar sin conexión."""
+
+    def __init__(self) -> None:
+        self.falla = False
+        self.llamadas = 0
+
+    def __call__(self) -> list[OpcionColor]:
+        self.llamadas += 1
+        if self.falla:
+            raise OSError("sin internet")
+        return COLORES
+
+
+@pytest.fixture
+def ruta_config(tmp_path):
+    ruta = tmp_path / "config.json"
+    ruta.write_text(json.dumps(CONFIG), encoding="utf-8")
+    return ruta
+
+
+@pytest.fixture
+def lector():
+    return Lector()
+
+
+@pytest.fixture
+def app(tmp_path, ruta_config, lector):
+    aplicacion = crear_app(cargar_config(ruta_config), tmp_path / "turnos.db", clave_secreta="pruebas",
+                           ruta_config=ruta_config, leer_colores=lector)
+    aplicacion.config["TESTING"] = True
+    return aplicacion
+
+
+@pytest.fixture
+def navegador(app):
+    cliente = app.test_client()
+    cliente.get("/ingresar")
+    respuesta = cliente.post("/ingresar", data={"password": CONTRASENA, "csrf": _csrf(cliente)})
+    assert respuesta.status_code == 302
+    return cliente
+
+
+def _csrf(navegador) -> str:
+    with navegador.session_transaction() as sesion:
+        return sesion["csrf"]
+
+
+def _texto(respuesta) -> str:
+    return respuesta.get_data(as_text=True)
+
+
+def _formulario(navegador, url="/nosotras/nueva", *, dias=None, **campos):
+    datos = {"nombre": "Vero", "color": "7", "bloque": "60", **campos, "csrf": _csrf(navegador)}
+    for dia, franjas in (dias if dias is not None else {0: [("09:00", "13:00"), ("15:00", "19:00")]}).items():
+        datos[f"dia_{dia}"] = "1"
+        datos[f"desde_{dia}"] = [desde for desde, _ in franjas]
+        datos[f"hasta_{dia}"] = [hasta for _, hasta in franjas]
+    return navegador.post(url, data=datos)
+
+
+def _repo(tmp_path) -> Repositorio:
+    return Repositorio(conectar(tmp_path / "turnos.db"), TZ)
+
+
+# --- Lista ---------------------------------------------------------------------------------
+
+
+def test_lista_de_empleadas_con_color_y_horarios(navegador):
+    texto = _texto(navegador.get("/nosotras"))
+    assert '<a href="/nosotras" class="pestana activa"' in texto
+    assert "Lara" in texto and "Turnos de 1h30" in texto and "Mié</dt><dd>15:00–19:30" in texto
+    assert "Lun</dt><dd>9:00–13:00 y 15:00–19:00" in texto  # horario cortado
+    assert "--color: #040404" in texto  # el color de Lara, leído de Google
+
+
+def test_sin_config_no_hay_pestana_nosotras(tmp_path, ruta_config):
+    app = crear_app(cargar_config(ruta_config), tmp_path / "otra.db", clave_secreta="pruebas")
+    cliente = app.test_client()
+    cliente.get("/ingresar")
+    cliente.post("/ingresar", data={"password": CONTRASENA, "csrf": _csrf(cliente)})
+    assert cliente.get("/nosotras").status_code == 404
+    assert '<span class="pestana deshabilitada" title="Próximamente">Nosotras</span>' in _texto(cliente.get("/clientas"))
+
+
+def test_sin_ingresar_no_se_ve(app):
+    respuesta = app.test_client().get("/nosotras")
+    assert respuesta.status_code == 302 and "/ingresar" in respuesta.headers["Location"]
+
+
+# --- Alta --------------------------------------------------------------------------------
+
+
+def test_formulario_nuevo_marca_los_colores_de_otras(navegador):
+    texto = _texto(navegador.get("/nosotras/nueva"))
+    assert re.search(r'value="4"\s+disabled', texto) and "de Lara" in texto
+    assert re.search(r'value="7">', texto) and "Pavo real" in texto
+    assert 'value="60" checked' in texto
+
+
+def test_agregar_empleada(navegador, ruta_config, tmp_path):
+    respuesta = _formulario(navegador)
+    assert respuesta.status_code == 302
+    assert respuesta.headers["Location"].endswith("/nosotras?resaltar=3#empleada-3")
+    vero = cargar_config(ruta_config).empleadas[2]
+    assert (vero.id, vero.nombre, vero.color_id, vero.bloque_habitual_min) == (3, "Vero", "7", 60)
+    assert [(f.inicio, f.fin) for f in vero.horarios_por_dia[0]] == [(time(9), time(13)), (time(15), time(19))]
+    assert "Se agregó a Vero." in _texto(navegador.get("/nosotras"))
+    assert _repo(tmp_path).leer_estado(CLAVE_PEDIDO)  # pide sincronizar enseguida
+
+
+def test_en_solo_lectura_avisa_que_los_libre_no_cambian(navegador, ruta_config):
+    ruta_config.write_text(json.dumps({**CONFIG, "modo_solo_lectura": True}), encoding="utf-8")
+    _formulario(navegador)
+    assert "modo solo lectura" in _texto(navegador.get("/nosotras"))
+
+
+def test_errores_quedan_marcados_y_se_conserva_lo_escrito(navegador, ruta_config):
+    respuesta = _formulario(navegador, nombre="lara", dias={2: [("10:00", "09:00")], 4: [("", "")]})
+    texto = _texto(respuesta)
+    assert respuesta.status_code == 422
+    assert "Ya hay una empleada que se llama Lara" in texto
+    assert "termina antes de empezar" in texto and "Cargá el horario de este día" in texto
+    assert 'value="lara"' in texto and 'value="10:00"' in texto and 'name="dia_2" value="1" checked' in texto
+    assert len(cargar_config(ruta_config).empleadas) == 2
+
+
+def test_sin_token_no_se_guarda(navegador, ruta_config):
+    respuesta = navegador.post("/nosotras/nueva", data={"nombre": "Vero", "color": "7", "bloque": "60"})
+    assert respuesta.status_code == 400 and len(cargar_config(ruta_config).empleadas) == 2
+
+
+# --- Edición -----------------------------------------------------------------------------
+
+
+def test_editar_trae_los_datos_y_guarda_el_cambio_de_color(navegador, ruta_config):
+    texto = _texto(navegador.get("/nosotras/1/editar"))
+    assert 'value="Lara"' in texto and 'value="4" checked' in texto and 'value="90" checked' in texto
+    assert 'name="dia_2" value="1" checked' in texto and 'value="15:00"' in texto and 'value="19:30"' in texto
+    respuesta = _formulario(navegador, "/nosotras/1/editar", nombre="Lara", color="9", bloque="90",
+                            dias={2: [("15:00", "19:30")], 5: [("09:00", "13:00")]})
+    assert respuesta.status_code == 302
+    lara = cargar_config(ruta_config).empleadas[0]
+    assert (lara.id, lara.color_id, lara.colores_anteriores) == (1, "9", ("4",))
+    assert sorted(lara.horarios_por_dia) == [2, 5]
+
+
+def test_cambiar_el_nombre_avisa_que_los_titulos_viejos_no_cambian(navegador):
+    _formulario(navegador, "/nosotras/1/editar", nombre="Larisa", color="4", bloque="90", dias={2: [("15:00", "19:30")]})
+    texto = _texto(navegador.get("/nosotras"))
+    assert "Se guardaron los cambios de Larisa." in texto and "«Lara» en el título" in texto
+
+
+def test_empleada_inexistente(navegador):
+    assert navegador.get("/nosotras/9/editar").status_code == 404
+    assert navegador.get("/nosotras/9/borrar").status_code == 404
+
+
+def test_sin_conexion_con_google_usa_la_copia_o_avisa(navegador, lector):
+    lector.falla = True
+    texto = _texto(navegador.get("/nosotras/1/editar"))
+    assert "No se pudieron leer los colores" in texto
+    assert re.search(r'value="4" checked', texto) and "Color actual" in texto  # se puede guardar igual
+    lector.falla = False
+    assert "No se pudieron leer" not in _texto(navegador.get("/nosotras/nueva"))
+    lector.falla = True
+    assert lector.llamadas == 2 and "No se pudieron leer" not in _texto(navegador.get("/nosotras/nueva"))
+    assert lector.llamadas == 2  # recién leídos: no se vuelven a pedir
+
+
+# --- Baja --------------------------------------------------------------------------------
+
+
+def _turno_de_nati(tmp_path, dias=2) -> int:
+    repo = _repo(tmp_path)
+    repo.sincronizar_empleadas(cargar_config(tmp_path / "config.json").empleadas)
+    inicio = datetime.combine(datetime.now(TZ).date() + timedelta(days=dias), time(10), tzinfo=TZ)
+    g = repo.insertar_turno(Turno(inicio, inicio + timedelta(hours=1), empleada_id=2, evento_google_id=f"ev{dias}"),
+                            "Ana Ruiz - Nati", "2", ORIGEN_CALENDAR)
+    repo.commit()
+    return g.turno.id
+
+
+def test_borrar_pide_confirmacion_y_no_borra_sus_turnos(navegador, ruta_config, tmp_path):
+    turno_id = _turno_de_nati(tmp_path)
+    texto = _texto(navegador.get("/nosotras/2/borrar"))
+    assert "¿Borrar a Nati?" in texto and "Ningún turno se borra" in texto and "Ana Ruiz - Nati" in texto
+    respuesta = navegador.post("/nosotras/2/borrar", data={"csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302
+    assert [e.nombre for e in cargar_config(ruta_config).empleadas] == ["Lara"]
+    assert "Su turno desde hoy no se borró" in _texto(navegador.get("/nosotras"))
+    repo = _repo(tmp_path)
+    assert repo.obtener_turno(turno_id).turno.empleada_id == 2
+    [pendiente] = repo.verificaciones(motivo=MotivoVerificacion.EMPLEADA_DE_BAJA)
+    assert list(pendiente.turno_ids) == [turno_id]
+
+
+def test_no_se_puede_borrar_a_la_ultima(navegador, ruta_config):
+    navegador.post("/nosotras/2/borrar", data={"csrf": _csrf(navegador)})
+    texto = _texto(navegador.get("/nosotras/1/borrar"))
+    assert "Tiene que quedar al menos una empleada" in texto and "Sí, borrar" not in texto
+    navegador.post("/nosotras/1/borrar", data={"csrf": _csrf(navegador)})
+    assert "Tiene que quedar al menos una empleada" in _texto(navegador.get("/nosotras"))
+    assert [e.nombre for e in cargar_config(ruta_config).empleadas] == ["Lara"]
+
+
+def test_el_color_de_la_borrada_con_turnos_queda_reservado(navegador, tmp_path):
+    _turno_de_nati(tmp_path)
+    navegador.post("/nosotras/2/borrar", data={"csrf": _csrf(navegador)})
+    texto = _texto(navegador.get("/nosotras/nueva"))
+    assert re.search(r'value="2"\s+disabled', texto) and "turnos de Nati" in texto
+    respuesta = _formulario(navegador, color="2")
+    assert respuesta.status_code == 422 and "1 turno de Nati" in _texto(respuesta)

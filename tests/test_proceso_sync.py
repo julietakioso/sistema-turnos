@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -12,7 +13,7 @@ import pytest
 
 from turnos.base_datos import conectar
 from turnos.calendario_google import ClienteCalendar
-from turnos.config import cargar_config_desde_dict
+from turnos.config import cargar_config, cargar_config_desde_dict
 from turnos.proceso_sync import (
     AVISO_SESION,
     AVISO_SIN_CONEXION,
@@ -267,3 +268,38 @@ def test_consola_continua_muestra_solo_lo_nuevo(tmp_path, servicio_falso, monkey
     assert texto.count("Eventos leídos") == 2 and "Turno nuevo: Ana Ruiz" in texto
     assert texto.count("Sin escribir en el Calendar") == 1  # aparece cuando hay algo nuevo (normalizar el turno)
     assert "- Lara: LIBRE" not in texto  # no lista uno por uno lo que no escribe
+
+
+# ------------------------------------------------------------------ cambios en Nosotras
+NATI = {"id": 2, "nombre": "Nati", "color_id": "2", "bloque_habitual_min": 60,
+        "horarios_por_dia": {"miercoles": {"inicio": "14:00", "fin": "19:00"}}}
+
+
+def _reescribir(ruta_config: str, contenido: str) -> None:
+    anterior = os.stat(ruta_config).st_mtime_ns
+    with open(ruta_config, "w", encoding="utf-8") as archivo:
+        archivo.write(contenido)
+    os.utime(ruta_config, ns=(anterior + 1_000_000_000, anterior + 1_000_000_000))  # que se note el cambio
+
+
+def test_toma_las_empleadas_nuevas_sin_reiniciar(tmp_path, ruta, cliente):
+    ruta_config = _escribir_config(tmp_path)
+    informes = []
+    proceso = _proceso(ruta, cargar_config(ruta_config), lambda: cliente, informar=informes.append,
+                       ruta_config=ruta_config)
+    _reescribir(ruta_config, json.dumps({**CONFIG, "empleadas": [*CONFIG["empleadas"], NATI]}))
+    assert proceso.correr(una_vez=True) == 0
+    assert [e.nombre for e in proceso.config.empleadas] == ["Lara", "Nati"]
+    assert informes[0].libres_creados == 3 + 5
+
+
+def test_config_con_error_no_frena_la_sincronizacion(tmp_path, ruta, cliente):
+    ruta_config = _escribir_config(tmp_path)
+    avisos = []
+    proceso = _proceso(ruta, cargar_config(ruta_config), lambda: cliente, avisar=avisos.append,
+                       ruta_config=ruta_config)
+    assert proceso._recargar_config_si_cambio() is False  # sin cambios
+    _reescribir(ruta_config, "{roto")
+    assert proceso._recargar_config_si_cambio() is False
+    assert [e.nombre for e in proceso.config.empleadas] == ["Lara"] and "tiene un error" in avisos[-1]
+    assert proceso._recargar_config_si_cambio() is False and len(avisos) == 1  # avisa una sola vez
