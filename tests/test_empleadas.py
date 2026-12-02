@@ -298,3 +298,29 @@ def test_guardar_conserva_lo_agregado_a_mano_en_config(ruta, repo):
                      horarios={2: [("14:00", "19:00")]}, ahora=AHORA)
     lara = json.loads(ruta.read_text(encoding="utf-8"))["empleadas"][0]
     assert "colores_anteriores" not in lara and lara["apodo"] == "Lari"
+
+
+def test_cambiar_el_nombre_guarda_el_anterior(ruta, repo):
+    guardar_empleada(ruta, repo, empleada_id=2, nombre="Juli", color=NATI, bloque="60",
+                     horarios={2: [("14:00", "19:00")]}, ahora=AHORA)
+    juli = cargar_config(ruta).empleadas[1]
+    assert (juli.nombre, juli.nombres_anteriores) == ("Juli", ("Nati",))
+    assert json.loads(ruta.read_text(encoding="utf-8"))["empleadas"][1]["nombres_anteriores"] == ["Nati"]
+    # Cambiar solo mayúsculas o tildes no cuenta como otro nombre.
+    guardar_empleada(ruta, repo, empleada_id=2, nombre="JULI", color=NATI, bloque="60",
+                     horarios={2: [("14:00", "19:00")]}, ahora=AHORA)
+    assert cargar_config(ruta).empleadas[1].nombres_anteriores == ("Nati",)
+    # Si otra pasa a llamarse como el nombre de antes, ese nombre deja de ser de la primera.
+    _alta(ruta, repo, nombre="Nati")
+    assert cargar_config(ruta).empleadas[1].nombres_anteriores == ()
+
+
+def test_config_limpia_los_nombres_anteriores():
+    datos = json.loads(json.dumps(CONFIG))
+    datos["empleadas"][0]["nombres_anteriores"] = ["EmpleadaUno", "Nati", "empleadauno"]
+    config = cargar_config_desde_dict(datos)
+    assert config.empleadas[0].nombres_anteriores == ("EmpleadaUno",)  # 'Nati' es el nombre de otra
+    assert config_a_dict(config)["empleadas"][0]["nombres_anteriores"] == ["EmpleadaUno"]
+    with pytest.raises(Exception, match="nombres_anteriores"):
+        datos["empleadas"][0]["nombres_anteriores"] = "EmpleadaUno"
+        cargar_config_desde_dict(datos)

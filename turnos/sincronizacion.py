@@ -12,6 +12,8 @@ Una pasada (``Sincronizador.sincronizar``) hace esto:
 4. Recalcula los ``LIBRE`` de cada empleada y día con la regla de RF9 y escribe solo las diferencias.
 5. Normaliza el título y el color de los turnos futuros (RF15).
 
+Mientras las empleadas sigan con los nombres de ejemplo (EmpleadaUno...), no toca ``LIBRE`` ni títulos.
+
 Reglas de seguridad (RF12): solo crea, borra o corrige ``LIBRE`` y normaliza títulos y colores de
 turnos futuros; nunca cambia horarios ni borra turnos con clienta, y nunca toca eventos que ya
 empezaron. Antes de cada escritura vuelve a leer el evento y no escribe si cambió desde la lectura.
@@ -36,7 +38,7 @@ from turnos.calendario_google import (
     EventoNoEncontradoError,
     nuevo_id_evento,
 )
-from turnos.config import ConfigSistema
+from turnos.config import ConfigSistema, empleadas_de_ejemplo
 from turnos.modelos import BloqueLibre, Bloqueo, EstadoTurno, EstadoVerificacion, Intervalo, MotivoVerificacion, Turno
 from turnos.repositorio import (
     ORIGEN_CALENDAR,
@@ -192,7 +194,14 @@ class Sincronizador:
             self._revisar_bajas()
             self._commit()
 
-            if self._serie_libre:
+            de_ejemplo = empleadas_de_ejemplo(self.empleadas)
+            if de_ejemplo:
+                # Con los nombres y horarios de config.example.json crearía LIBRE y títulos equivocados.
+                self._r.avisar(
+                    f"Las empleadas siguen con los nombres de ejemplo ({', '.join(de_ejemplo)}): hasta cargarlas "
+                    "en la pestaña Nosotras, el sistema no crea ni borra LIBRE ni cambia títulos."
+                )
+            elif self._serie_libre:
                 # Mientras sigan las series, los LIBRE los dan ellas: no se calculan ni se listan.
                 self._r.avisar(
                     "En el calendario hay LIBRE repetidos (series) sin migrar: hasta correr la migración "
@@ -200,7 +209,8 @@ class Sincronizador:
                 )
             else:
                 self._recalcular_libres()
-            self._normalizar_turnos()
+            if not de_ejemplo:
+                self._normalizar_turnos()
             self.repo.guardar_estado("ultima_sync", a_texto(ahora))
             self._commit()
         finally:

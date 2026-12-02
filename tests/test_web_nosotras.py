@@ -183,10 +183,21 @@ def test_editar_trae_los_datos_y_guarda_el_cambio_de_color(navegador, ruta_confi
     assert sorted(lara.horarios_por_dia) == [2, 5]
 
 
-def test_cambiar_el_nombre_avisa_que_los_titulos_viejos_no_cambian(navegador):
+def test_cambiar_el_nombre_avisa_que_se_pasa_en_los_titulos(navegador, ruta_config):
     _formulario(navegador, "/nosotras/1/editar", nombre="Larisa", color="4", bloque="90", dias={2: [("15:00", "19:30")]})
     texto = _texto(navegador.get("/nosotras"))
-    assert "Se guardaron los cambios de Larisa." in texto and "«Lara» en el título" in texto
+    assert "Se guardaron los cambios de Larisa." in texto and "cambia «Lara» por «Larisa»" in texto
+    assert cargar_config(ruta_config).empleadas[0].nombres_anteriores == ("Lara",)
+
+
+def test_avisa_si_siguen_las_empleadas_de_ejemplo(navegador, ruta_config):
+    datos = json.loads(ruta_config.read_text(encoding="utf-8"))
+    datos["empleadas"][1]["nombre"] = "EmpleadaDos"
+    ruta_config.write_text(json.dumps(datos), encoding="utf-8")
+    assert "Todavía están las empleadas de ejemplo (EmpleadaDos)" in _texto(navegador.get("/nosotras"))
+    _formulario(navegador, "/nosotras/2/editar", nombre="Juli", color="2", bloque="60", dias={0: [("09:00", "13:00")]})
+    texto = _texto(navegador.get("/nosotras"))
+    assert "empleadas de ejemplo" not in texto and "cambia «EmpleadaDos» por «Juli»" in texto
 
 
 def test_empleada_inexistente(navegador):

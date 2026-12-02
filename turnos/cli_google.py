@@ -35,7 +35,7 @@ from turnos.calendario_google import (
     es_etiqueta,
     resolver_color,
 )
-from turnos.config import ConfigError, cargar_config, guardar_config
+from turnos.config import ConfigError, cargar_config, empleadas_de_ejemplo, guardar_config
 from turnos.base_datos import RUTA_POR_DEFECTO, conectar
 from turnos.migracion import MESES_POR_DEFECTO, MigracionDetenida, PlanMigracion, migrar, planificar
 from turnos.proceso_sync import nuevo_id_de_proceso, soltar_turno, tomar_turno
@@ -502,6 +502,12 @@ def _comando_migrar_libres(
         print("config.json tiene modo_solo_lectura: true, así que no se puede migrar (hay que escribir en el "
               "Calendar). Cambialo a false para migrar.", file=sys.stderr)
         return 1
+    de_ejemplo = empleadas_de_ejemplo(config.empleadas)
+    if de_ejemplo:
+        print(f"Las empleadas siguen con los nombres de ejemplo ({', '.join(de_ejemplo)}). Antes de migrar, "
+              "cargá las empleadas reales (nombre, color y horarios) en la pestaña Nosotras: "
+              "python -m turnos.web --sin-sincronizar", file=sys.stderr)
+        return 1
     conexion = conectar(ruta_config.resolve().parent / RUTA_POR_DEFECTO)
     repo = Repositorio(conexion, config.zona_horaria)
     quien = nuevo_id_de_proceso()
@@ -533,6 +539,7 @@ def _comando_migrar_libres(
             creados += pasada.libres_creados
             if not pasada.quedan_escrituras:
                 break
+            print(f"  {creados} LIBRE creados, sigue...", file=out, flush=True)
         print(f"LIBRE sueltos creados: {creados}. Ya podés abrir el sistema: la sincronización sigue desde acá.",
               file=out)
         return 0
