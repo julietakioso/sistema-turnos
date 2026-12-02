@@ -425,3 +425,36 @@ def test_color_clasico_que_google_guarda_como_etiqueta_no_se_corrige_en_cada_pas
     [t] = [g for g in entorno.turnos() if g.turno.evento_google_id == turno]
     assert t.turno.empleada_id == 1 and r.titulos_normalizados == 0
     assert entorno.sync(AHORA + timedelta(seconds=60)).escrituras == 0
+
+
+
+def test_clienta_cargada_despues_vincula_el_turno_y_cierra_el_pendiente(entorno):
+    from turnos.clientas import guardar_clienta
+    compuesto = entorno.evento("Juan Cruz neira", h("15:00"), h("16:30"), LARA)
+    simple = entorno.evento("Jorgelina Kioso", h("14:00"), h("15:00"), NATI)
+    entorno.sync()
+    # Tres palabras: no se sabe dónde termina el nombre, así que no se toca el título.
+    assert entorno.servicio.eventos[compuesto]["summary"] == "Juan Cruz neira"
+    assert entorno.servicio.eventos[simple]["summary"] == "Jorgelina Kioso - Nati"
+    assert sorted(v.motivo.value for v in entorno.pendientes()) == ["nombre_compuesto", "nombre_desconocido"]
+
+    juan = guardar_clienta(entorno.repo.conexion, nombre="Juan Cruz", apellido="Neira", telefono=None)
+    jorgelina = guardar_clienta(entorno.repo.conexion, nombre="Jorgelina", apellido="Kioso", telefono=None)
+    r = entorno.sync(AHORA + timedelta(seconds=15))
+    assert entorno.servicio.eventos[compuesto]["summary"] == "Juan Cruz Neira - Lara"
+    por_evento = {g.turno.evento_google_id: g.turno.clienta_id for g in entorno.turnos()}
+    assert por_evento == {compuesto: juan.id, simple: jorgelina.id}
+    assert entorno.pendientes() == [] and r.clientas_vinculadas == 2
+    assert any(a.startswith("Turno vinculado a Juan Cruz Neira") for a in r.acciones)
+    siguiente = entorno.sync(AHORA + timedelta(seconds=30))
+    assert (siguiente.escrituras, siguiente.clientas_vinculadas, siguiente.verificaciones_nuevas) == (0, 0, 0)
+
+
+def test_lo_que_se_dejo_como_estaba_no_vuelve_a_verificacion(entorno):
+    entorno.evento("Pepa Pig", h("14:00"), h("15:00"), NATI)
+    entorno.sync()
+    [pendiente] = entorno.pendientes()
+    entorno.repo.cambiar_estado_verificacion(pendiente.id, EstadoVerificacion.RESUELTA)  # "Dejar así"
+    entorno.repo.commit()
+    assert entorno.sync(AHORA + timedelta(seconds=15)).verificaciones_nuevas == 0
+    assert entorno.pendientes() == []
