@@ -43,6 +43,10 @@ from turnos.config import ConfigSistema, empleadas_de_ejemplo
 from turnos.modelos import BloqueLibre, Bloqueo, Empleada, EstadoTurno, EstadoVerificacion, Intervalo, MotivoVerificacion, Turno
 from turnos.repositorio import (
     ORIGEN_CALENDAR,
+    ORIGEN_SISTEMA,
+    PROP_CLIENTA,
+    PROP_GRUPO,
+    PROP_ORIGEN,
     BloqueoGuardado,
     LibreGuardado,
     Repositorio,
@@ -349,20 +353,28 @@ class Sincronizador:
             self._nuevo_turno(ev, interp)
 
     def _nuevo_turno(self, ev: EventoCalendar, interp: ResultadoInterpretacion, sobre_libre: bool = False) -> None:
+        # Un turno que agendó el sistema trae en el evento de qué clienta es: no hace falta adivinarla.
+        del_sistema = ev.propiedades.get(PROP_ORIGEN) == ORIGEN_SISTEMA
+        clienta_id = interp.clienta_exacta.id if interp.clienta_exacta else None
+        propia = ev.propiedades.get(PROP_CLIENTA, "")
+        if del_sistema and propia.isdigit() and int(propia) in {c.id for c in self._clientas}:
+            clienta_id = int(propia)
         turno = Turno(
             inicio=ev.inicio,
             fin=ev.fin,
-            clienta_id=interp.clienta_exacta.id if interp.clienta_exacta else None,
+            clienta_id=clienta_id,
             empleada_id=interp.empleada.id if interp.empleada else None,
             empleada_conflicto_id=interp.empleada_conflicto.id if interp.empleada_conflicto else None,
             evento_google_id=ev.id,
             servicio=interp.servicio,
+            grupo_id=(ev.propiedades.get(PROP_GRUPO) or None) if del_sistema else None,
         )
-        guardado = self.repo.insertar_turno(turno, ev.titulo, ev.color, ORIGEN_CALENDAR)
+        guardado = self.repo.insertar_turno(turno, ev.titulo, ev.color, ORIGEN_SISTEMA if del_sistema else ORIGEN_CALENDAR)
         self._turnos[ev.id] = guardado
         self._r.turnos_nuevos += 1
         self._accion(f"{'LIBRE ocupado' if sobre_libre else 'Turno nuevo'}: {_describir_evento(ev)}")
-        self._verificar_titulo(guardado, interp)
+        if not (del_sistema and clienta_id is not None):
+            self._verificar_titulo(guardado, interp)
         self._fechas_revisar.add(ev.inicio.date())
         self._candidato_a_normalizar(guardado, interp)
 

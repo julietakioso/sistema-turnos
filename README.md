@@ -83,7 +83,12 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - La empleada se lee solo del final del título, después del último guion, sin distinguir mayúsculas ni tildes («Julieta Martínez - juli» es de Juli; «Julieta Martínez» no). Un título dado vuelta («Juli - Ana Ruiz») va a verificación en vez de adivinarse.
     - Si Google guarda un color con otro ID (un colorId clásico pasa a su etiqueta), la sincronización lo anota y lo toma como el mismo color: antes lo "corregía" en cada pasada sin parar.
     - Pruebas: 75 nuevas (357 en total).
-  - Falta de la Etapa 4: Agenda, Recordatorios, los bloqueos de Nosotras y el panel de verificación.
+  - [x] Pestaña **Agenda**, parte 1 (01/12/2026): ver el día y agendar un turno. Ver [Agenda](#agenda).
+    - `turnos/agendar.py`: arma la vista del día (turnos, bloqueos y tiempo libre calculado con las reglas de RF9: `LIBRE`, restos agendables y huecos cortos de 15/30 min), los horarios sugeridos y los otros cada 15 min (RF2/RF3), los avisos para confirmar (fuera de horario, sobreturno con cuántos minutos se pisan, bloqueo y 2 servicios a la vez; 3 no se permite) y agenda el turno.
+    - El turno se crea primero en Google Calendar con el título estándar, el color de la empleada y propiedades privadas (`origen`, `clienta_id`); después se guarda en la base y se pide una sincronización para acomodar los `LIBRE`. Si la sincronización lo ve antes, lo registra con su clienta por esas propiedades: no se duplica ni pasa a verificación.
+    - Pantalla: fecha con ◀ ▶, clienta con sugerencias (nombre, apellido o teléfono) y «+ Nueva clienta» sin perder lo elegido, servicio opcional, empleada con su horario del día, duración, horarios, «Fuera de horario» y «Sobreturno» con hora a mano, el turno remarcado en el día antes de agendar, filtros por empleada, zoom y Ampliar. A la derecha, lo que hay para revisar.
+    - Pruebas: 27 nuevas (384 en total).
+  - Falta de la Etapa 4: Agenda parte 2 (turnos con 2 empleadas, cancelar desde la vista, tocar un `LIBRE`), los botones del panel de verificación, Recordatorios y los bloqueos de Nosotras.
 
 ### Pendiente de implementar
 - [ ] **Etapa 4 (resto):** Agenda, Recordatorios, bloqueos en Nosotras y verificaciones en la pantalla web (respetando el diseño validado abajo).
@@ -148,6 +153,20 @@ Después abrí http://127.0.0.1:5000 en el navegador y entrá con la contraseña
 - La base se crea sola en `datos/turnos.db`, junto a `config.json`. La carpeta `datos/` está en el `.gitignore` porque guarda datos reales de clientas (RNF1).
 - Para usar otro puerto: `python -m turnos.web --puerto 5050`.
 - El aviso de Flask "This is a development server" es esperable: la pantalla solo se usa en esta PC.
+
+---
+
+## Agenda
+
+Es la pantalla principal (`python -m turnos.web`, pestaña **Agenda**).
+
+1. **Fecha:** ◀ ▶ para cambiar de día, o tocar la fecha para elegirla en el calendario.
+2. **Clienta:** escribir nombre, apellido o parte del teléfono y elegirla de la lista. Si no está, la última opción es «+ Nueva clienta»: se carga ahí mismo y queda elegida. El servicio es opcional y va en el título («Ana Ruiz - Uñas - Juli»).
+3. **Empleada y duración:** al lado de cada una se ve su horario de ese día; al elegirla se marca su duración habitual (se puede cambiar).
+4. **Horario:** los sugeridos van pegados al inicio o al turno anterior. «Otros horarios» muestra todos cada 15 min. «Fuera de horario» y «Sobreturno» permiten escribir la hora; al agendar, el sistema avisa (fuera de su horario, cuántos minutos se pisa con otro turno, un bloqueo o la clienta con otro turno a la vez) y hay que tocar «Agendar igual».
+5. **Agendar:** el turno aparece en el Calendar con su título y el color de la empleada, y los `LIBRE` de ese rato se acomodan solos. En la vista del día queda remarcado.
+
+En modo solo lectura la agenda se puede ver, pero no agendar.
 
 ---
 

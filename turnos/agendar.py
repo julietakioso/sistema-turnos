@@ -1,0 +1,333 @@
+"""Agenda: armar la vista del día y agendar turnos desde la pantalla (RF1-RF5, RF7, RF9).
+
+El turno se crea primero en Google Calendar, con el título estándar, el color de la empleada y
+propiedades privadas (origen y clienta) en el evento. Después se guarda en la base. Si en el medio
+la sincronización ya lo registró, lo reconoce por esas propiedades y no queda duplicado. Los LIBRE
+los acomoda la sincronización, a la que se le pide una pasada enseguida.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime, time, timedelta
+
+from turnos.agenda import (
+    calcular_bloques_libre_dia,
+    calcular_tramos_libres_dia,
+    horarios_otros,
+    restar_intervalos,
+    sugerir_horarios,
+    validar_duracion_min,
+    verificar_choque_empleada,
+    verificar_fuera_de_franja,
+    verificar_simultaneos_clienta,
+)
+from turnos.calendario_google import (
+    ClienteCalendar,
+    ErrorGoogle,
+    EventoCalendar,
+    ModoSoloLecturaError,
+    nuevo_id_evento,
+)
+from turnos.clientas import ClientaNoEncontradaError, obtener_clienta
+from turnos.empleadas import DIAS, texto_hora
+from turnos.modelos import ConfigSistema, Empleada, Turno
+from turnos.proceso_sync import pedir_sincronizacion
+from turnos.repositorio import (
+    ORIGEN_SISTEMA,
+    PROP_CLIENTA,
+    PROP_ORIGEN,
+    Repositorio,
+    TurnoGuardado,
+)
+from turnos.sesion_google import SesionRequeridaError, SinConexionError
+from turnos.titulos import formatear_titulo_estandar
+
+DURACIONES = (15, 30, 45, 60, 75, 90, 105, 120)
+HORA_DESDE, HORA_HASTA = time(9), time(19, 30)  # la vista del día se amplía si hace falta (RF7)
+_DIAS_MIN = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábados", "domingos")
+
+
+class NoSePuedeAgendar(ValueError):
+    """El turno no se puede agendar (dato inválido, horario pasado, sin conexión, solo lectura…)."""
+
+
+class AvisosAlAgendar(ValueError):
+    """El turno se puede agendar, pero antes hay que confirmar los avisos (RF5, RF6)."""
+
+    def __init__(self, avisos: list[str]) -> None:
+        super().__init__(" ".join(avisos))
+        self.avisos = avisos
+
+
+def texto_duracion(minutos: int) -> str:
+    horas, resto = divmod(minutos, 60)
+    if horas and resto:
+        return f"{horas}h{resto:02d}"
+    return f"{horas}h" if horas else f"{resto}m"
+
+
+def franjas_del_dia(empleada: Empleada, fecha: date) -> str:
+    franjas = empleada.horarios_por_dia.get(fecha.weekday(), ())
+    return " y ".join(f"{texto_hora(f.inicio)}–{texto_hora(f.fin)}" for f in franjas)
+
+
+def _medianoche(fecha: date, config: ConfigSistema) -> datetime:
+    return datetime.combine(fecha, time(0), tzinfo=config.zona_horaria)
+
+
+def _redondear_15(momento: datetime) -> datetime:
+    limpio = momento.replace(second=0, microsecond=0)
+    resto = limpio.minute % 15
+    return limpio if resto == 0 and limpio == momento else limpio + timedelta(minutes=15 - resto)
+
+
+# ==================================================================== vista del día
+@dataclass
+class BloqueDia:
+    tipo: str  # turno, libre, tiempo (resto agendable), hueco (15 o 30 min), bloqueo
+    empleada_id: int | None
+    inicio: datetime
+    fin: datetime
+    titulo: str
+    color: str | None = None
+    turno_id: int | None = None
+    alerta: bool = False  # el turno tiene algo para revisar
+    col: float = 0.0  # ubicación en la vista (porcentaje del ancho)
+    ancho: float = 100.0
+
+
+@dataclass
+class DiaAgenda:
+    fecha: date
+    bloques: list[BloqueDia] = field(default_factory=list)
+    desde: time = HORA_DESDE
+    hasta: time = HORA_HASTA
+
+
+def armar_dia(repo: Repositorio, config: ConfigSistema, fecha: date, ahora: datetime) -> DiaAgenda:
+    """Turnos, bloqueos y tiempo libre de cada empleada ese día (RF4, RF7).
+
+    El tiempo libre se calcula con las reglas de RF9 (franja − turnos − bloqueos), así la vista está
+    al día aunque la sincronización todavía no haya acomodado los LIBRE del Calendar.
+    """
+    desde, hasta = _medianoche(fecha, config), _medianoche(fecha + timedelta(days=1), config)
+    guardados = repo.turnos_entre(desde, hasta)
+    turnos = [g.turno for g in guardados]
+    bloqueos_g = repo.bloqueos_entre(desde, hasta)
+    bloqueos = [b.bloqueo for b in bloqueos_g]
+    con_pendientes = {i for v in repo.verificaciones() for i in v.turno_ids}
+    por_id = {e.id: e for e in config.empleadas}
+
+    bloques: list[BloqueDia] = []
+    for g in guardados:
+        t = g.turno
+        emp = por_id.get(t.empleada_id) if t.empleada_id is not None else None
+        bloques.append(BloqueDia("turno", t.empleada_id if emp else None, t.inicio, t.fin, g.titulo,
+                                 g.color or (emp.color_id if emp else None), t.id, t.id in con_pendientes))
+    for b in bloqueos_g:
+        inicio, fin = max(b.bloqueo.inicio, desde), min(b.bloqueo.fin, hasta)
+        bloques.append(BloqueDia("bloqueo", b.bloqueo.empleada_id, inicio, fin, b.titulo or "Bloqueo"))
+
+    desde_libre = max(_redondear_15(ahora), desde)
+    for emp in config.empleadas:
+        tramos = calcular_tramos_libres_dia(emp, fecha, turnos, bloqueos, config.zona_horaria)
+        libres = calcular_bloques_libre_dia(emp, fecha, turnos, bloqueos, config.zona_horaria, ahora=ahora)
+        for b in libres:
+            bloques.append(BloqueDia("libre", emp.id, b.inicio, b.fin, "LIBRE", emp.color_id))
+        for tramo in tramos:
+            for resto in restar_intervalos(tramo, libres):
+                inicio = max(resto.inicio, desde_libre)
+                if inicio >= resto.fin:
+                    continue
+                minutos = int((resto.fin - inicio).total_seconds() // 60)
+                tipo = "hueco" if minutos <= 30 else "tiempo"
+                bloques.append(BloqueDia(tipo, emp.id, inicio, resto.fin, f"{texto_duracion(minutos)} libre", emp.color_id))
+
+    dia = DiaAgenda(fecha, bloques)
+    _ubicar(dia, [e.id for e in config.empleadas])
+    return dia
+
+
+def _ubicar(dia: DiaAgenda, orden: list[int]) -> None:
+    """Estilo Google Calendar: lo que se superpone se reparte el ancho, una columna por empleada."""
+    bloques = sorted(dia.bloques, key=lambda b: (b.inicio, b.fin))
+    grupos: list[list[BloqueDia]] = []
+    fin_grupo: datetime | None = None
+    for b in bloques:
+        if b.tipo == "bloqueo" and b.empleada_id is None:
+            continue  # los bloqueos de todo el local van de fondo, a lo ancho
+        if not grupos or fin_grupo is None or b.inicio >= fin_grupo:
+            grupos.append([b])
+            fin_grupo = b.fin
+        else:
+            grupos[-1].append(b)
+            fin_grupo = max(fin_grupo, b.fin)
+    for grupo in grupos:
+        claves = sorted({b.empleada_id for b in grupo}, key=lambda e: (e is None, orden.index(e) if e in orden else 99))
+        for b in grupo:
+            b.ancho = 100 / len(claves)
+            b.col = claves.index(b.empleada_id) * b.ancho
+    dia.bloques = bloques
+    # El horario visible lo marcan los turnos y el tiempo libre; un bloqueo de todo el día no lo estira.
+    con_horario = [b for b in bloques if b.tipo != "bloqueo"]
+    if con_horario:
+        primero = min(b.inicio for b in con_horario).time()
+        ultimo = max(b.fin for b in con_horario)
+        if primero < dia.desde:
+            dia.desde = time(primero.hour)
+        if ultimo.date() > dia.fecha:
+            dia.hasta = time(23, 59)
+        elif ultimo.time() > dia.hasta:
+            dia.hasta = time(min(23, ultimo.hour + (1 if ultimo.minute else 0)), 0 if ultimo.hour < 23 else 59)
+
+
+# ==================================================================== horarios para elegir
+def opciones_de_horario(repo: Repositorio, config: ConfigSistema, empleada_id: int, fecha: date,
+                        duracion_min: int, ahora: datetime) -> tuple[list[dict], list[dict]]:
+    """Horarios sugeridos (RF2, pegados al inicio o al turno anterior) y los otros cada 15 min (RF3)."""
+    emp = _empleada(config, empleada_id)
+    validar_duracion_min(duracion_min)
+    desde, hasta = _medianoche(fecha, config), _medianoche(fecha + timedelta(days=1), config)
+    turnos = [g.turno for g in repo.turnos_entre(desde, hasta)]
+    bloqueos = [b.bloqueo for b in repo.bloqueos_entre(desde, hasta)]
+    tz = config.zona_horaria
+    sugeridos = sugerir_horarios(emp, fecha, duracion_min, turnos, bloqueos, tz, ahora=ahora)
+    ya = {s.inicio for s in sugeridos}
+    otros = [o for o in horarios_otros(emp, fecha, duracion_min, turnos, bloqueos, tz, ahora=ahora) if o.inicio not in ya]
+    return (
+        [{"inicio": f"{s.inicio:%H:%M}", "fin": f"{s.fin:%H:%M}", "hueco": s.es_hueco_corto} for s in sugeridos],
+        [{"inicio": f"{o.inicio:%H:%M}", "fin": f"{o.fin:%H:%M}"} for o in otros],
+    )
+
+
+def _empleada(config: ConfigSistema, empleada_id: int) -> Empleada:
+    emp = next((e for e in config.empleadas if e.id == empleada_id), None)
+    if emp is None:
+        raise NoSePuedeAgendar("Elegí una empleada.")
+    return emp
+
+
+def _superposicion(inicio: datetime, fin: datetime, otro_inicio: datetime, otro_fin: datetime) -> str:
+    """Cómo se pisan dos turnos, como lo pide RF5: misma hora de inicio o cuántos minutos se pisan."""
+    if inicio == otro_inicio:
+        return "arrancan a la misma hora"
+    desde, hasta = max(inicio, otro_inicio), min(fin, otro_fin)
+    minutos = int((hasta - desde).total_seconds() // 60)
+    return f"se pisan {minutos} min, de {texto_hora(desde.time())} a {texto_hora(hasta.time())}"
+
+
+# ==================================================================== agendar
+def revisar_turno(repo: Repositorio, config: ConfigSistema, *, clienta_id: int, empleada_id: int,
+                  inicio: datetime, fin: datetime) -> list[str]:
+    """Avisos que hay que confirmar antes de agendar (RF5, RF6). Si no se puede, NoSePuedeAgendar."""
+    emp = _empleada(config, empleada_id)
+    tz = config.zona_horaria
+    dia = inicio.astimezone(tz).date()
+    desde, hasta = _medianoche(dia, config), _medianoche(dia + timedelta(days=1), config)
+    guardados = repo.turnos_entre(desde, hasta)
+    turnos = [g.turno for g in guardados]
+    titulos = {g.turno.id: g.titulo for g in guardados}
+    bloqueos_g = repo.bloqueos_entre(desde, hasta)
+    avisos: list[str] = []
+
+    if verificar_fuera_de_franja(emp, inicio, fin, tz):
+        franjas = franjas_del_dia(emp, dia)
+        if franjas:
+            avisos.append(f"Es fuera del horario de {emp.nombre}: el {DIAS[dia.weekday()].lower()} atiende de {franjas}.")
+        else:
+            avisos.append(f"{emp.nombre} no atiende los {_DIAS_MIN[dia.weekday()]}.")
+    choque = verificar_choque_empleada(emp.id, inicio, fin, turnos, [b.bloqueo for b in bloqueos_g])
+    for t in choque.turnos_en_conflicto:
+        avisos.append(f"Se pisa con «{titulos.get(t.id, 'otro turno')}» de {emp.nombre} "
+                      f"({texto_hora(t.inicio.time())}–{texto_hora(t.fin.time())}): {_superposicion(inicio, fin, t.inicio, t.fin)}.")
+    for b in bloqueos_g:
+        if b.bloqueo in choque.bloqueos_en_conflicto:
+            avisos.append(f"{emp.nombre} tiene un bloqueo «{b.titulo}» de "
+                          f"{texto_hora(max(b.bloqueo.inicio, desde).time())} a {texto_hora(min(b.bloqueo.fin, hasta).time())}.")
+    simultaneos = verificar_simultaneos_clienta(clienta_id, inicio, fin, turnos)
+    if not simultaneos.permitido:
+        raise NoSePuedeAgendar("La clienta ya tiene 2 servicios a esa hora: es el máximo al mismo tiempo.")
+    nombres = {e.id: e.nombre for e in config.empleadas}
+    for t in simultaneos.turnos_superpuestos:
+        con = nombres.get(t.empleada_id, "otra empleada")
+        avisos.append(f"La clienta ya tiene un turno con {con} de {texto_hora(t.inicio.time())} a "
+                      f"{texto_hora(t.fin.time())}: {_superposicion(inicio, fin, t.inicio, t.fin)}.")
+    return avisos
+
+
+def agendar_turno(
+    repo: Repositorio,
+    cliente: ClienteCalendar | None,
+    config: ConfigSistema,
+    *,
+    clienta_id: int,
+    empleada_id: int,
+    inicio: datetime,
+    duracion_min: int,
+    ahora: datetime,
+    confirmado: bool = False,
+    servicio: str | None = None,
+) -> TurnoGuardado:
+    """Agenda un turno: lo crea en Google Calendar y lo guarda (RF1). Devuelve el turno guardado."""
+    try:
+        validar_duracion_min(duracion_min)
+    except ValueError as exc:
+        raise NoSePuedeAgendar("Elegí una duración de 15 min a 2 h.") from exc
+    emp = _empleada(config, empleada_id)
+    try:
+        clienta = obtener_clienta(repo.conexion, clienta_id)
+    except ClientaNoEncontradaError as exc:
+        raise NoSePuedeAgendar("Elegí una clienta de la lista o agregala como nueva.") from exc
+    fin = inicio + timedelta(minutes=duracion_min)
+    if servicio and re.search(r"[-–—]", servicio):
+        raise NoSePuedeAgendar("El servicio va sin guiones: en el Calendar el guion separa las partes del título.")
+    if inicio < ahora - timedelta(minutes=5):
+        raise NoSePuedeAgendar("Ese horario ya pasó.")
+    avisos = revisar_turno(repo, config, clienta_id=clienta.id, empleada_id=emp.id, inicio=inicio, fin=fin)
+    if avisos and not confirmado:
+        raise AvisosAlAgendar(avisos)
+    if cliente is None:
+        raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
+
+    titulo = formatear_titulo_estandar(clienta.nombre_completo, emp.nombre, servicio)
+    try:
+        ev = cliente.crear_evento(titulo, inicio, fin, color_id=emp.color_id, evento_id=nuevo_id_evento(),
+                                  propiedades={PROP_ORIGEN: ORIGEN_SISTEMA, PROP_CLIENTA: str(clienta.id)})
+    except ModoSoloLecturaError as exc:
+        raise NoSePuedeAgendar("El sistema está en modo solo lectura (config.json): no se pueden agendar turnos.") from exc
+    except SinConexionError as exc:
+        raise NoSePuedeAgendar("Sin conexión con Google: el turno no se agendó. Probá de nuevo en un rato.") from exc
+    except SesionRequeridaError as exc:
+        raise NoSePuedeAgendar("Hay que volver a iniciar sesión con Google: el turno no se agendó.") from exc
+    except ErrorGoogle as exc:
+        raise NoSePuedeAgendar(f"Google no aceptó el turno: {exc}") from exc
+
+    repo.sincronizar_empleadas(config.empleadas)  # por si todavía no corrió ninguna sincronización
+    guardado = _guardar(repo, ev, clienta.id, emp.id, servicio)
+    pedir_sincronizacion(repo, ahora)  # para que acomode los LIBRE de ese día (RF9)
+    return guardado
+
+
+def _guardar(repo: Repositorio, ev: EventoCalendar, clienta_id: int, empleada_id: int,
+             servicio: str | None) -> TurnoGuardado:
+    existente = repo.turnos_con_evento().get(ev.id)
+    if existente is None:
+        try:
+            existente = repo.insertar_turno(
+                Turno(ev.inicio, ev.fin, clienta_id=clienta_id, empleada_id=empleada_id,
+                      evento_google_id=ev.id, servicio=servicio),
+                ev.titulo, ev.color, ORIGEN_SISTEMA,
+            )
+        except sqlite3.IntegrityError:
+            repo.conexion.rollback()
+            existente = repo.turnos_con_evento().get(ev.id)  # la sincronización lo registró justo en el medio
+            if existente is None:
+                raise
+    if existente.turno.clienta_id is None:
+        existente = repo.actualizar_turno(replace(existente.turno, clienta_id=clienta_id),
+                                          existente.titulo, existente.color, ORIGEN_SISTEMA)
+    repo.commit()
+    return existente

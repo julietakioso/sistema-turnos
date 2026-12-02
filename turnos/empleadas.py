@@ -53,6 +53,11 @@ NOMBRES_POR_COLOR = {
     "#9e69af": "Amatista", "#a79b8e": "Abedul", "#ad1457": "Radicchio", "#e4c441": "Cidra",
     "#7cb342": "Pistacho", "#b39ddb": "Glicina", "#f09300": "Mango", "#795548": "Cacao",
 }
+# Paleta clásica (colorId) con los tonos que muestra hoy Google Calendar.
+HEX_CLASICOS = {
+    "1": "#7986cb", "2": "#33b679", "3": "#8e24aa", "4": "#e67c73", "5": "#f6bf26", "6": "#f4511e",
+    "7": "#039be5", "8": "#616161", "9": "#3f51b5", "10": "#0b8043", "11": "#d50000",
+}
 CLAVE_COLORES = "colores_google"
 COLORES_VIGENTES = timedelta(hours=6)
 

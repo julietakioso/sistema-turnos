@@ -1,4 +1,4 @@
-"""Pantalla web local del sistema de turnos (Etapa 4). Por ahora tiene las pestañas Clientas y Nosotras.
+"""Pantalla web local del sistema de turnos (Etapa 4): Agenda, Clientas y Nosotras.
 
 Corre solo en la PC (127.0.0.1) y pide la contraseña simple de ``config.json`` (RNF5).
 Todos los formularios llevan un token propio para que otra página abierta en el navegador
@@ -14,13 +14,24 @@ import re
 import secrets
 import sqlite3
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from itertools import zip_longest
 from pathlib import Path
 
-from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
 
+from turnos.agendar import (
+    DURACIONES,
+    AvisosAlAgendar,
+    NoSePuedeAgendar,
+    agendar_turno,
+    armar_dia,
+    franjas_del_dia,
+    opciones_de_horario,
+    texto_duracion,
+)
 from turnos.base_datos import conectar
+from turnos.calendario_google import ClienteCalendar
 from turnos.clientas import (
     ClientaNoEncontradaError,
     DatosClientaInvalidosError,
@@ -33,6 +44,8 @@ from turnos.config import ConfigError, cargar_config, empleadas_de_ejemplo
 from turnos.empleadas import (
     BLOQUES,
     DIAS,
+    HEX_CLASICOS,
+    leer_hora,
     BajaNoPermitidaError,
     DatosEmpleadaInvalidosError,
     OpcionColor,
@@ -49,6 +62,7 @@ from turnos.empleadas import (
 from turnos.modelos import ConfigSistema, Empleada
 from turnos.proceso_sync import AVISO_SESION, AVISO_SIN_CONEXION, EstadoSync, estado_actual, pedir_sincronizacion
 from turnos.repositorio import Repositorio
+from turnos.sincronizacion import MOTIVOS_TEXTO
 from turnos.telefonos import (
     PAISES_TELEFONO,
     formatear_telefono_visual,
@@ -138,6 +152,18 @@ def _orden_de_color(fondo: str | None) -> tuple[int, float, float]:
     return (0, round(tono * 24) / 24, luz)
 
 
+_MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre",
+          "octubre", "noviembre", "diciembre")
+
+
+def _fecha_larga(fecha: date, hoy: date) -> str:
+    texto = f"{DIAS[fecha.weekday()]} {fecha.day} de {_MESES[fecha.month - 1]}"
+    if fecha.year != hoy.year:
+        texto += f" de {fecha.year}"
+    cerca = {hoy: "Hoy", hoy + timedelta(days=1): "Mañana", hoy - timedelta(days=1): "Ayer"}.get(fecha)
+    return f"{cerca}, {texto[0].lower()}{texto[1:]}" if cerca else texto
+
+
 def _cuando(inicio: datetime, fin: datetime) -> str:
     return f"{_DIAS_SEMANA[inicio.weekday()]} {inicio.day}/{inicio.month} {texto_hora(inicio.time())}–{texto_hora(fin.time())}"
 
@@ -149,6 +175,7 @@ def crear_app(
     clave_secreta: str | None = None,
     ruta_config: str | Path | None = None,
     leer_colores: Callable[[], list[OpcionColor]] | None = None,
+    fabrica_cliente: Callable[[], ClienteCalendar] | None = None,
 ) -> Flask:
     """Arma la pantalla. Con ``ruta_config`` se habilita Nosotras (alta, edición y baja de empleadas);
     ``leer_colores`` trae los colores del calendario de Google para elegir el de cada empleada."""
@@ -163,7 +190,7 @@ def crear_app(
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Strict",
     )
-    pestanas_activas = {"clientas": "lista_clientas"}
+    pestanas_activas = {"agenda": "agenda", "clientas": "lista_clientas"}
     if ruta_config is not None:
         pestanas_activas["nosotras"] = "lista_empleadas"
     app.jinja_env.globals.update(
@@ -211,7 +238,7 @@ def crear_app(
                 session["ingresada"] = True
                 session["csrf"] = secrets.token_urlsafe(32)
                 siguiente = request.args.get("siguiente")
-                return redirect(siguiente if _es_ruta_interna(siguiente) else url_for("lista_clientas"))
+                return redirect(siguiente if _es_ruta_interna(siguiente) else url_for("agenda"))
             error = "Contraseña incorrecta."
         return render_template("ingresar.html", error=error), (401 if error else 200)
 
@@ -222,7 +249,7 @@ def crear_app(
 
     @app.get("/")
     def inicio():  # noqa: ANN202
-        return redirect(url_for("lista_clientas"))
+        return redirect(url_for("agenda"))
 
     @app.get("/clientas")
     def lista_clientas():  # noqa: ANN202
@@ -295,6 +322,157 @@ def crear_app(
     @app.route("/clientas/<int:clienta_id>/editar", methods=["GET", "POST"])
     def editar_clienta(clienta_id: int):  # noqa: ANN202
         return formulario(clienta_id)
+
+    # ================================================================ Agenda (RF1-RF7)
+    def config_vigente() -> ConfigSistema:
+        """La config de ahora (las empleadas se editan en Nosotras sin reiniciar)."""
+        if ruta_config is None:
+            return config
+        try:
+            return cargar_config(ruta_config)
+        except ConfigError:
+            return config
+
+    def fondos_de_color() -> dict[str, str]:
+        colores, _ = colores_disponibles(repositorio(), leer_colores, ahora())
+        return {**HEX_CLASICOS, **{c.id: _fondo_seguro(c.fondo) for c in colores}}
+
+    def fecha_pedida(texto: str | None) -> date:
+        try:
+            return date.fromisoformat(texto) if texto else ahora().date()
+        except ValueError:
+            return ahora().date()
+
+    def mostrar_agenda(fecha: date, *, seleccion: dict | None = None, avisos: list[str] | None = None,
+                       resaltar: int | None = None):  # noqa: ANN202
+        cfg = config_vigente()
+        repo = repositorio()
+        fondos = fondos_de_color()
+        dia = armar_dia(repo, cfg, fecha, ahora())
+        minutos_desde = dia.desde.hour * 60 + dia.desde.minute
+        minutos_hasta = dia.hasta.hour * 60 + dia.hasta.minute
+        bloques = []
+        for b in dia.bloques:
+            inicio_min = b.inicio.hour * 60 + b.inicio.minute if b.inicio.date() == fecha else 0
+            fin_min = b.fin.hour * 60 + b.fin.minute if b.fin.date() == fecha else 24 * 60
+            inicio_min, fin_min = max(inicio_min, minutos_desde), min(fin_min, minutos_hasta)
+            if fin_min <= inicio_min:
+                continue
+            bloques.append({
+                "tipo": b.tipo, "emp": b.empleada_id, "titulo": b.titulo, "turno_id": b.turno_id,
+                "alerta": b.alerta, "nuevo": b.turno_id is not None and b.turno_id == resaltar,
+                "color": fondos.get(b.color or "", COLOR_DESCONOCIDO) if b.tipo != "bloqueo" else None,
+                "ini": inicio_min, "fin": fin_min, "top": inicio_min - minutos_desde, "alto": fin_min - inicio_min,
+                "col": b.col, "ancho": b.ancho,
+                "horario": f"{texto_hora(b.inicio.time())}–{texto_hora(b.fin.time())}",
+            })
+        empleadas = [{
+            "id": e.id, "nombre": e.nombre, "color": fondos.get(e.color_id, COLOR_DESCONOCIDO),
+            "franjas": franjas_del_dia(e, fecha) or "No atiende", "bloque": e.bloque_habitual_min,
+        } for e in cfg.empleadas]
+        nombres = {e.id: e.nombre for e in cfg.empleadas}
+        pendientes = []
+        for v in repo.verificaciones():
+            try:
+                turno = repo.obtener_turno(v.turno_ids[0]).turno if v.turno_ids else None
+            except KeyError:
+                turno = None
+            pendientes.append({
+                "motivo": MOTIVOS_TEXTO.get(v.motivo, v.motivo.value),
+                "titulo": v.titulo_original or "Turno",
+                "cuando": _cuando(turno.inicio, turno.fin) if turno else "",
+                "empleada": nombres.get(turno.empleada_id, "") if turno else "",
+                "fecha": turno.inicio.date().isoformat() if turno else None,
+                "turno_id": turno.id if turno else None,
+                "orden": turno.inicio if turno else ahora(),
+            })
+        pendientes.sort(key=lambda p: p["orden"])
+        clientas = [{"id": c.id, "nombre": c.nombre_completo,
+                     "telefono": formatear_telefono_visual(c.telefono) if c.telefono else "",
+                     "digitos": c.telefono or ""} for c in listar_clientas(repo.conexion)]
+        hoy = ahora().date()
+        return render_template(
+            "agenda.html",
+            pestana_activa="agenda",
+            fecha=fecha,
+            fecha_texto=_fecha_larga(fecha, hoy),
+            anterior=(fecha - timedelta(days=1)).isoformat(),
+            siguiente=(fecha + timedelta(days=1)).isoformat(),
+            es_hoy=fecha == hoy,
+            hoy=hoy.isoformat(),
+            empleadas=empleadas,
+            duraciones=[(d, texto_duracion(d)) for d in DURACIONES],
+            bloques=bloques,
+            horas=[h for h in range(dia.desde.hour, 24) if h * 60 <= minutos_hasta],
+            minutos_desde=minutos_desde,
+            alto_total=minutos_hasta - minutos_desde,
+            pendientes=pendientes,
+            clientas=clientas,
+            seleccion=seleccion or {},
+            avisos=avisos or [],
+            solo_lectura=cfg.modo_solo_lectura,
+        )
+
+    @app.get("/agenda")
+    def agenda():  # noqa: ANN202
+        seleccion = {k: request.args.get(k) for k in ("clienta_id", "empleada", "dur") if request.args.get(k)}
+        return mostrar_agenda(fecha_pedida(request.args.get("fecha")), seleccion=seleccion,
+                              resaltar=request.args.get("resaltar", type=int))
+
+    @app.get("/agenda/horarios")
+    def agenda_horarios():  # noqa: ANN202
+        try:
+            sugeridos, otros = opciones_de_horario(
+                repositorio(), config_vigente(), request.args.get("empleada", type=int) or 0,
+                fecha_pedida(request.args.get("fecha")), request.args.get("dur", type=int) or 0, ahora())
+        except (NoSePuedeAgendar, ValueError) as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"sugeridos": sugeridos, "otros": otros})
+
+    @app.post("/agenda/turno")
+    def agenda_turno():  # noqa: ANN202
+        f = request.form
+        fecha = fecha_pedida(f.get("fecha"))
+        seleccion = {k: f.get(k, "") for k in ("clienta_id", "clienta_nombre", "empleada", "dur", "inicio", "manual", "servicio")}
+        hora = leer_hora(f.get("inicio"))
+        try:
+            if hora is None:
+                raise NoSePuedeAgendar("Elegí un horario.")
+            if not (f.get("clienta_id") or "").isdigit():
+                raise NoSePuedeAgendar("Elegí una clienta de la lista o agregala como nueva.")
+            cfg = config_vigente()
+            guardado = agendar_turno(
+                repositorio(), fabrica_cliente() if fabrica_cliente else None, cfg,
+                clienta_id=int(f["clienta_id"]), empleada_id=int(f.get("empleada") or 0),
+                inicio=datetime.combine(fecha, hora, tzinfo=cfg.zona_horaria),
+                duracion_min=int(f.get("dur") or 0), ahora=ahora(), confirmado=f.get("confirmar") == "1",
+                servicio=" ".join((f.get("servicio") or "").split()) or None,
+            )
+        except AvisosAlAgendar as exc:
+            return mostrar_agenda(fecha, seleccion=seleccion, avisos=exc.avisos), 409
+        except (NoSePuedeAgendar, ValueError) as exc:
+            flash(str(exc), "error")
+            return mostrar_agenda(fecha, seleccion=seleccion), 422
+        t = guardado.turno
+        empleada = next((e.nombre for e in config_vigente().empleadas if e.id == t.empleada_id), "")
+        flash(f"Turno agendado: {f.get('clienta_nombre') or guardado.titulo} con {empleada}, "
+              f"{_fecha_larga(fecha, ahora().date()).lower()} de {texto_hora(t.inicio.time())} a {texto_hora(t.fin.time())}.",
+              "exito")
+        return redirect(url_for("agenda", fecha=fecha.isoformat(), resaltar=t.id, _anchor="vista-dia"))
+
+    @app.post("/clientas/rapida")
+    def clienta_rapida():  # noqa: ANN202
+        """Alta rápida desde la Agenda (+ Nueva clienta), sin perder lo elegido (RF1)."""
+        try:
+            nueva = guardar_clienta(conexion(), nombre=request.form.get("nombre", ""),
+                                    apellido=request.form.get("apellido", ""),
+                                    telefono=request.form.get("telefono", ""), pais="AR")
+        except DatosClientaInvalidosError as exc:
+            duplicada = exc.clienta_con_mismo_telefono
+            return jsonify({"errores": exc.errores, "duplicada": {
+                "id": duplicada.id, "nombre": duplicada.nombre_completo} if duplicada else None}), 422
+        return jsonify({"id": nueva.id, "nombre": nueva.nombre_completo,
+                        "telefono": formatear_telefono_visual(nueva.telefono) if nueva.telefono else ""})
 
     # ================================================================ Nosotras (RF7)
     def repositorio() -> Repositorio:
