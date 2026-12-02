@@ -33,7 +33,7 @@
     {% endif %}
   </header>
 
-  <main class="contenido">
+  <main class="contenido{% block ancho %}{% endblock %}">
     {% with mensajes = get_flashed_messages(with_categories=true) %}
       {% for categoria, mensaje in mensajes %}
         <div class="mensaje {{ categoria }}" role="status">{{ mensaje }}</div>

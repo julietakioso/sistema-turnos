@@ -85,7 +85,7 @@ def test_ingresar_vuelve_a_la_pagina_pedida_pero_no_a_otro_sitio(navegador) -> N
     respuesta = navegador.post(
         "/ingresar?siguiente=//sitio-malo.com", data={"password": CONTRASENA, "csrf": _csrf(navegador)}
     )
-    assert respuesta.headers["Location"] == "/clientas"
+    assert respuesta.headers["Location"] == "/agenda"  # a un sitio de afuera no: va a la Agenda
     navegador.post("/salir", data={"csrf": _csrf(navegador)})
     navegador.get("/ingresar")
     respuesta = navegador.post(

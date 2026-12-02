@@ -27,6 +27,10 @@ from turnos.modelos import (
 
 ORIGEN_CALENDAR = "calendar"  # cargado o editado a mano en Google Calendar
 ORIGEN_SISTEMA = "sistema"  # agendado o confirmado desde el sistema
+# Propiedades privadas que el sistema deja en los eventos de los turnos que agenda (extendedProperties).
+PROP_ORIGEN = "origen"
+PROP_CLIENTA = "clienta_id"
+PROP_GRUPO = "grupo_id"
 
 
 def a_texto(momento: datetime) -> str:

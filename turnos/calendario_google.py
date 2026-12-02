@@ -27,7 +27,7 @@ import json
 import re
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -103,6 +103,8 @@ class EventoCalendar:
     estado: str = "confirmed"
     etag: str | None = None
     actualizado: datetime | None = None
+    # extendedProperties.private: datos que deja el sistema al crear el evento (no los ven las empleadas).
+    propiedades: Mapping[str, str] = field(default_factory=dict, compare=False, hash=False)
 
     @property
     def es_de_serie(self) -> bool:
@@ -214,6 +216,10 @@ def evento_desde_api(item: Mapping[str, Any], tz: ZoneInfo) -> EventoCalendar:
         estado=str(item.get("status") or "confirmed"),
         etag=item.get("etag"),
         actualizado=_parsear_fecha_hora_opcional(item.get("updated"), tz),
+        propiedades={
+            str(k): str(v)
+            for k, v in ((item.get("extendedProperties") or {}).get("private") or {}).items()
+        },
     )
 
 
@@ -517,19 +523,23 @@ class ClienteCalendar:
         color_id: str | None = None,
         descripcion: str | None = None,
         evento_id: str | None = None,
+        propiedades: Mapping[str, str] | None = None,
     ) -> EventoCalendar:
         """Crea un evento con horario. Si se pasa ``evento_id`` y ya existe, lo devuelve.
 
         ``color_id`` puede ser un colorId clásico ("1" a "11") o el ID de una etiqueta.
+        ``propiedades`` quedan como extendedProperties privadas (por ejemplo, de qué clienta es el turno).
         """
         self._verificar_escritura()
         if fin <= inicio:
             raise ValueError("El fin del evento debe ser posterior a su inicio.")
-        cuerpo = {
+        cuerpo: dict[str, Any] = {
             "summary": titulo,
             "start": self._cuerpo_horario(inicio),
             "end": self._cuerpo_horario(fin),
         }
+        if propiedades:
+            cuerpo["extendedProperties"] = {"private": {str(k): str(v) for k, v in propiedades.items()}}
         return self._insertar(cuerpo, color_id, descripcion, evento_id)
 
     def crear_evento_dia_completo(
