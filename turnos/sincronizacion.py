@@ -1,0 +1,673 @@
+"""Motor de sincronización con Google Calendar (Etapa 3: RF9-RF13, RF15-RF17).
+
+Una pasada (``Sincronizador.sincronizar``) hace esto:
+
+1. Lee los eventos desde ahora hasta ``semanas_libre_adelante`` semanas (series ya expandidas).
+2. Los compara con la copia local y detecta los casos manuales (RF10): turno nuevo o duplicado,
+   ``LIBRE`` ocupado, turno modificado, cancelaciones (borrado o vuelta a ``LIBRE``/``Turno libre``)
+   y bloqueos por convención. Si un evento registrado desaparece, pregunta por él antes de darlo
+   por borrado (puede haberse movido fuera de la ventana).
+3. Manda a verificación lo que no puede interpretar (RF15/RF17), los turnos superpuestos cargados
+   a mano (un solo pendiente por grupo) y los turnos que quedan bajo un bloqueo.
+4. Recalcula los ``LIBRE`` de cada empleada y día con la regla de RF9 y escribe solo las diferencias.
+5. Normaliza el título y el color de los turnos futuros (RF15).
+
+Reglas de seguridad (RF12): solo crea, borra o corrige ``LIBRE`` y normaliza títulos y colores de
+turnos futuros; nunca cambia horarios ni borra turnos con clienta, y nunca toca eventos que ya
+empezaron. Antes de cada escritura vuelve a leer el evento y no escribe si cambió desde la lectura.
+
+Con ``simular=True`` no escribe nada (ni en el Calendar ni en la base) y devuelve lo que haría.
+Tampoco escribe en el Calendar en ``modo_solo_lectura`` (Etapa 7), y no toca los ``LIBRE`` mientras
+en el calendario sigan las series ``LIBRE`` repetidas sin migrar (RF8).
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime, time, timedelta
+from itertools import combinations
+
+from turnos.agenda import calcular_bloques_libre_dia, detectar_turnos_afectados_por_bloqueo, diff_bloques_libre
+from turnos.calendario_google import (
+    ClienteCalendar,
+    EventoCalendar,
+    EventoCambiadoError,
+    EventoNoEncontradoError,
+    nuevo_id_evento,
+)
+from turnos.config import ConfigSistema
+from turnos.modelos import BloqueLibre, Bloqueo, EstadoTurno, EstadoVerificacion, Intervalo, MotivoVerificacion, Turno
+from turnos.repositorio import (
+    ORIGEN_CALENDAR,
+    BloqueoGuardado,
+    LibreGuardado,
+    Repositorio,
+    TurnoGuardado,
+    a_texto,
+)
+from turnos.titulos import (
+    ResultadoInterpretacion,
+    TipoEventoCalendar,
+    es_titulo_libre,
+    interpretar_evento_calendar,
+    normalizar_texto_busqueda,
+)
+
+TITULO_LIBRE = "LIBRE"
+MAX_ESCRITURAS_POR_PASADA = 60  # el resto queda para la pasada siguiente (cuota de la API)
+MAX_DETALLES = 15  # cuántos ejemplos mostrar de cada cosa en el resumen
+
+# Motivos que salen de interpretar el título; si al editarlo dejan de aplicar, se resuelven solos.
+MOTIVOS_DE_TITULO = frozenset({
+    MotivoVerificacion.NOMBRE_DESCONOCIDO,
+    MotivoVerificacion.NOMBRE_COMPUESTO,
+    MotivoVerificacion.CONFLICTO_EMPLEADA,
+    MotivoVerificacion.SIN_COLOR,
+    MotivoVerificacion.TITULO_INVALIDO,
+    MotivoVerificacion.TELEFONO_EXISTENTE,
+})
+
+MOTIVOS_TEXTO = {
+    MotivoVerificacion.NOMBRE_DESCONOCIDO: "clienta que no está en la lista",
+    MotivoVerificacion.NOMBRE_COMPUESTO: "nombre compuesto",
+    MotivoVerificacion.CONFLICTO_EMPLEADA: "el color y la empleada del título no coinciden",
+    MotivoVerificacion.SIN_COLOR: "sin color ni empleada",
+    MotivoVerificacion.TITULO_INVALIDO: "título que no se puede interpretar",
+    MotivoVerificacion.CAMBIO_TURNO_SEGUIDO: "cambió un turno seguido",
+    MotivoVerificacion.TELEFONO_EXISTENTE: "el teléfono es de otra clienta",
+    MotivoVerificacion.CONFLICTO_BLOQUEO: "turno bajo un bloqueo",
+    MotivoVerificacion.TURNOS_SUPERPUESTOS: "turnos superpuestos",
+}
+
+_DIAS = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
+
+
+def describir(titulo: str, inicio: datetime, fin: datetime, todo_el_dia: bool = False) -> str:
+    dia = f"{_DIAS[inicio.weekday()]} {inicio.day}/{inicio.month}"
+    if todo_el_dia:
+        return f"{titulo or '(sin título)'} ({dia}, todo el día)"
+    return f"{titulo or '(sin título)'} ({dia} {inicio:%H:%M}–{fin:%H:%M})"
+
+
+def _describir_evento(ev: EventoCalendar) -> str:
+    return describir(ev.titulo, ev.inicio, ev.fin, ev.todo_el_dia)
+
+
+@dataclass
+class ResultadoSync:
+    """Qué encontró y qué hizo una pasada (o qué haría, si es una simulación)."""
+
+    eventos_leidos: int = 0
+    turnos_nuevos: int = 0
+    turnos_modificados: int = 0
+    turnos_cancelados: int = 0
+    libres_ocupados: int = 0
+    bloqueos_nuevos: int = 0
+    verificaciones_nuevas: int = 0
+    libres_creados: int = 0
+    libres_borrados: int = 0
+    libres_corregidos: int = 0
+    titulos_normalizados: int = 0
+    acciones: list[str] = field(default_factory=list)
+    para_verificar: list[str] = field(default_factory=list)
+    sin_escribir: dict[str, list[str]] = field(default_factory=dict)  # lo que no se escribió y por qué
+    avisos: list[str] = field(default_factory=list)
+    quedan_escrituras: bool = False
+
+    @property
+    def escrituras(self) -> int:
+        return self.libres_creados + self.libres_borrados + self.libres_corregidos + self.titulos_normalizados
+
+    def pendiente(self, tipo: str, detalle: str) -> None:
+        self.sin_escribir.setdefault(tipo, []).append(detalle)
+
+    def avisar(self, texto: str) -> None:
+        if texto not in self.avisos:
+            self.avisos.append(texto)
+
+
+class Sincronizador:
+    def __init__(
+        self,
+        repo: Repositorio,
+        cliente: ClienteCalendar,
+        config: ConfigSistema,
+        *,
+        simular: bool = False,
+        max_escrituras: int = MAX_ESCRITURAS_POR_PASADA,
+    ) -> None:
+        self.repo = repo
+        self.cliente = cliente
+        self.config = config
+        self.tz = config.zona_horaria
+        self.simular = simular
+        self.max_escrituras = max_escrituras
+        self.empleadas = list(config.empleadas)
+        self._por_id = {e.id: e for e in self.empleadas}
+
+    @property
+    def escribe_en_calendar(self) -> bool:
+        return not (self.simular or self.config.modo_solo_lectura or getattr(self.cliente, "solo_lectura", False))
+
+    # ================================================================ pasada completa
+    def sincronizar(self, ahora: datetime | None = None) -> ResultadoSync:
+        ahora = (ahora or datetime.now(self.tz)).astimezone(self.tz).replace(microsecond=0)
+        dia_fin = ahora.date() + timedelta(weeks=self.config.semanas_libre_adelante)
+        self._ahora = ahora
+        self._hasta = self._medianoche(dia_fin)
+        self._r = ResultadoSync()
+        self._escrituras = 0
+        self._fechas_revisar: set[date] = set()
+        self._a_normalizar: dict[int, ResultadoInterpretacion] = {}
+        self._serie_libre = False
+        try:
+            self.repo.sincronizar_empleadas(self.empleadas)
+            eventos = [e for e in self.cliente.listar_eventos(ahora, self._hasta) if self._relevante(e)]
+            self._r.eventos_leidos = len(eventos)
+            self._clientas = self.repo.clientas()
+            self._turnos = self.repo.turnos_con_evento()
+            self._libres = self.repo.libres_con_evento()
+            self._bloqueos = self.repo.bloqueos_con_evento()
+
+            vistos: set[str] = set()
+            for ev in sorted(eventos, key=lambda e: (e.inicio, e.id)):
+                vistos.add(ev.id)
+                interp = self._interpretar(ev.titulo, ev.color)
+                if ev.es_de_serie and interp.tipo == TipoEventoCalendar.LIBRE and ev.id not in self._libres:
+                    self._serie_libre = True  # LIBRE repetido sin migrar (RF8): no se toca
+                    continue
+                self._procesar(ev, interp)
+            self._revisar_desaparecidos(vistos)
+            self._commit()
+
+            for fecha in sorted(self._fechas_revisar):
+                self._revisar_dia(fecha)
+            self._commit()
+
+            if self._serie_libre:
+                self._r.avisar(
+                    "En el calendario hay LIBRE repetidos (series) sin migrar: hasta correr la migración "
+                    "(RF8) el sistema no crea ni borra LIBRE."
+                )
+            self._recalcular_libres()
+            self._normalizar_turnos()
+            self.repo.guardar_estado("ultima_sync", a_texto(ahora))
+            self._commit()
+        finally:
+            if self.simular:
+                self.repo.conexion.rollback()
+        return self._r
+
+    # ================================================================ utilidades
+    def _commit(self) -> None:
+        if not self.simular:
+            self.repo.commit()
+
+    def _medianoche(self, fecha: date) -> datetime:
+        return datetime.combine(fecha, time(0), tzinfo=self.tz)
+
+    def _limites_dia(self, fecha: date) -> tuple[datetime, datetime]:
+        return self._medianoche(fecha), self._medianoche(fecha + timedelta(days=1))
+
+    def _relevante(self, ev: EventoCalendar) -> bool:
+        return ev.estado != "cancelled" and ev.tipo_evento == "default" and ev.fin > self._ahora
+
+    def _interpretar(self, titulo: str, color: str | None) -> ResultadoInterpretacion:
+        return interpretar_evento_calendar(titulo or "", color, self.empleadas, self._clientas)
+
+    def _limite_alcanzado(self) -> bool:
+        if self._escrituras >= self.max_escrituras:
+            self._r.quedan_escrituras = True
+            return True
+        return False
+
+    def _fechas_de(self, inicio: datetime, fin: datetime) -> set[date]:
+        fechas, dia = set(), inicio.date()
+        while self._medianoche(dia) < fin:
+            fechas.add(dia)
+            dia += timedelta(days=1)
+        return fechas or {inicio.date()}
+
+    def _accion(self, texto: str) -> None:
+        self._r.acciones.append(texto)
+
+    # ================================================================ casos manuales (RF10)
+    def _procesar(self, ev: EventoCalendar, interp: ResultadoInterpretacion) -> None:
+        tipo = interp.tipo
+        # Un evento de día completo que no es un bloqueo (cumpleaños, recordatorios) no es un turno.
+        gestionado = not (ev.todo_el_dia and tipo != TipoEventoCalendar.BLOQUEO)
+        turno_g = self._turnos.get(ev.id)
+        libre_g = self._libres.get(ev.id)
+        bloqueo_g = self._bloqueos.get(ev.id)
+
+        if turno_g is not None:
+            if gestionado and tipo == TipoEventoCalendar.TURNO:
+                self._actualizar_turno(turno_g, ev, interp)
+                return
+            if tipo == TipoEventoCalendar.LIBRE:
+                self._cancelar_turno(turno_g, "volvió a LIBRE")
+                self._registrar_libre(ev, interp, empleada_si_falta=turno_g.turno.empleada_id)
+            elif tipo == TipoEventoCalendar.BLOQUEO:
+                self._cancelar_turno(turno_g, "ahora es un bloqueo")
+                self._registrar_bloqueo(ev, interp)
+            else:
+                self._cancelar_turno(turno_g, "ahora es un evento de todo el día")
+            return
+
+        if libre_g is not None:
+            if gestionado and tipo == TipoEventoCalendar.LIBRE:
+                self._actualizar_libre(libre_g, ev, interp)
+                return
+            self.repo.borrar_libre(libre_g.bloque.id)
+            if gestionado and tipo == TipoEventoCalendar.TURNO:
+                self._r.libres_ocupados += 1
+                self._nuevo_turno(ev, interp, sobre_libre=True)
+            elif tipo == TipoEventoCalendar.BLOQUEO:
+                self._registrar_bloqueo(ev, interp)
+            return
+
+        if bloqueo_g is not None:
+            if tipo == TipoEventoCalendar.BLOQUEO:
+                self._actualizar_bloqueo(bloqueo_g, ev, interp)
+                return
+            self.repo.borrar_bloqueo(bloqueo_g.bloqueo.id)
+            self._fechas_revisar |= self._fechas_de(bloqueo_g.bloqueo.inicio, bloqueo_g.bloqueo.fin)
+            self._accion(f"Bloqueo quitado: {describir(bloqueo_g.titulo, bloqueo_g.bloqueo.inicio, bloqueo_g.bloqueo.fin)}")
+            if gestionado and tipo == TipoEventoCalendar.TURNO:
+                self._nuevo_turno(ev, interp)
+            elif tipo == TipoEventoCalendar.LIBRE:
+                self._registrar_libre(ev, interp)
+            return
+
+        if not gestionado:
+            return
+        if tipo == TipoEventoCalendar.LIBRE:
+            self._registrar_libre(ev, interp)
+        elif tipo == TipoEventoCalendar.BLOQUEO:
+            self._registrar_bloqueo(ev, interp)
+        else:
+            self._nuevo_turno(ev, interp)
+
+    def _nuevo_turno(self, ev: EventoCalendar, interp: ResultadoInterpretacion, sobre_libre: bool = False) -> None:
+        turno = Turno(
+            inicio=ev.inicio,
+            fin=ev.fin,
+            clienta_id=interp.clienta_exacta.id if interp.clienta_exacta else None,
+            empleada_id=interp.empleada.id if interp.empleada else None,
+            empleada_conflicto_id=interp.empleada_conflicto.id if interp.empleada_conflicto else None,
+            evento_google_id=ev.id,
+            servicio=interp.servicio,
+        )
+        guardado = self.repo.insertar_turno(turno, ev.titulo, ev.color, ORIGEN_CALENDAR)
+        self._turnos[ev.id] = guardado
+        self._r.turnos_nuevos += 1
+        self._accion(f"{'LIBRE ocupado' if sobre_libre else 'Turno nuevo'}: {_describir_evento(ev)}")
+        self._verificar_titulo(guardado, interp)
+        self._fechas_revisar.add(ev.inicio.date())
+        self._candidato_a_normalizar(guardado, interp)
+
+    def _actualizar_turno(self, g: TurnoGuardado, ev: EventoCalendar, interp: ResultadoInterpretacion) -> None:
+        t = g.turno
+        cambio_horario = (ev.inicio, ev.fin) != (t.inicio, t.fin)
+        cambio_titulo = ev.titulo != g.titulo
+        cambio_color = (ev.color or None) != (g.color or None)
+        if not (cambio_horario or cambio_titulo or cambio_color):
+            if t.estado == EstadoTurno.ACTIVO:
+                self._candidato_a_normalizar(g, interp)  # por si una normalización anterior no llegó a escribirse
+            return
+        if t.estado == EstadoTurno.IGNORADO:
+            # Ignorado (RF16): no vuelve a verificación; solo se anota cómo está ahora.
+            self.repo.actualizar_turno(replace(t, inicio=ev.inicio, fin=ev.fin), ev.titulo, ev.color, g.origen)
+            return
+
+        nuevo = replace(t, inicio=ev.inicio, fin=ev.fin)
+        if cambio_titulo or cambio_color:
+            nuevo = replace(
+                nuevo,
+                empleada_id=interp.empleada.id if interp.empleada else None,
+                empleada_conflicto_id=interp.empleada_conflicto.id if interp.empleada_conflicto else None,
+            )
+        if cambio_titulo:
+            nuevo = replace(
+                nuevo,
+                clienta_id=interp.clienta_exacta.id if interp.clienta_exacta else None,
+                servicio=interp.servicio,
+            )
+        guardado = self.repo.actualizar_turno(nuevo, ev.titulo, ev.color, ORIGEN_CALENDAR)
+        self._turnos[ev.id] = guardado
+        self._r.turnos_modificados += 1
+        self._accion(f"Turno modificado: {describir(g.titulo, t.inicio, t.fin)} → {_describir_evento(ev)}")
+        if cambio_titulo or cambio_color:
+            self._verificar_titulo(guardado, interp)
+        if t.grupo_id and (cambio_horario or nuevo.empleada_id != t.empleada_id):
+            self._crear_verificacion(MotivoVerificacion.CAMBIO_TURNO_SEGUIDO, guardado, ev.titulo)
+        self._fechas_revisar |= {t.inicio.date(), ev.inicio.date()}
+        self._candidato_a_normalizar(guardado, interp)
+
+    def _cancelar_turno(self, g: TurnoGuardado, como: str) -> None:
+        self.repo.cancelar_turno(g.turno.id)
+        for v in self.repo.verificaciones_de_turno(g.turno.id):
+            self.repo.cambiar_estado_verificacion(v.id, EstadoVerificacion.RESUELTA)
+        self._turnos.pop(g.turno.evento_google_id or "", None)
+        if g.turno.estado == EstadoTurno.ACTIVO:
+            self._r.turnos_cancelados += 1
+            self._accion(f"Turno cancelado ({como}): {describir(g.titulo, g.turno.inicio, g.turno.fin)}")
+        self._fechas_revisar.add(g.turno.inicio.date())
+
+    def _registrar_libre(self, ev: EventoCalendar, interp: ResultadoInterpretacion,
+                         empleada_si_falta: int | None = None) -> None:
+        empleada_id = interp.empleada.id if interp.empleada else empleada_si_falta
+        if empleada_id is None:
+            self._r.avisar("Hay LIBRE sin color de ninguna empleada: el sistema no los toca.")
+            return
+        g = self.repo.insertar_libre(BloqueLibre(empleada_id, ev.inicio, ev.fin, evento_google_id=ev.id),
+                                     ev.titulo, ev.color)
+        self._libres[ev.id] = g
+
+    def _actualizar_libre(self, g: LibreGuardado, ev: EventoCalendar, interp: ResultadoInterpretacion) -> None:
+        empleada_id = interp.empleada.id if interp.empleada else g.bloque.empleada_id
+        antes = (g.bloque.inicio, g.bloque.fin, g.titulo, g.color, g.bloque.empleada_id)
+        if antes != (ev.inicio, ev.fin, ev.titulo, ev.color, empleada_id):
+            self.repo.actualizar_libre(g.bloque.id, empleada_id=empleada_id, inicio=ev.inicio, fin=ev.fin,
+                                       titulo=ev.titulo, color=ev.color)
+
+    def _bloqueo_desde(self, ev: EventoCalendar, interp: ResultadoInterpretacion, id_: int | None = None) -> Bloqueo:
+        return Bloqueo(
+            inicio=ev.inicio,
+            fin=ev.fin,
+            empleada_id=interp.empleada.id if interp.empleada else None,
+            id=id_,
+            evento_google_id=ev.id,
+            motivo=interp.motivo_bloqueo or ev.titulo,
+        )
+
+    def _registrar_bloqueo(self, ev: EventoCalendar, interp: ResultadoInterpretacion) -> None:
+        g = self.repo.insertar_bloqueo(self._bloqueo_desde(ev, interp), ev.titulo, ev.color)
+        self._bloqueos[ev.id] = g
+        self._r.bloqueos_nuevos += 1
+        self._accion(f"Bloqueo nuevo: {_describir_evento(ev)}")
+        self._fechas_revisar |= self._fechas_de(ev.inicio, ev.fin)
+
+    def _actualizar_bloqueo(self, g: BloqueoGuardado, ev: EventoCalendar, interp: ResultadoInterpretacion) -> None:
+        nuevo = self._bloqueo_desde(ev, interp, g.bloqueo.id)
+        antes = (g.bloqueo.inicio, g.bloqueo.fin, g.bloqueo.empleada_id, g.titulo)
+        if antes == (nuevo.inicio, nuevo.fin, nuevo.empleada_id, ev.titulo):
+            return
+        self.repo.actualizar_bloqueo(nuevo, ev.titulo, ev.color)
+        self._accion(f"Bloqueo modificado: {_describir_evento(ev)}")
+        self._fechas_revisar |= self._fechas_de(g.bloqueo.inicio, g.bloqueo.fin) | self._fechas_de(ev.inicio, ev.fin)
+
+    def _revisar_desaparecidos(self, vistos: set[str]) -> None:
+        """Eventos registrados que ya no aparecen en la ventana: borrados o movidos (RF10)."""
+        registrados: list[tuple[str, datetime, datetime, str]] = []
+        registrados += [(i, g.turno.inicio, g.turno.fin, "turno") for i, g in self._turnos.items()]
+        registrados += [(i, g.bloque.inicio, g.bloque.fin, "libre") for i, g in self._libres.items()]
+        registrados += [(i, g.bloqueo.inicio, g.bloqueo.fin, "bloqueo") for i, g in self._bloqueos.items()]
+        for evento_id, inicio, fin, tipo in registrados:
+            if evento_id in vistos or not (inicio < self._hasta and fin > self._ahora):
+                continue
+            try:
+                actual = self.cliente.obtener_evento(evento_id)
+            except EventoNoEncontradoError:
+                actual = None
+            if actual is not None and actual.estado != "cancelled":
+                self._procesar(actual, self._interpretar(actual.titulo, actual.color))  # se movió
+                continue
+            if tipo == "turno" and evento_id in self._turnos:
+                self._cancelar_turno(self._turnos[evento_id], "borrado en el Calendar")
+            elif tipo == "libre" and evento_id in self._libres:
+                self.repo.borrar_libre(self._libres.pop(evento_id).bloque.id)
+            elif tipo == "bloqueo" and evento_id in self._bloqueos:
+                g = self._bloqueos.pop(evento_id)
+                self.repo.borrar_bloqueo(g.bloqueo.id)
+                self._fechas_revisar |= self._fechas_de(g.bloqueo.inicio, g.bloqueo.fin)
+                self._accion(f"Bloqueo borrado en el Calendar: {describir(g.titulo, g.bloqueo.inicio, g.bloqueo.fin)}")
+
+    # ================================================================ verificaciones (RF15-RF17, RF10)
+    def _verificar_titulo(self, g: TurnoGuardado, interp: ResultadoInterpretacion) -> None:
+        if g.turno.inicio.date() < self.config.fecha_implementacion:
+            return  # el panel muestra pendientes desde la fecha de implementación (RF16)
+        motivos = set(interp.motivos_verificacion)
+        pendientes = self.repo.verificaciones_de_turno(g.turno.id)
+        for v in pendientes:
+            if v.motivo in MOTIVOS_DE_TITULO and v.motivo not in motivos:
+                self.repo.cambiar_estado_verificacion(v.id, EstadoVerificacion.RESUELTA)
+        ya = {v.motivo for v in pendientes}
+        sugerida = interp.clientas_sugeridas[0].id if interp.clientas_sugeridas else None
+        for motivo in interp.motivos_verificacion:
+            if motivo not in ya:
+                self._crear_verificacion(motivo, g, interp.titulo_original, clienta_sugerida_id=sugerida)
+
+    def _crear_verificacion(self, motivo: MotivoVerificacion, g: TurnoGuardado, titulo: str, *,
+                            clienta_sugerida_id: int | None = None, firma: str | None = None,
+                            turno_ids: list[int] | None = None, detalle: str | None = None) -> None:
+        if firma is None and any(v.motivo == motivo for v in self.repo.verificaciones_de_turno(g.turno.id)):
+            return
+        self.repo.crear_verificacion(motivo, self._ahora, turno_ids=turno_ids or [g.turno.id], titulo_original=titulo,
+                                     clienta_sugerida_id=clienta_sugerida_id, firma=firma)
+        self._r.verificaciones_nuevas += 1
+        self._r.para_verificar.append(
+            f"{MOTIVOS_TEXTO[motivo].capitalize()}: {detalle or describir(titulo, g.turno.inicio, g.turno.fin)}"
+        )
+
+    def _clave_clienta(self, g: TurnoGuardado) -> tuple[str, object] | None:
+        if g.turno.clienta_id is not None:
+            return ("id", g.turno.clienta_id)
+        nombre = self._interpretar(g.titulo, g.color).nombre_clienta_detectado
+        return ("nombre", normalizar_texto_busqueda(nombre)) if nombre else None
+
+    def _revisar_dia(self, fecha: date) -> None:
+        if fecha < self.config.fecha_implementacion or fecha < self._ahora.date():
+            return
+        inicio, fin = self._limites_dia(fecha)
+        turnos = self.repo.turnos_entre(inicio, fin)
+        self._revisar_superpuestos(turnos)
+        self._revisar_bloqueos(inicio, fin, turnos)
+
+    def _revisar_superpuestos(self, turnos: list[TurnoGuardado]) -> None:
+        """Un solo pendiente por grupo de turnos que se pisan cargados a mano (RF10/RF16)."""
+        claves = {g.turno.id: self._clave_clienta(g) for g in turnos}
+        padre = {g.turno.id: g.turno.id for g in turnos}
+
+        def raiz(x: int) -> int:
+            while padre[x] != x:
+                padre[x] = padre[padre[x]]
+                x = padre[x]
+            return x
+
+        for a, b in combinations(turnos, 2):
+            ta, tb = a.turno, b.turno
+            if not (ta.inicio < tb.fin and tb.inicio < ta.fin):
+                continue
+            misma_clienta = claves[ta.id] is not None and claves[ta.id] == claves[tb.id]
+            misma_empleada = ta.empleada_id is not None and ta.empleada_id == tb.empleada_id and not misma_clienta
+            if misma_clienta or misma_empleada:
+                padre[raiz(ta.id)] = raiz(tb.id)
+
+        grupos: dict[int, list[TurnoGuardado]] = defaultdict(list)
+        for g in turnos:
+            grupos[raiz(g.turno.id)].append(g)
+        firmas: set[str] = set()
+        for grupo in grupos.values():
+            if len(grupo) < 2 or all(g.origen != ORIGEN_CALENDAR for g in grupo):
+                continue  # los agendados desde el sistema ya avisaron al agendar (RF5/RF6)
+            firma = "superpuestos|" + "|".join(sorted(
+                f"{g.turno.id}@{a_texto(g.turno.inicio)}-{a_texto(g.turno.fin)}#{g.turno.empleada_id}#{claves[g.turno.id]}"
+                for g in grupo
+            ))
+            firmas.add(firma)
+            if self.repo.existe_firma(firma):
+                continue  # sigue pendiente o se eligió 'Dejar así' y nada cambió
+            ids = sorted(g.turno.id for g in grupo)
+            for v in self.repo.verificaciones(motivo=MotivoVerificacion.TURNOS_SUPERPUESTOS):
+                if set(v.turno_ids) & set(ids):
+                    self.repo.cambiar_estado_verificacion(v.id, EstadoVerificacion.RESUELTA)  # lo reemplaza este
+            grupo.sort(key=lambda g: (g.turno.inicio, g.turno.id))
+            detalle = " y ".join(describir(g.titulo, g.turno.inicio, g.turno.fin) for g in grupo)
+            self._crear_verificacion(MotivoVerificacion.TURNOS_SUPERPUESTOS, grupo[0], " / ".join(g.titulo for g in grupo),
+                                     firma=firma, turno_ids=ids, detalle=detalle)
+        # Pendientes de este día cuyos turnos ya no se pisan: se resuelven solos.
+        ids_dia = {g.turno.id for g in turnos}
+        for v in self.repo.verificaciones(motivo=MotivoVerificacion.TURNOS_SUPERPUESTOS):
+            if v.firma in firmas:
+                continue
+            activos = all(self.repo.obtener_turno(t).turno.estado == EstadoTurno.ACTIVO for t in v.turno_ids)
+            if set(v.turno_ids) & ids_dia or not activos:
+                self.repo.cambiar_estado_verificacion(v.id, EstadoVerificacion.RESUELTA)
+
+    def _revisar_bloqueos(self, inicio: datetime, fin: datetime, turnos: list[TurnoGuardado]) -> None:
+        """Turnos que quedan bajo un bloqueo: nunca se borran, van a verificación (RF7/RF16)."""
+        por_id = {g.turno.id: g for g in turnos}
+        firmas: set[str] = set()
+        for b in self.repo.bloqueos_entre(inicio, fin):
+            for t in detectar_turnos_afectados_por_bloqueo(b.bloqueo, [g.turno for g in turnos]):
+                firma = f"bloqueo|{b.bloqueo.id}|{t.id}@{a_texto(t.inicio)}-{a_texto(t.fin)}#{t.empleada_id}"
+                firmas.add(firma)
+                if not self.repo.existe_firma(firma):
+                    g = por_id[t.id]
+                    self._crear_verificacion(MotivoVerificacion.CONFLICTO_BLOQUEO, g, g.titulo, firma=firma,
+                                             detalle=f"{describir(g.titulo, t.inicio, t.fin)}, bloqueo «{b.titulo}»")
+        for v in self.repo.verificaciones(motivo=MotivoVerificacion.CONFLICTO_BLOQUEO):
+            if v.firma and v.firma not in firmas and set(v.turno_ids) & set(por_id):
+                self.repo.cambiar_estado_verificacion(v.id, EstadoVerificacion.RESUELTA)
+
+    # ================================================================ LIBRE (RF8/RF9)
+    def _recalcular_libres(self) -> None:
+        puede = self.escribe_en_calendar and not self._serie_libre
+        desde = max(self._ahora.date(), self.config.fecha_implementacion)
+        inicio_ventana = self._medianoche(self._ahora.date())
+        turnos = [g.turno for g in self.repo.turnos_entre(inicio_ventana, self._hasta)]
+        bloqueos = [g.bloqueo for g in self.repo.bloqueos_entre(inicio_ventana, self._hasta)]
+        libres: dict[tuple[int, date], list[LibreGuardado]] = defaultdict(list)
+        for g in self.repo.libres_entre(inicio_ventana, self._hasta):
+            libres[(g.bloque.empleada_id, g.bloque.inicio.date())].append(g)
+
+        fecha = desde
+        while self._medianoche(fecha) < self._hasta:
+            ini, fin = self._limites_dia(fecha)
+            turnos_dia = [t for t in turnos if t.inicio < fin and t.fin > ini]
+            bloqueos_dia = [b for b in bloqueos if b.inicio < fin and b.fin > ini]
+            for emp in self.empleadas:
+                esperados = calcular_bloques_libre_dia(emp, fecha, turnos_dia, bloqueos_dia, self.tz,
+                                                       ahora=self._ahora,
+                                                       fecha_implementacion=self.config.fecha_implementacion)
+                guardados = libres[(emp.id, fecha)]
+                por_id = {g.bloque.id: g for g in guardados}
+                diff = diff_bloques_libre([g.bloque for g in guardados], esperados, self._ahora)
+                for b in diff.borrar:
+                    self._borrar_libre(por_id[b.id], puede)
+                for intervalo in diff.crear:
+                    self._crear_libre(emp.id, intervalo, puede)
+                for b in diff.conservar:
+                    g = por_id[b.id]
+                    if g.titulo != TITULO_LIBRE or (g.color or None) != emp.color_id:
+                        self._corregir_libre(g, emp.color_id, puede)
+            fecha += timedelta(days=1)
+
+    def _borrar_libre(self, g: LibreGuardado, puede: bool) -> None:
+        detalle = describir(g.titulo, g.bloque.inicio, g.bloque.fin)
+        if not puede:
+            self._r.pendiente("Borrar LIBRE", detalle)
+            return
+        if self._limite_alcanzado():
+            return
+        try:
+            actual = self.cliente.obtener_evento(g.bloque.evento_google_id)
+        except EventoNoEncontradoError:
+            actual = None
+        if actual is None or actual.estado == "cancelled":
+            self.repo.borrar_libre(g.bloque.id)
+            self._commit()
+            return
+        if not es_titulo_libre(actual.titulo, self.empleadas) or (actual.inicio, actual.fin) != (g.bloque.inicio, g.bloque.fin):
+            return  # alguien lo cambió recién: lo toma la pasada siguiente (RF12)
+        try:
+            self.cliente.borrar_evento(actual.id, etag_esperado=actual.etag)
+        except EventoCambiadoError:
+            return
+        self._escrituras += 1
+        self.repo.borrar_libre(g.bloque.id)
+        self._commit()
+        self._r.libres_borrados += 1
+
+    def _crear_libre(self, empleada_id: int, intervalo: Intervalo, puede: bool) -> None:
+        emp = self._por_id[empleada_id]
+        detalle = f"{emp.nombre}: {describir(TITULO_LIBRE, intervalo.inicio, intervalo.fin)}"
+        if not puede:
+            self._r.pendiente("Crear LIBRE", detalle)
+            return
+        if self._limite_alcanzado():
+            return
+        ev = self.cliente.crear_evento(TITULO_LIBRE, intervalo.inicio, intervalo.fin, color_id=emp.color_id,
+                                       evento_id=nuevo_id_evento())
+        self._escrituras += 1
+        g = self.repo.insertar_libre(BloqueLibre(empleada_id, ev.inicio, ev.fin, evento_google_id=ev.id),
+                                     ev.titulo, ev.color)
+        self._libres[ev.id] = g
+        self._commit()
+        self._r.libres_creados += 1
+
+    def _corregir_libre(self, g: LibreGuardado, color: str, puede: bool) -> None:
+        """Deja en formato estándar un LIBRE que sirve pero dice 'Turno libre' o tiene otro color."""
+        detalle = describir(g.titulo, g.bloque.inicio, g.bloque.fin)
+        if not puede:
+            self._r.pendiente("Corregir LIBRE", detalle)
+            return
+        if self._limite_alcanzado():
+            return
+        try:
+            actual = self.cliente.obtener_evento(g.bloque.evento_google_id)
+        except EventoNoEncontradoError:
+            return
+        if not es_titulo_libre(actual.titulo, self.empleadas) or (actual.inicio, actual.fin) != (g.bloque.inicio, g.bloque.fin):
+            return
+        try:
+            nuevo = self.cliente.actualizar_evento(actual.id, titulo=TITULO_LIBRE, color_id=color, etag_esperado=actual.etag)
+        except EventoCambiadoError:
+            return
+        self._escrituras += 1
+        self.repo.actualizar_libre(g.bloque.id, empleada_id=g.bloque.empleada_id, inicio=nuevo.inicio, fin=nuevo.fin,
+                                   titulo=nuevo.titulo, color=nuevo.color)
+        self._commit()
+        self._r.libres_corregidos += 1
+
+    # ================================================================ normalización (RF15)
+    def _candidato_a_normalizar(self, g: TurnoGuardado, interp: ResultadoInterpretacion) -> None:
+        if not interp.requiere_normalizar_calendar or not interp.titulo_normalizado:
+            return
+        if g.turno.inicio < self._ahora or g.turno.inicio.date() < self.config.fecha_implementacion:
+            return  # nunca se tocan eventos que ya empezaron (RF12)
+        telefono = interp.telefono_extraido
+        if telefono and (interp.clienta_exacta is None or interp.clienta_exacta.telefono != telefono):
+            return  # el teléfono queda en el título hasta que alguien confirme la ficha (RF15/RF16)
+        self._a_normalizar[g.turno.id] = interp
+
+    def _normalizar_turnos(self) -> None:
+        for turno_id, interp in self._a_normalizar.items():
+            g = self.repo.obtener_turno(turno_id)
+            if g.turno.estado != EstadoTurno.ACTIVO or g.turno.evento_google_id is None:
+                continue
+            detalle = f"{describir(g.titulo, g.turno.inicio, g.turno.fin)} → «{interp.titulo_normalizado}»"
+            if not self.escribe_en_calendar:
+                self._r.pendiente("Normalizar título y color", detalle)
+                continue
+            if self._limite_alcanzado():
+                return
+            try:
+                actual = self.cliente.obtener_evento(g.turno.evento_google_id)
+            except EventoNoEncontradoError:
+                continue
+            visto = (g.titulo, g.color or None, g.turno.inicio, g.turno.fin)
+            if (actual.titulo, actual.color or None, actual.inicio, actual.fin) != visto:
+                continue  # cambió desde que se leyó: lo toma la pasada siguiente
+            try:
+                nuevo = self.cliente.actualizar_evento(actual.id, titulo=interp.titulo_normalizado,
+                                                       color_id=interp.color_id_esperado, etag_esperado=actual.etag)
+            except EventoCambiadoError:
+                continue
+            self._escrituras += 1
+            self.repo.actualizar_turno(g.turno, nuevo.titulo, nuevo.color, g.origen)
+            self._commit()
+            self._r.titulos_normalizados += 1
+            self._accion(f"Título normalizado: {detalle}")
