@@ -186,11 +186,13 @@ class Sincronizador:
             self._commit()
 
             if self._serie_libre:
+                # Mientras sigan las series, los LIBRE los dan ellas: no se calculan ni se listan.
                 self._r.avisar(
                     "En el calendario hay LIBRE repetidos (series) sin migrar: hasta correr la migración "
-                    "(RF8) el sistema no crea ni borra LIBRE."
+                    "(python -m turnos.cli_google migrar-libres) el sistema no crea ni borra LIBRE."
                 )
-            self._recalcular_libres()
+            else:
+                self._recalcular_libres()
             self._normalizar_turnos()
             self.repo.guardar_estado("ultima_sync", a_texto(ahora))
             self._commit()
