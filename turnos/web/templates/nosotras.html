@@ -20,6 +20,7 @@
         <span class="nombre">{{ e.nombre }}</span>
         <span class="etiqueta" title="Duración habitual de sus turnos: con esa medida se arman sus LIBRE">Turnos de {{ item.bloque }}</span>
       </div>
+      {% if item.otro_color %}<p class="aviso-color">Sus turnos del Calendar tienen el color {{ item.otro_color }}: revisá su color.</p>{% endif %}
       <dl class="horario">
         {% for dia, franjas in item.horario %}
         <div><dt>{{ dia }}</dt><dd>{{ franjas }}</dd></div>

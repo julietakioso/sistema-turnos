@@ -73,7 +73,9 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - La sincronización relee `config.json` cuando cambia, sin reiniciar. Al guardar se conserva lo que se haya agregado a mano en `config.json` y el sistema no usa.
     - Cambio de nombre: el anterior queda en `nombres_anteriores` y los títulos que lo dicen se pasan al nombre nuevo (si la misma empleada aparece dos veces en un título, cuenta una sola).
     - Con las empleadas de ejemplo (EmpleadaUno…) la sincronización no toca `LIBRE` ni títulos y `migrar-libres` no corre. `migrar-libres` ahora muestra el avance mientras crea los `LIBRE`.
-    - Pruebas: 63 nuevas (345 en total).
+    - La empleada se lee solo del final del título, después del último guion, sin distinguir mayúsculas ni tildes («Julieta Martínez - juli» es de Juli; «Julieta Martínez» no). Un título dado vuelta («Juli - Ana Ruiz») va a verificación en vez de adivinarse.
+    - Si Google guarda un color con otro ID (un colorId clásico pasa a su etiqueta), la sincronización lo anota y lo toma como el mismo color: antes lo "corregía" en cada pasada sin parar.
+    - Pruebas: 73 nuevas (355 en total).
   - Falta de la Etapa 4: Agenda, Recordatorios, los bloqueos de Nosotras y el panel de verificación.
 
 ### Pendiente de implementar
@@ -148,7 +150,7 @@ Después abrí http://127.0.0.1:5000 en el navegador y entrá con la contraseña
 En la pantalla, pestaña **Nosotras**: `+ Nueva empleada`, `Editar` o `Borrar`. Los cambios se guardan en `config.json` y la sincronización los toma enseguida, sin reiniciar.
 
 - **Nombre:** como va en el título de los turnos («Ana Ruiz - Juli»). No puede repetirse ni llevar guiones.
-- **Color:** el de la empleada en Google Calendar. Los que ya son de otra aparecen tachados. Si se le cambia el color, sus turnos ya cargados con el color viejo se siguen reconociendo como de ella y el sistema los pasa al nuevo.
+- **Color:** el de la empleada en Google Calendar. Los que ya son de otra aparecen tachados. Si sus turnos del Calendar («… - Juli») tienen otro color, Nosotras lo marca con «sus turnos» y avisa. Si se le cambia el color, sus turnos ya cargados con el color viejo se siguen reconociendo como de ella y el sistema los pasa al nuevo.
 - **Duración habitual (1h o 1h30) y días con sus horarios:** con eso se arman sus `LIBRE`. Para horario cortado, `+ Otra franja`. Las horas se pueden escribir `9`, `9:30` o `1430`.
 - **Borrar:** pide confirmación y muestra sus turnos desde hoy. Ningún turno se borra: quedan para pasarlos a otra empleada (panel de verificación). Sus `LIBRE` futuros se borran del Calendar y su color queda libre.
 - **Cambio de nombre:** el nombre de antes se sigue reconociendo en los títulos, y la sincronización lo cambia por el nuevo en sus turnos de acá en adelante. También arregla los títulos que quedaron con los dos nombres («Ana Ruiz - Juli - EmpleadaDos» → «Ana Ruiz - Juli»).

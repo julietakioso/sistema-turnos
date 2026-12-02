@@ -277,6 +277,15 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
   background-image: linear-gradient(135deg, transparent 46%, var(--superficie) 46%, var(--superficie) 54%, transparent 54%);
 }
 .con-error .colores { outline: 1px solid var(--error); border-radius: 10px; }
+.marca-turnos {
+  font-size: 0.68rem;
+  color: var(--acento-oscuro);
+  background: var(--acento-suave);
+  border-radius: 999px;
+  padding: 0 0.4rem;
+  white-space: nowrap;
+}
+.aviso-color { margin: 0 0 0.35rem; color: var(--aviso); background: var(--aviso-suave); border-radius: 8px; padding: 0.3rem 0.6rem; font-size: 0.9rem; }
 
 .opciones-bloque { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 .opcion {

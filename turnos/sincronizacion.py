@@ -25,6 +25,7 @@ en el calendario sigan las series ``LIBRE`` repetidas sin migrar (RF8).
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
@@ -39,7 +40,7 @@ from turnos.calendario_google import (
     nuevo_id_evento,
 )
 from turnos.config import ConfigSistema, empleadas_de_ejemplo
-from turnos.modelos import BloqueLibre, Bloqueo, EstadoTurno, EstadoVerificacion, Intervalo, MotivoVerificacion, Turno
+from turnos.modelos import BloqueLibre, Bloqueo, Empleada, EstadoTurno, EstadoVerificacion, Intervalo, MotivoVerificacion, Turno
 from turnos.repositorio import (
     ORIGEN_CALENDAR,
     BloqueoGuardado,
@@ -57,6 +58,7 @@ from turnos.titulos import (
 )
 
 TITULO_LIBRE = "LIBRE"
+CLAVE_EQUIVALENCIAS = "equivalencias_color"  # color pedido → como lo guarda Google
 MAX_ESCRITURAS_POR_PASADA = 60  # el resto queda para la pasada siguiente (cuota de la API)
 MAX_DETALLES = 15  # cuántos ejemplos mostrar de cada cosa en el resumen
 
@@ -151,7 +153,8 @@ class Sincronizador:
         self.tz = config.zona_horaria
         self.simular = simular
         self.max_escrituras = max_escrituras
-        self.empleadas = list(config.empleadas)
+        self._equivalencias = self._leer_equivalencias()
+        self.empleadas = [self._con_equivalentes(e) for e in config.empleadas]
         self._por_id = {e.id: e for e in self.empleadas}
 
     @property
@@ -217,6 +220,38 @@ class Sincronizador:
             if self.simular:
                 self.repo.conexion.rollback()
         return self._r
+
+    # ================================================================ colores
+    def _leer_equivalencias(self) -> dict[str, str]:
+        try:
+            datos = json.loads(self.repo.leer_estado(CLAVE_EQUIVALENCIAS) or "{}")
+        except ValueError:
+            return {}
+        return {str(k): str(v) for k, v in datos.items() if k and v} if isinstance(datos, dict) else {}
+
+    def _con_equivalentes(self, e: Empleada) -> Empleada:
+        """El color tal como lo guarda Google (por ejemplo, la etiqueta de un colorId clásico) también es suyo."""
+        guardado = self._equivalencias.get(e.color_id)
+        if guardado and guardado != e.color_id and guardado not in e.colores_anteriores:
+            return replace(e, colores_anteriores=(*e.colores_anteriores, guardado))
+        return e
+
+    def _mismo_color(self, actual: str | None, esperado: str | None) -> bool:
+        return (actual or None) == (esperado or None) or (
+            esperado is not None and actual is not None and self._equivalencias.get(esperado) == actual
+        )
+
+    def _aprender_color(self, pedido: str | None, devuelto: str | None) -> None:
+        """Google puede guardar un color con otro ID (un colorId clásico pasa a su etiqueta).
+
+        Se anota la equivalencia para no volver a "corregir" ese color en cada pasada.
+        """
+        if not pedido or not devuelto or pedido == devuelto or self._equivalencias.get(pedido) == devuelto:
+            return
+        self._equivalencias[pedido] = devuelto
+        self.repo.guardar_estado(CLAVE_EQUIVALENCIAS, json.dumps(self._equivalencias))
+        self.empleadas = [self._con_equivalentes(e) for e in self.empleadas]
+        self._por_id = {e.id: e for e in self.empleadas}
 
     # ================================================================ utilidades
     def _commit(self) -> None:
@@ -598,7 +633,7 @@ class Sincronizador:
                     self._crear_libre(emp.id, intervalo, puede)
                 for b in diff.conservar:
                     g = por_id[b.id]
-                    if g.titulo != TITULO_LIBRE or (g.color or None) != emp.color_id:
+                    if g.titulo != TITULO_LIBRE or not self._mismo_color(g.color, emp.color_id):
                         self._corregir_libre(g, emp.color_id, puede)
             fecha += timedelta(days=1)
         # LIBRE de empleadas que se dieron de baja en Nosotras: ya no corresponden.
@@ -645,6 +680,7 @@ class Sincronizador:
         ev = self.cliente.crear_evento(TITULO_LIBRE, intervalo.inicio, intervalo.fin, color_id=emp.color_id,
                                        evento_id=nuevo_id_evento())
         self._escrituras += 1
+        self._aprender_color(emp.color_id, ev.color)
         g = self.repo.insertar_libre(BloqueLibre(empleada_id, ev.inicio, ev.fin, evento_google_id=ev.id),
                                      ev.titulo, ev.color)
         self._libres[ev.id] = g
@@ -670,6 +706,7 @@ class Sincronizador:
         except EventoCambiadoError:
             return
         self._escrituras += 1
+        self._aprender_color(color, nuevo.color)
         self.repo.actualizar_libre(g.bloque.id, empleada_id=g.bloque.empleada_id, inicio=nuevo.inicio, fin=nuevo.fin,
                                    titulo=nuevo.titulo, color=nuevo.color)
         self._commit()
@@ -679,6 +716,8 @@ class Sincronizador:
     def _candidato_a_normalizar(self, g: TurnoGuardado, interp: ResultadoInterpretacion) -> None:
         if not interp.requiere_normalizar_calendar or not interp.titulo_normalizado:
             return
+        if interp.titulo_normalizado == (g.titulo or "").strip() and self._mismo_color(g.color, interp.color_id_esperado):
+            return  # solo cambia cómo Google nombra el color: ya está bien
         if g.turno.inicio < self._ahora or g.turno.inicio.date() < self.config.fecha_implementacion:
             return  # nunca se tocan eventos que ya empezaron (RF12)
         telefono = interp.telefono_extraido
@@ -710,6 +749,7 @@ class Sincronizador:
             except EventoCambiadoError:
                 continue
             self._escrituras += 1
+            self._aprender_color(interp.color_id_esperado, nuevo.color)
             self.repo.actualizar_turno(g.turno, nuevo.titulo, nuevo.color, g.origen)
             self._commit()
             self._r.titulos_normalizados += 1

@@ -263,12 +263,9 @@ def _partir_segmentos_titulo(titulo: str, empleadas: Sequence[Empleada]) -> list
         partes = re.split(r"\s+[-–—]\s*|\s*[-–—]\s+", limpio)
     elif re.search(r"[-–—]", limpio):
         candidatas = [p.strip() for p in re.split(r"\s*[-–—]\s*", limpio) if p.strip()]
-        # Solo partir guiones sin espacios si algún extremo corresponde a una empleada conocida
+        # Solo partir guiones sin espacios si al final hay una empleada conocida
         # (evita romper apellidos compuestos como 'Ana Pérez-Gómez')
-        if len(candidatas) >= 2 and (
-            _buscar_empleada_por_nombre(candidatas[-1], empleadas) is not None
-            or _buscar_empleada_por_nombre(candidatas[0], empleadas) is not None
-        ):
+        if len(candidatas) >= 2 and _buscar_empleada_por_nombre(candidatas[-1], empleadas) is not None:
             partes = candidatas
         else:
             partes = [limpio]
@@ -281,58 +278,34 @@ def _extraer_empleada_de_segmentos(
     segmentos: list[str],
     empleadas: Sequence[Empleada],
 ) -> tuple[Empleada | None, Empleada | None, list[str]]:
-    """Extrae la empleada del título priorizando el último segmento (formato estándar RF14).
+    """Extrae la empleada del título: va solo al final, después del último guion (formato estándar RF14).
 
-    - En 2 segmentos como 'Julieta - Sofi', prioriza el último segmento ('Sofi') como empleada
-      y conserva 'Julieta' como nombre de clienta.
-    - En 3+ segmentos como 'Ana López - Julieta - Sofi', si aparecen dos empleadas distintas
-      además del nombre de clienta, devuelve ambas para marcar conflicto.
+    - 'Julieta - Sofi': la clienta es Julieta y la empleada Sofi, aunque haya una empleada Julieta.
+    - Si al final no hay una empleada, el título no nombra a ninguna (la da el color).
+    - 'Ana López - Julieta - Sofi': otra empleada en el medio es un conflicto (va a verificación).
+    - La misma empleada repetida en el medio ('Ana - Juli - EmpleadaDos', con EmpleadaDos como su nombre
+      de antes) cuenta una sola vez. El primer segmento es siempre la clienta.
     """
     if not segmentos:
         return None, None, []
 
+    emp_final = _buscar_empleada_por_nombre(segmentos[-1], empleadas)
     if len(segmentos) == 1:
-        emp = _buscar_empleada_por_nombre(segmentos[0], empleadas)
-        if emp is not None:
-            return emp, None, []
+        return (emp_final, None, []) if emp_final is not None else (None, None, list(segmentos))
+    if emp_final is None:
         return None, None, list(segmentos)
 
-    if len(segmentos) == 2:
-        emp_ultimo = _buscar_empleada_por_nombre(segmentos[1], empleadas)
-        if emp_ultimo is not None:
-            return emp_ultimo, None, [segmentos[0]]
-        emp_primero = _buscar_empleada_por_nombre(segmentos[0], empleadas)
-        if emp_primero is not None:
-            return emp_primero, None, [segmentos[1]]
-        return None, None, list(segmentos)
-
-    # 3 o más segmentos: revisar todos los que coincidan con empleadas conocidas
-    indices_emp: list[tuple[int, Empleada]] = []
-    for idx, seg in enumerate(segmentos):
-        emp = _buscar_empleada_por_nombre(seg, empleadas)
-        if emp is not None:
-            indices_emp.append((idx, emp))
-
-    if not indices_emp:
-        return None, None, list(segmentos)
-
-    # Priorizar el último segmento que sea empleada como empleada principal del título
-    idx_principal, emp_principal = indices_emp[-1]
-    otras_distintas = [emp for _, emp in indices_emp[:-1] if emp.id != emp_principal.id]
-    # La misma empleada nombrada dos veces (por ejemplo con su nombre de antes y el de ahora) cuenta una
-    # sola vez. El primer segmento queda siempre como clienta, aunque se llame igual que una empleada.
-    repetidas = {idx for idx, emp in indices_emp if emp.id == emp_principal.id and idx > 0}
-    restantes = [seg for idx, seg in enumerate(segmentos) if idx != idx_principal and idx not in repetidas]
-
-    if otras_distintas and len(segmentos) - len(indices_emp) >= 1:
-        # Hay al menos una clienta y dos empleadas distintas nombradas en el título
-        emp_conflicto = otras_distintas[0]
-        restantes_sin_emps = [
-            seg for idx, seg in enumerate(segmentos) if idx not in {i for i, _ in indices_emp}
-        ]
-        return emp_principal, emp_conflicto, restantes_sin_emps
-
-    return emp_principal, None, restantes
+    resto = segmentos[:-1]
+    nombradas = [
+        (idx, emp) for idx, seg in enumerate(resto) if idx > 0
+        for emp in [_buscar_empleada_por_nombre(seg, empleadas)] if emp is not None
+    ]
+    otras = [emp for _, emp in nombradas if emp.id != emp_final.id]
+    if otras:
+        indices = {idx for idx, _ in nombradas}
+        return emp_final, otras[0], [seg for idx, seg in enumerate(resto) if idx not in indices]
+    repetidas = {idx for idx, _ in nombradas}
+    return emp_final, None, [seg for idx, seg in enumerate(resto) if idx not in repetidas]
 
 
 def interpretar_evento_calendar(
@@ -419,6 +392,16 @@ def interpretar_evento_calendar(
     else:
         # RF17: sin color ni empleada identificable
         motivos.append(MotivoVerificacion.SIN_COLOR)
+
+    # La empleada va solo al final. Si al final no hay ninguna pero el título empieza con el nombre de una
+    # ('Juli - Ana Ruiz'), está dado vuelta o es una clienta que se llama igual: no se adivina (RF15).
+    if (
+        emp_por_titulo is None
+        and len(segmentos) >= 2
+        and _buscar_empleada_por_nombre(segmentos[0], empleadas) is not None
+        and MotivoVerificacion.TITULO_INVALIDO not in motivos
+    ):
+        motivos.append(MotivoVerificacion.TITULO_INVALIDO)
 
     nombre_clienta: str | None = None
     servicio: str | None = None
