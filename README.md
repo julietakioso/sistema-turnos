@@ -35,8 +35,7 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
 
 > **Punto abierto (modo Producción de Google, RNF3):** para pasar la app de **Prueba** a **En producción**, Google ahora exige en la página de marca (*Branding*) una URL de página principal y una URL de política de privacidad válidas (públicas, de un dominio autorizado). En modo Prueba la sesión vence cada 7 días: sirve para el calendario de prueba, pero no para la PC del local. Opciones a decidir antes de la Etapa 7: (1) publicar con dos páginas simples en GitHub Pages desde un repositorio público aparte (el de este proyecto es privado), o (2) usar una cuenta de servicio de Google con el calendario y la hoja compartidos con ella, que no requiere iniciar sesión ni publicar la app (cambia RNF3).
 
-### En curso
-- [ ] **Etapa 3 — Base local y sincronización** (empezada el 01/12/2026):
+- [x] **Etapa 3 — Base local y sincronización (COMPLETADA, probada en la PC el 01/12/2026)**
   - [x] Base local: tablas `empleadas`, `turnos`, `bloques_libres`, `bloqueos`, `verificaciones` (con `verificacion_turnos` para agrupar turnos superpuestos) y `estado_sync` en `datos/turnos.db`. Las fechas se guardan en UTC. `turnos/repositorio.py` las lee y escribe, y copia las empleadas de `config.json` a `empleadas` (si dos empleadas intercambian colores no hay choque, y la que sale de la config libera el suyo). Se agregó el motivo `turnos_superpuestos`.
   - [x] Motor de sincronización (`turnos/sincronizacion.py`): en cada pasada lee los eventos desde ahora hasta `semanas_libre_adelante` semanas, los compara con la base y:
     - detecta turno nuevo o duplicado, `LIBRE` ocupado (mismo evento, pasa a turno), turno modificado (horario, clienta, empleada o color) y cancelaciones (borrado o vuelta a `LIBRE`/`Turno libre`, el turno queda `cancelado` y suelta el evento);
@@ -61,7 +60,14 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     4. al final corre la sincronización para crear los `LIBRE` sueltos.
     - Muestra el plan y pide confirmación; no migra en `modo_solo_lectura` ni con la sincronización andando. Se puede volver a correr sin duplicar nada: las copias tienen un ID fijo. Las series `LIBRE` sin color de ninguna empleada no se tocan.
     - Pruebas: 12 nuevas (281 en total). El Calendar falso de las pruebas ahora corta y borra series como Google.
-  - [ ] Probarlo en la PC con el calendario de prueba. Ver [Probar la Etapa 3](#probar-la-etapa-3-en-la-pc).
+  - [x] Probada en la PC con el calendario de prueba (ver [Probar la Etapa 3](#probar-la-etapa-3-en-la-pc)):
+    - [x] empleadas cargadas desde Nosotras, `--simular` y `migrar-libres`;
+    - [x] `LIBRE` ocupado desde el celular: queda como turno y el título se completa con la empleada;
+    - [x] bloqueo encima de un turno: el turno no se borra y pasa a verificación; al borrar el bloqueo, el pendiente se cierra solo;
+    - [x] turno borrado en el Calendar: se cancela y el `LIBRE` vuelve;
+    - [x] clienta cargada después en Clientas: el turno se vincula, el título se completa y el pendiente se cierra.
+
+### En curso
 - [ ] **Etapa 4 — Pantalla web:** la pestaña **Clientas** ya funciona (01/12/2026). Ver [Pantalla web](#pantalla-web-clientas).
   - `turnos/base_datos.py`: base local SQLite en modo WAL (`datos/turnos.db`, ignorada por Git) con la tabla `clientas`.
   - `turnos/clientas.py`: alta, edición y búsqueda (sin tildes ni mayúsculas, nombre y apellido en cualquier orden o al menos 3 dígitos del teléfono), teléfono validado con `phonenumbers` y único entre clientas, aviso de homónimas y limpieza de nombres (espacios de más; si vienen todo en minúscula o en mayúscula, se capitalizan).
@@ -80,7 +86,6 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
   - Falta de la Etapa 4: Agenda, Recordatorios, los bloqueos de Nosotras y el panel de verificación.
 
 ### Pendiente de implementar
-- [ ] **Etapa 3:** Base local **SQLite** (modo WAL) + proceso único de sincronización rápida cada **15 segundos** (configurable, con backoff ante errores de red/cuota e inmediata tras cada cambio local) + detección de turnos superpuestos cargados desde el celular (van a verificación como un solo pendiente) + prueba de migración única de series `LIBRE` repetidas (independizando primero turnos futuros sobreescritos antes de cortar la serie).
 - [ ] **Etapa 4 (resto):** Agenda, Recordatorios, bloqueos en Nosotras y verificaciones en la pantalla web (respetando el diseño validado abajo).
 - [ ] **Etapa 5:** Importación histórica automática de clientas en el primer arranque y actualización a demanda en un solo sentido (`Sistema → Google Sheets`).
 - [ ] **Etapa 6:** Recordatorios por WhatsApp del día siguiente (un mensaje por clienta y día con el horario del 1° turno, aviso si falta teléfono, reseteo al reprogramar o cambiar de clienta).
