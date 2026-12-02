@@ -95,7 +95,14 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - La fecha se elige en un calendario del mes con ◀ ▶ (el del navegador no abría en Firefox).
     - `python -m turnos.web` no arranca si ya hay otro sistema abierto en el mismo puerto (en Windows respondía el viejo).
     - Pruebas: 10 nuevas (395 en total).
-  - Falta de la Etapa 4: los botones del panel de verificación, Recordatorios y los bloqueos de Nosotras.
+  - [x] **Agenda**, ajustes después de probarla y primeros botones de Verificación (02/12/2026):
+    - **Último turno del día (18:30, se cambia en Nosotras):** más tarde es sobreturno. No se ofrecen horarios ni tiempo libre que empiecen después, la sincronización no crea `LIBRE` que arranquen después y, si se agenda igual, avisa «Es sobreturno» y pide confirmar. En Dos juntos solo cuenta el 1° turno (cuando llega la clienta). El horario de cada empleada puede terminar más tarde (19:30), por si el último turno se alarga.
+    - Modos **Simple** y **Dos juntos**. La empleada, la duración y el horario elegidos se mantienen al cambiar de día, de empleada, de duración o de modo; si ese horario no está libre, lo avisa y se puede usar igual. Tocar un `LIBRE` en Dos juntos lo pone como 1° turno.
+    - La vista del día tiene un alto fijo: sin zoom entra el día entero y con − + (o dos dedos en el celular, o Ctrl + rueda) se acerca y se recorre para arriba y abajo. El zoom queda guardado en el navegador.
+    - **Verificación (RF16):** en «clienta que no está en la lista», «nombre compuesto» y «el teléfono es de otra clienta» se puede **Agregar clienta** (nombre, apellido y teléfono precargados del título), elegir **Es otra clienta** (sugeridas y buscador) o **Ignorar** el evento (no ocupa horario ni lleva recordatorio). Al elegir la clienta, el título del Calendar queda con su nombre; antes se vuelve a leer el evento y, si cambió, no se toca. Los turnos que ya empezaron solo se vinculan en la base (RF12). Al terminar, la Agenda vuelve al mismo día con lo que estaba elegido.
+    - Si falta iniciar sesión con Google o no hay conexión, la Agenda lo avisa en vez de dar error.
+    - Pruebas: 26 nuevas (421 en total).
+  - Falta de la Etapa 4: el resto de los botones de Verificación (empleada en conflicto, sin color, superpuestos, bloqueos, empleada de baja y «Cambiar turno»), Recordatorios y los bloqueos de Nosotras.
 
 ### Pendiente de implementar
 - [ ] **Etapa 4 (resto):** Agenda, Recordatorios, bloqueos en Nosotras y verificaciones en la pantalla web (respetando el diseño validado abajo).
@@ -113,16 +120,16 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
 - **Panel lateral derecho siempre visible (aprox. 1/3):** muestra todos los pendientes de verificación con su `motivo`. En `Nombre compuesto`, permite editar la sugerencia de Nombre/Apellido **o elegir otra clienta existente**.
 - **Formulario de agendar:**
   - Fila 1: **Fecha** (con calendario custom cuyas flechas de mes son izquierda/derecha `◀`/`▶`) y al lado **Clienta** (autocompletado con el teléfono de cada sugerencia; **se limpia automáticamente al agendar un turno**). La última sugerencia es siempre **`+ Nueva clienta: <lo escrito>`**, que abre un alta rápida (nombre, apellido y teléfono opcional) sin perder lo elegido; **`Guardar y usar`** la deja seleccionada en el turno (RF1).
-  - Fila 2: debajo de la fecha, **Empleada** (o **1° Empleada** en modo `2 empleadas`). Los desplegables de empleada muestran solo nombre y **horario disponible de ese día** (sin aclarar si su bloque habitual es 1h o 1h30; eso queda interno para los sugeridos óptimos y `LIBRE`).
-  - Modos: `Turno simple` | `2 empleadas` (solo nombres con horario del día + duración separada de cada turno, sin especificar servicio; cada opción combinada muestra únicamente **inicio del 1° turno e inicio del 2° turno**, y el botón de agendar muestra el rango **desde–hasta del servicio completo**) | `Sobreturno`.
+  - Fila 2: debajo de la fecha, **Empleada** (o **1° Empleada** en modo `Dos juntos`). Los desplegables de empleada muestran solo nombre y **horario disponible de ese día** (sin aclarar si su bloque habitual es 1h o 1h30; eso queda interno para los sugeridos óptimos y `LIBRE`).
+  - Modos: `Simple` | `Dos juntos` (solo nombres con horario del día + duración separada de cada turno, sin especificar servicio; cada opción combinada muestra únicamente **inicio del 1° turno e inicio del 2° turno**, y el botón de agendar muestra el rango **desde–hasta del servicio completo**) | `Sobreturno`.
   - Junto a los horarios sugeridos/otros del turno simple hay una opción directa **`Fuera de horario`** para agendar a una empleada antes o después de su horario habitual (o en un día no habitual) con aviso y confirmación usando `verificar_choque_empleada` + `verificar_fuera_de_franja`.
   - Duraciones: `15m`, `30m`, `45m`, `1h`, `1h15`, `1h30`, `1h45`, `2h`.
   - Sugeridos óptimos + **Otros horarios disponibles (c/15m)** para limitaciones de la clienta.
 - **Vista del día (pensada para 5 a 7 empleadas):**
   - Timeline único **estilo Google Calendar** (09:00–19:30, ampliándose automáticamente si hay sobreturnos), respetando los **colores de Google Calendar tanto en turnos ocupados como en `LIBRE`**.
   - Construir los espacios libres desde `calcular_tramos_libres_dia()` diferenciando: bloques `LIBRE` habituales (`calcular_bloques_libre_dia`), restos libres agendables de 45m–1h (sin etiqueta de hueco corto) y huecos cortos de 15m–30m (`obtener_huecos_cortos`), para que ningún tramo libre quede invisible.
-  - Filtros rápidos por empleada, controles de **zoom** (`Compacto`/`Normal`/`Amplio`) y botón **Ampliar** a ancho completo.
-  - **Tocar un `LIBRE`** precarga arriba la empleada y el horario (editable antes de agendar); **tocar un turno** lo remarca en el calendario y permite cargar la clienta o borrarlo con confirmación previa. **Al seleccionar cualquier horario arriba** (turno simple, otros horarios, fuera de horario, sobreturno o 2 empleadas), el calendario **muestra y remarca en vivo el bloque donde caería ese turno** y hace scroll automático hasta él.
+  - Filtros rápidos por empleada, **zoom** con − + (y dos dedos en el celular) dentro de una vista de alto fijo que se recorre para arriba y abajo, y botón **Ampliar** a ancho completo.
+  - **Tocar un `LIBRE`** precarga arriba la empleada y el horario (editable antes de agendar); **tocar un turno** lo remarca en el calendario y permite cargar la clienta o borrarlo con confirmación previa. **Al seleccionar cualquier horario arriba** (turno simple, otros horarios, fuera de horario, sobreturno o dos juntos), el calendario **muestra y remarca en vivo el bloque donde caería ese turno** y hace scroll automático hasta él.
 - **Lista de clientas:** ordenada **alfabéticamente** (sin distinguir mayúsculas ni tildes), con buscador por nombre, apellido o teléfono, y teléfonos en formato visual estándar (`+54 9 11 2233-4455` vía `formatear_telefono_visual`).
 
 ---
@@ -170,13 +177,21 @@ Es la pantalla principal (`python -m turnos.web`, pestaña **Agenda**).
 1. **Fecha:** ◀ ▶ para cambiar de día, o tocar la fecha para abrir el calendario del mes (con ◀ ▶ para cambiar de mes).
 2. **Clienta:** escribir nombre, apellido o parte del teléfono y elegirla de la lista. Si no está, la última opción es «+ Nueva clienta»: se carga ahí mismo y queda elegida. El servicio es opcional y va en el título («Ana Ruiz - Uñas - Juli»).
 3. **Empleada y duración:** al lado de cada una se ve su horario de ese día; al elegirla se marca su duración habitual (se puede cambiar).
-4. **Horario:** los sugeridos van pegados al inicio o al turno anterior. «Otros horarios» muestra todos cada 15 min. «Fuera de horario» y «Sobreturno» permiten escribir la hora; al agendar, el sistema avisa (fuera de su horario, cuántos minutos se pisa con otro turno, un bloqueo o la clienta con otro turno a la vez) y hay que tocar «Agendar igual».
+4. **Horario:** los sugeridos van pegados al inicio o al turno anterior. «Otros horarios» muestra todos cada 15 min. Ninguno empieza después del último turno del día (18:30, se cambia en Nosotras). «Fuera de horario» y «Sobreturno» permiten escribir la hora; al agendar, el sistema avisa (sobreturno, fuera de su horario, cuántos minutos se pisa con otro turno, un bloqueo o la clienta con otro turno a la vez) y hay que tocar «Agendar igual».
 5. **Agendar:** el turno aparece en el Calendar con su título y el color de la empleada, y los `LIBRE` de ese rato se acomodan solos. En la vista del día queda remarcado.
-6. **2 empleadas:** en «Turno con», elegir «2 empleadas», cada una con la duración de su turno. Cada opción muestra el inicio del 1° y del 2° turno («15:00 → 16:00»); la 2° empleada arranca cuando termina la 1°.
+6. **Dos juntos:** dos turnos seguidos de la misma clienta. Se elige cada empleada con la duración de su turno. Cada opción muestra el inicio del 1° y del 2° turno («15:00 → 16:00»); la 2° empleada arranca cuando termina la 1°.
+
+Lo elegido (clienta, servicio, empleada, duración y horario) se mantiene al cambiar de día, de empleada, de duración o entre Simple y Dos juntos. Si el horario no está libre ese día, se avisa y se puede usar igual.
 
 En la vista del día:
-- Tocar un `LIBRE` (o un tiempo libre o un hueco corto) precarga arriba la empleada y el horario.
-- Tocar un turno muestra su detalle y el botón para cancelarlo (pide confirmación; en un turno con 2 empleadas se elige si se cancela uno o los dos). Se borra del Calendar y el `LIBRE` vuelve.
+- Tocar un `LIBRE` (o un tiempo libre o un hueco corto) precarga arriba la empleada y el horario. En Dos juntos es el 1° turno; la 2° empleada se elige aparte.
+- Tocar un turno muestra su detalle y el botón para cancelarlo (pide confirmación; en un turno de dos juntos se elige si se cancela uno o los dos). Se borra del Calendar y el `LIBRE` vuelve.
+- Tiene siempre el mismo alto: sin zoom entra el día entero. Con − + (o con dos dedos en el celular, o Ctrl + rueda en la compu) se acerca y se recorre para arriba y para abajo.
+
+En el panel de **Verificación**, los pendientes de la clienta del turno («clienta que no está en la lista», «nombre compuesto», «el teléfono es de otra clienta») tienen tres botones:
+- **Agregar clienta:** nombre, apellido y teléfono vienen del título y se pueden corregir. Se crea la clienta y el turno queda a su nombre, también en el título del Calendar.
+- **Es otra clienta:** sugiere las parecidas y tiene un buscador. Si el turno traía un teléfono y la clienta no tenía, se le guarda.
+- **Ignorar:** para lo que no es un turno de una clienta (por ejemplo, una nota). Deja de ocupar el horario y no lleva recordatorio; en el Calendar queda como está.
 
 En modo solo lectura la agenda se puede ver, pero no agendar.
 
@@ -192,6 +207,7 @@ En la pantalla, pestaña **Nosotras**: `+ Nueva empleada`, `Editar` o `Borrar`. 
 - **Borrar:** pide confirmación y muestra sus turnos desde hoy. Ningún turno se borra: quedan para pasarlos a otra empleada (panel de verificación). Sus `LIBRE` futuros se borran del Calendar y su color queda libre.
 - **Cambio de nombre:** el nombre de antes se sigue reconociendo en los títulos, y la sincronización lo cambia por el nuevo en sus turnos de acá en adelante. También arregla los títulos que quedaron con los dos nombres («Ana Ruiz - Juli - EmpleadaDos» → «Ana Ruiz - Juli»).
 - **Empleadas de ejemplo:** mientras sigan las de `config.example.json` (EmpleadaUno, EmpleadaDos, EmpleadaTres), la sincronización registra los turnos pero no crea ni borra `LIBRE` ni cambia títulos, y `migrar-libres` no corre. Nosotras lo avisa arriba.
+- **Último turno del día** (abajo de todo): la hora más tarde en que empieza un turno, 18:30 si no se cambia. Más tarde es sobreturno: no se ofrece y, si se agenda igual, pide confirmar. Se guarda en `config.json` como `"ultimo_turno"`.
 - En `"modo_solo_lectura": true`, los cambios se guardan pero los `LIBRE` del Calendar se actualizan recién al desactivarlo.
 
 ---

@@ -17,6 +17,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from itertools import zip_longest
 from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
 
 from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
 
@@ -28,6 +29,7 @@ from turnos.agendar import (
     agendar_turnos_seguidos,
     armar_dia,
     cancelar_turno,
+    cliente_de,
     franjas_del_dia,
     opciones_de_horario,
     opciones_seguidas,
@@ -57,6 +59,7 @@ from turnos.empleadas import (
     colores_de_sus_turnos,
     colores_disponibles,
     guardar_empleada,
+    guardar_ultimo_turno,
     nombre_de_color,
     resumen_horario,
     texto_hora,
@@ -73,6 +76,14 @@ from turnos.telefonos import (
     separar_telefono_para_formulario,
 )
 from turnos.titulos import normalizar_texto_busqueda
+from turnos.verificacion import (
+    ClientaDelPendiente,
+    NoSePuedeResolver,
+    agregar_clienta,
+    clienta_del_pendiente,
+    ignorar_turno,
+    vincular_clienta,
+)
 
 PESTANAS: tuple[tuple[str, str], ...] = (
     ("agenda", "Agenda"),
@@ -85,6 +96,9 @@ COLOR_DESCONOCIDO = "#b4b0bf"
 _COLOR_HEX = re.compile(r"^#[0-9a-fA-F]{3,8}$")
 _DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 NOMBRE_ARCHIVO_CLAVE = ".clave_sesion"
+# Lo elegido en el formulario de la Agenda: se conserva al cambiar de día (y al volver de un pendiente).
+CLAVES_SELECCION = ("clienta_id", "clienta_nombre", "servicio", "modo", "empleada", "dur", "inicio", "manual",
+                    "a", "da", "b", "db", "inicio_a")
 
 
 def _clave_de_sesion(carpeta: Path) -> str:
@@ -169,6 +183,26 @@ def _fecha_larga(fecha: date, hoy: date) -> str:
 
 def _cuando(inicio: datetime, fin: datetime) -> str:
     return f"{_DIAS_SEMANA[inicio.weekday()]} {inicio.day}/{inicio.month} {texto_hora(inicio.time())}–{texto_hora(fin.time())}"
+
+
+def _seleccion(args) -> dict[str, str]:  # noqa: ANN001
+    return {k: str(args.get(k))[:80] for k in CLAVES_SELECCION if args.get(k)}
+
+
+def _tel(telefono: str | None) -> str:
+    return (formatear_telefono_visual(telefono) or "") if telefono else ""
+
+
+def _opciones_de_clienta(c: ClientaDelPendiente | None) -> dict | None:
+    """Lo que muestra el panel para elegir o agregar la clienta de un turno (RF16)."""
+    if c is None:
+        return None
+    return {
+        "nombre": c.nombre, "apellido": c.apellido, "telefono": c.telefono, "pais": c.pais,
+        "telefono_titulo": _tel(c.telefono_titulo),
+        "sugeridas": [{"id": s.id, "nombre": s.nombre_completo, "telefono": _tel(s.telefono)} for s in c.sugeridas],
+        "duena": {"id": c.duena_telefono.id, "nombre": c.duena_telefono.nombre_completo} if c.duena_telefono else None,
+    }
 
 
 def crear_app(
@@ -347,7 +381,7 @@ def crear_app(
             return ahora().date()
 
     def mostrar_agenda(fecha: date, *, seleccion: dict | None = None, avisos: list[str] | None = None,
-                       resaltar: set[int] | None = None):  # noqa: ANN202
+                       resaltar: set[int] | None = None, error_verif: dict | None = None):  # noqa: ANN202
         cfg = config_vigente()
         repo = repositorio()
         fondos = fondos_de_color()
@@ -381,6 +415,9 @@ def crear_app(
             except KeyError:
                 turno = None
             pendientes.append({
+                "id": v.id,
+                "clave": v.motivo.value,
+                "clienta": _opciones_de_clienta(clienta_del_pendiente(repo, cfg, v)) if turno else None,
                 "motivo": MOTIVOS_TEXTO.get(v.motivo, v.motivo.value),
                 "titulo": v.titulo_original or "Turno",
                 "cuando": _cuando(turno.inicio, turno.fin) if turno else "",
@@ -427,13 +464,15 @@ def crear_app(
             avisos=avisos or [],
             solo_lectura=cfg.modo_solo_lectura,
             turnos_info=turnos_info,
+            ultimo_turno=texto_hora(cfg.ultimo_turno),
+            error_verif=error_verif,
         )
 
     @app.get("/agenda")
     def agenda():  # noqa: ANN202
-        seleccion = {k: request.args.get(k) for k in ("clienta_id", "empleada", "dur") if request.args.get(k)}
         resaltar = {int(x) for x in request.args.get("resaltar", "").split(",") if x.strip().isdigit()}
-        return mostrar_agenda(fecha_pedida(request.args.get("fecha")), seleccion=seleccion, resaltar=resaltar)
+        return mostrar_agenda(fecha_pedida(request.args.get("fecha")), seleccion=_seleccion(request.args),
+                              resaltar=resaltar)
 
     @app.get("/agenda/horarios")
     def agenda_horarios():  # noqa: ANN202
@@ -461,7 +500,7 @@ def crear_app(
     def agenda_cancelar(turno_id: int):  # noqa: ANN202
         fecha = fecha_pedida(request.form.get("fecha"))
         try:
-            cancelados = cancelar_turno(repositorio(), fabrica_cliente() if fabrica_cliente else None, turno_id=turno_id,
+            cancelados = cancelar_turno(repositorio(), cliente_google(), turno_id=turno_id,
                                         ahora=ahora(), con_grupo=request.form.get("grupo") == "1")
         except NoSePuedeAgendar as exc:
             flash(str(exc), "error")
@@ -479,7 +518,7 @@ def crear_app(
         if hora is None:
             raise NoSePuedeAgendar("Elegí un horario.")
         return agendar_turnos_seguidos(
-            repositorio(), fabrica_cliente() if fabrica_cliente else None, cfg,
+            repositorio(), cliente_google(), cfg,
             clienta_id=int(f["clienta_id"]), empleada_a=int(f.get("a") or 0), duracion_a=int(f.get("da") or 0),
             empleada_b=int(f.get("b") or 0), duracion_b=int(f.get("db") or 0),
             inicio_a=datetime.combine(fecha, hora, tzinfo=cfg.zona_horaria), ahora=ahora(),
@@ -517,7 +556,7 @@ def crear_app(
                 raise NoSePuedeAgendar("Elegí una clienta de la lista o agregala como nueva.")
             cfg = config_vigente()
             guardado = agendar_turno(
-                repositorio(), fabrica_cliente() if fabrica_cliente else None, cfg,
+                repositorio(), cliente_google(), cfg,
                 clienta_id=int(f["clienta_id"]), empleada_id=int(f.get("empleada") or 0),
                 inicio=datetime.combine(fecha, hora, tzinfo=cfg.zona_horaria),
                 duracion_min=int(f.get("dur") or 0), ahora=ahora(), confirmado=f.get("confirmar") == "1",
@@ -534,6 +573,69 @@ def crear_app(
               f"{_fecha_larga(fecha, ahora().date()).lower()} de {texto_hora(t.inicio.time())} a {texto_hora(t.fin.time())}.",
               "exito")
         return redirect(url_for("agenda", fecha=fecha.isoformat(), resaltar=t.id, _anchor="vista-dia"))
+
+    # ================================================================ Verificación (RF16)
+    def volver_a_la_agenda() -> str:
+        """Vuelve a la Agenda como estaba (fecha y lo elegido en el formulario), en el panel."""
+        destino = request.form.get("volver") or ""
+        if _es_ruta_interna(destino) and urlsplit(destino).path == url_for("agenda"):
+            return destino
+        return url_for("agenda", _anchor="panel-verif")
+
+    def cliente_google() -> ClienteCalendar | None:
+        return cliente_de(fabrica_cliente)
+
+    def _que_turno(g) -> str:  # noqa: ANN001
+        return f"turno del {_cuando(g.turno.inicio, g.turno.fin)}"
+
+    def _extras(r) -> str:  # noqa: ANN001
+        texto = f" En el Calendar ahora dice «{r.turno.titulo}»." if r.titulo_cambiado else ""
+        return texto + (" Se guardó el teléfono del turno en su ficha." if r.telefono_guardado else "")
+
+    @app.post("/verificacion/<int:verificacion_id>/clienta")
+    def verificacion_clienta(verificacion_id: int):  # noqa: ANN202
+        try:
+            r = vincular_clienta(repositorio(), cliente_google(), config_vigente(), verificacion_id=verificacion_id,
+                                 clienta_id=request.form.get("clienta_id", type=int) or 0, ahora=ahora())
+        except NoSePuedeResolver as exc:
+            flash(str(exc), "verif-error")
+            return redirect(volver_a_la_agenda())
+        flash(f"Listo: el {_que_turno(r.turno)} quedó a nombre de {r.clienta.nombre_completo}.{_extras(r)}", "verif-exito")
+        return redirect(volver_a_la_agenda())
+
+    @app.post("/verificacion/<int:verificacion_id>/clienta-nueva")
+    def verificacion_clienta_nueva(verificacion_id: int):  # noqa: ANN202
+        f = request.form
+        datos = {"nombre": f.get("nombre", ""), "apellido": f.get("apellido", ""), "telefono": f.get("telefono", "")}
+        pais = f.get("pais", "AR") if f.get("pais", "AR") in PREFIJOS else "AR"
+        try:
+            r = agregar_clienta(repositorio(), cliente_google(), config_vigente(), verificacion_id=verificacion_id,
+                                pais=pais, ahora=ahora(), **datos)
+        except DatosClientaInvalidosError as exc:
+            # La Agenda como estaba, con el formulario abierto, lo escrito y qué corregir.
+            destino = urlsplit(volver_a_la_agenda())
+            args = dict(parse_qsl(destino.query))
+            duplicada = exc.clienta_con_mismo_telefono
+            error = {"id": verificacion_id, "datos": {**datos, "pais": pais}, "errores": exc.errores,
+                     "duplicada": {"id": duplicada.id, "nombre": duplicada.nombre_completo} if duplicada else None}
+            return mostrar_agenda(fecha_pedida(args.get("fecha")), seleccion=_seleccion(args), error_verif=error), 422
+        except NoSePuedeResolver as exc:
+            flash(str(exc), "verif-error")
+            return redirect(volver_a_la_agenda())
+        flash(f"Se agregó a {r.clienta.nombre_completo} y el {_que_turno(r.turno)} quedó a su nombre.{_extras(r)}",
+              "verif-exito")
+        return redirect(volver_a_la_agenda())
+
+    @app.post("/verificacion/<int:verificacion_id>/ignorar")
+    def verificacion_ignorar(verificacion_id: int):  # noqa: ANN202
+        try:
+            g = ignorar_turno(repositorio(), verificacion_id=verificacion_id, ahora=ahora())
+        except NoSePuedeResolver as exc:
+            flash(str(exc), "verif-error")
+            return redirect(volver_a_la_agenda())
+        flash(f"Listo: «{g.titulo}» ({_cuando(g.turno.inicio, g.turno.fin)}) quedó ignorado: ya no ocupa el horario.",
+              "verif-exito")
+        return redirect(volver_a_la_agenda())
 
     @app.post("/clientas/rapida")
     def clienta_rapida():  # noqa: ANN202
@@ -599,7 +701,20 @@ def crear_app(
             })
         return render_template("nosotras.html", pestana_activa="nosotras", empleadas=empleadas,
                                resaltar=request.args.get("resaltar", type=int),
-                               de_ejemplo=empleadas_de_ejemplo(cfg.empleadas))
+                               de_ejemplo=empleadas_de_ejemplo(cfg.empleadas),
+                               ultimo_turno=texto_hora(cfg.ultimo_turno))
+
+    @app.post("/nosotras/ultimo-turno")
+    def ultimo_turno():  # noqa: ANN202
+        cfg = config_actual()
+        try:
+            hora = guardar_ultimo_turno(ruta_config, request.form.get("ultimo_turno"))
+        except DatosEmpleadaInvalidosError as exc:
+            flash(exc.errores.get("ultimo_turno", "No se pudo guardar."), "error")
+            return redirect(url_for("lista_empleadas", _anchor="ultimo-turno"))
+        flash(f"Listo: el último turno del día es a las {texto_hora(hora)}. Más tarde es sobreturno.", "exito")
+        avisar_y_sincronizar(cfg)  # los LIBRE se acomodan a la hora nueva
+        return redirect(url_for("lista_empleadas", _anchor="ultimo-turno"))
 
     def formulario_empleada(empleada_id: int | None):  # noqa: ANN202
         if empleada_id is None:

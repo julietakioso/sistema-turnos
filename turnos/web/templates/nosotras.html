@@ -34,4 +34,17 @@
   </li>
   {% endfor %}
 </ul>
+
+<form class="tarjeta ultimo-turno" id="ultimo-turno" method="post" action="{{ url_for('ultimo_turno') }}">
+  <input type="hidden" name="csrf" value="{{ token_csrf }}">
+  <div>
+    <h2>Último turno del día</h2>
+    <p class="texto-suave">El turno más tarde empieza a esta hora. Después es <strong>sobreturno</strong>: no se ofrece y, si se agenda igual, pide confirmar. El horario de cada una puede terminar más tarde, por si el último turno se alarga.</p>
+  </div>
+  <div class="ultimo-turno-campo">
+    <label for="ultimo_turno">Hasta las</label>
+    <input id="ultimo_turno" name="ultimo_turno" class="hora-turno" value="{{ ultimo_turno }}" inputmode="decimal" maxlength="5" autocomplete="off" required>
+    <button type="submit" class="boton-secundario">Guardar</button>
+  </div>
+</form>
 {% endblock %}

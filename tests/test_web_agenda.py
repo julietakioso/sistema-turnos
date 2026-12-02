@@ -192,3 +192,95 @@ def test_calendario_del_mes_y_detalle_de_turnos(entorno):
     texto = _texto(entorno["navegador"].get("/agenda"))
     assert 'id="mini-cal"' in texto and 'id="abrir-cal"' in texto and 'id="detalle-turno"' in texto
     assert 'data-modo="dos"' in texto
+
+
+def test_simple_y_dos_juntos_y_zoom_con_botones(entorno):
+    texto = _texto(entorno["navegador"].get("/agenda"))
+    assert ">Simple</button>" in texto and ">Dos juntos</button>" in texto and "2 empleadas" not in texto
+    assert 'id="dia-scroll"' in texto and 'id="zoom-mas"' in texto and "Compacto" not in texto
+    assert '"ultimo_turno": "18:30"' in texto
+
+
+def test_al_cambiar_de_dia_se_conserva_lo_elegido(entorno):
+    url = (f"/agenda?fecha={FECHA.isoformat()}&clienta_id={entorno['ana'].id}&servicio=U%C3%B1as&empleada=1&dur=60"
+           "&inicio=15:00&manual=1&otra=nada")
+    texto = _texto(entorno["navegador"].get(url))
+    datos = json.loads(texto.split('<script id="datos-agenda" type="application/json">')[1].split("</script>")[0])
+    assert datos["seleccion"] == {"clienta_id": str(entorno["ana"].id), "servicio": "Uñas", "empleada": "1",
+                                  "dur": "60", "inicio": "15:00", "manual": "1"}
+    assert 'value="Uñas"' in texto
+    texto = _texto(entorno["navegador"].get(f"/agenda?fecha={FECHA.isoformat()}&modo=dos&a=1&da=60&b=2&db=90&inicio_a=13:00"))
+    assert '"modo": "dos"' in texto and '"inicio_a": "13:00"' in texto
+
+
+# --- Panel de Verificación: agregar la clienta, elegir otra o ignorar (RF16) ----------------
+
+
+def _pendiente(entorno, titulo: str = "Bea Sosa - Lara"):
+    from turnos.modelos import MotivoVerificacion, Turno
+    repo = entorno["repo"]
+    repo.sincronizar_empleadas(cargar_config(entorno["ruta"]).empleadas)
+    inicio = datetime.combine(FECHA, datetime.min.time(), tzinfo=TZ).replace(hour=12)
+    fin = inicio + timedelta(hours=1)
+    evento = entorno["servicio"].agregar_evento(summary=titulo, colorId="4", start={"dateTime": inicio.isoformat()},
+                                                end={"dateTime": fin.isoformat()})
+    g = repo.insertar_turno(Turno(inicio, fin, empleada_id=1, evento_google_id=evento["id"]), titulo, "4", "calendar")
+    v = repo.crear_verificacion(MotivoVerificacion.NOMBRE_DESCONOCIDO, inicio, turno_ids=[g.turno.id],
+                                titulo_original=titulo)
+    repo.commit()
+    return v, evento["id"]
+
+
+def _volver() -> str:
+    return f"/agenda?fecha={FECHA.isoformat()}&empleada=1&dur=60&inicio=10:00#vista-dia"
+
+
+def test_el_panel_ofrece_agregar_elegir_o_ignorar(entorno):
+    v, _ = _pendiente(entorno)
+    texto = _texto(entorno["navegador"].get("/agenda"))
+    assert "Agregar clienta" in texto and "Es otra clienta" in texto and "Ignorar" in texto
+    assert f'action="/verificacion/{v.id}/clienta-nueva"' in texto
+    assert 'name="nombre" value="Bea"' in texto and 'name="apellido" value="Sosa"' in texto
+
+
+def test_agregar_la_clienta_desde_el_panel(entorno):
+    v, evento = _pendiente(entorno)
+    navegador = entorno["navegador"]
+    respuesta = navegador.post(f"/verificacion/{v.id}/clienta-nueva", data={
+        "nombre": "beatriz", "apellido": "sosa", "telefono": "11 5566 7788", "pais": "AR", "volver": _volver(),
+        "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302 and respuesta.headers["Location"] == _volver()
+    assert entorno["servicio"].eventos[evento]["summary"] == "Beatriz Sosa - Lara"
+    texto = _texto(navegador.get(respuesta.headers["Location"]))
+    assert "Se agregó a Beatriz Sosa y el turno del" in texto and "Nada para revisar." in texto
+    assert '"inicio": "10:00"' in texto  # volvió con lo que estaba elegido arriba
+
+
+def test_con_errores_vuelve_con_lo_escrito(entorno):
+    v, _ = _pendiente(entorno)
+    navegador = entorno["navegador"]
+    respuesta = navegador.post(f"/verificacion/{v.id}/clienta-nueva", data={
+        "nombre": "Bea", "apellido": "", "telefono": "1122334455", "volver": _volver(), "csrf": _csrf(navegador)})
+    texto = _texto(respuesta)
+    assert respuesta.status_code == 422
+    assert "Falta el apellido." in texto and "Ese teléfono ya es de Ana Ruiz." in texto
+    assert 'value="1122334455"' in texto and "Es Ana Ruiz: vincular el turno a ella" in texto
+    assert '"empleada": "1"' in texto  # lo elegido en la Agenda sigue
+    assert len(entorno["repo"].clientas()) == 1
+
+
+def test_elegir_otra_clienta_e_ignorar_desde_el_panel(entorno):
+    v, evento = _pendiente(entorno, "Anita R - Lara")
+    navegador = entorno["navegador"]
+    respuesta = navegador.post(f"/verificacion/{v.id}/clienta", data={
+        "clienta_id": str(entorno["ana"].id), "volver": "https://otra-pagina.com/", "csrf": _csrf(navegador)})
+    assert respuesta.headers["Location"] == "/agenda#panel-verif"  # solo vuelve a la Agenda
+    assert entorno["servicio"].eventos[evento]["summary"] == "Ana Ruiz - Lara"
+    assert "quedó a nombre de Ana Ruiz" in _texto(navegador.get("/agenda"))
+
+    otro, _ = _pendiente(entorno, "Comprar algodón - Lara")
+    navegador.post(f"/verificacion/{otro.id}/ignorar", data={"volver": _volver(), "csrf": _csrf(navegador)})
+    texto = _texto(navegador.get(_volver()))
+    assert "quedó ignorado" in texto and "Nada para revisar." in texto
+    respuesta = navegador.post(f"/verificacion/{otro.id}/ignorar", data={"volver": _volver(), "csrf": _csrf(navegador)})
+    assert "ya se resolvió" in _texto(navegador.get(respuesta.headers["Location"]))

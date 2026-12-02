@@ -278,3 +278,19 @@ def test_muestra_el_color_que_usan_sus_turnos_del_calendar(navegador, tmp_path):
     _formulario(navegador, "/nosotras/2/editar", nombre="Nati", color="6", bloque="60", dias={0: [("09:00", "13:00")]})
     assert "Es el color de sus turnos del Calendar" in _texto(navegador.get("/nosotras/2/editar"))
     assert "revisá su color" not in _texto(navegador.get("/nosotras"))
+
+
+# --- Último turno del día ------------------------------------------------------------------
+
+
+def test_ultimo_turno_se_ve_y_se_cambia(navegador, ruta_config, tmp_path):
+    texto = _texto(navegador.get("/nosotras"))
+    assert "Último turno del día" in texto and 'value="18:30"' in texto
+    respuesta = navegador.post("/nosotras/ultimo-turno", data={"ultimo_turno": "1800", "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302 and respuesta.headers["Location"].endswith("/nosotras#ultimo-turno")
+    assert cargar_config(ruta_config).ultimo_turno == time(18, 0)
+    assert "el último turno del día es a las 18:00" in _texto(navegador.get("/nosotras"))
+    assert _repo(tmp_path).leer_estado(CLAVE_PEDIDO)  # los LIBRE se acomodan enseguida
+    navegador.post("/nosotras/ultimo-turno", data={"ultimo_turno": "tarde", "csrf": _csrf(navegador)})
+    assert "Escribí una hora" in _texto(navegador.get("/nosotras"))
+    assert cargar_config(ruta_config).ultimo_turno == time(18, 0)

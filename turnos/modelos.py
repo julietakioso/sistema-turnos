@@ -261,3 +261,6 @@ class ConfigSistema:
     semanas_libre_adelante: int
     empleadas: tuple[Empleada, ...]
     intervalo_sync_segundos: int = 15
+    # Último horario de inicio para dar turnos: más tarde es sobreturno. El horario de cada empleada
+    # puede terminar después (por ejemplo 19:30), por si el último turno se alarga.
+    ultimo_turno: time = time(18, 30)

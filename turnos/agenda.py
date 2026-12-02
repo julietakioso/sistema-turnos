@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from turnos.modelos import (
@@ -111,6 +111,11 @@ def restar_intervalos(base: Intervalo, ocupados: Sequence[Intervalo]) -> list[In
     return libres
 
 
+def antes_del_ultimo(inicio: datetime, ultimo_inicio: time | None, tz: ZoneInfo) -> bool:
+    """El turno arranca a más tardar en el último horario del día (más tarde es sobreturno)."""
+    return ultimo_inicio is None or inicio.astimezone(tz).time() <= ultimo_inicio
+
+
 def _redondear_arriba_15(dt: datetime) -> datetime:
     segundos = dt.minute * 60 + dt.second + (1 if dt.microsecond else 0)
     resto = segundos % (PASO_MIN * 60)
@@ -189,12 +194,14 @@ def calcular_bloques_libre_dia(
     tz: ZoneInfo,
     ahora: datetime | None = None,
     fecha_implementacion: date | None = None,
+    ultimo_inicio: time | None = None,
 ) -> list[Intervalo]:
     """Calcula los bloques LIBRE de tamaño habitual para mostrar en Google Calendar (RF8-RF10).
 
     - Bloques consecutivos de `bloque_habitual_min` pegados al inicio del tramo libre / turno anterior.
     - Los restos más cortos que `bloque_habitual_min` no van al Calendar (RF4).
     - Solo devuelve bloques con `inicio >= ahora` (y `fecha >= fecha_implementacion` si se indica).
+    - Con `ultimo_inicio`, ninguno arranca más tarde: después de esa hora es sobreturno.
     """
     if fecha_implementacion is not None and fecha < fecha_implementacion:
         return []
@@ -207,7 +214,7 @@ def calcular_bloques_libre_dia(
         cursor = tramo.inicio
         while cursor + paso <= tramo.fin:
             siguiente = cursor + paso
-            if ahora is None or cursor >= ahora:
+            if (ahora is None or cursor >= ahora) and antes_del_ultimo(cursor, ultimo_inicio, tz):
                 bloques.append(Intervalo(cursor, siguiente))
             cursor = siguiente
 
@@ -257,8 +264,12 @@ def sugerir_horarios(
     bloqueos: Sequence[Bloqueo],
     tz: ZoneInfo,
     ahora: datetime | None = None,
+    ultimo_inicio: time | None = None,
 ) -> list[HorarioSugerido]:
-    """Sugiere horarios pegados al inicio libre o al turno anterior, incluyendo huecos cortos (RF1, RF2, RF4)."""
+    """Sugiere horarios pegados al inicio libre o al turno anterior, incluyendo huecos cortos (RF1, RF2, RF4).
+
+    Con `ultimo_inicio`, ninguno arranca más tarde (después es sobreturno).
+    """
     validar_duracion_min(duracion_min)
     tramos = calcular_tramos_libres_dia(empleada, fecha, turnos, bloqueos, tz=tz)
     duracion = timedelta(minutes=duracion_min)
@@ -275,7 +286,7 @@ def sugerir_horarios(
                 cursor = _redondear_arriba_15(ahora)
 
         while cursor + duracion <= tramo.fin:
-            if ahora is None or cursor >= ahora:
+            if (ahora is None or cursor >= ahora) and antes_del_ultimo(cursor, ultimo_inicio, tz):
                 # Hueco corto aplica únicamente cuando el espacio restante es de 15 o 30 minutos (RF4)
                 es_hueco_corto = (tramo.fin - cursor) <= max_hueco_corto
                 sugerencias.append(
@@ -298,8 +309,9 @@ def horarios_otros(
     bloqueos: Sequence[Bloqueo],
     tz: ZoneInfo,
     ahora: datetime | None = None,
+    ultimo_inicio: time | None = None,
 ) -> list[Intervalo]:
-    """Opción OTROS: todos los inicios posibles cada 15 minutos sin chocar (RF3)."""
+    """Opción OTROS: todos los inicios posibles cada 15 minutos sin chocar (RF3), hasta `ultimo_inicio`."""
     validar_duracion_min(duracion_min)
     tramos = calcular_tramos_libres_dia(empleada, fecha, turnos, bloqueos, tz=tz)
     duracion = timedelta(minutes=duracion_min)
@@ -311,7 +323,7 @@ def horarios_otros(
         if ahora is not None and inicio_efectivo < ahora:
             inicio_efectivo = max(inicio_efectivo, _redondear_arriba_15(ahora))
         cursor = _redondear_arriba_15(inicio_efectivo)
-        while cursor + duracion <= tramo.fin:
+        while cursor + duracion <= tramo.fin and antes_del_ultimo(cursor, ultimo_inicio, tz):
             opciones.append(Intervalo(cursor, cursor + duracion))
             cursor += paso
 
@@ -442,8 +454,13 @@ def sugerir_turnos_seguidos(
     ahora: datetime | None = None,
     clienta_id: int | None = None,
     modo_otros: bool = False,
+    ultimo_inicio: time | None = None,
 ) -> list[OpcionTurnoSeguido]:
-    """Busca horarios donde empleada B esté libre justo cuando termina empleada A (RF6)."""
+    """Busca horarios donde empleada B esté libre justo cuando termina empleada A (RF6).
+
+    Con `ultimo_inicio`, el 1° turno (cuando llega la clienta) arranca a más tardar a esa hora;
+    el 2° puede empezar después.
+    """
     if empleada_a.id == empleada_b.id:
         raise ValueError("Para turnos seguidos con dos empleadas, A y B deben ser distintas.")
     validar_duracion_min(duracion_a_min)
@@ -476,6 +493,8 @@ def sugerir_turnos_seguidos(
     opciones: list[OpcionTurnoSeguido] = []
     for inicio_a in candidatos_inicio:
         if ahora is not None and inicio_a < ahora:
+            continue
+        if not antes_del_ultimo(inicio_a, ultimo_inicio, tz):
             continue
         fin_a = inicio_a + dur_a
         inicio_b = fin_a

@@ -49,10 +49,10 @@
   </div>
 
   <div class="grupo">
-    <span class="rotulo">Turno con</span>
+    <span class="rotulo">Turno</span>
     <div class="segmentos" id="modos" role="tablist">
-      <button type="button" class="activo" data-modo="uno" role="tab">1 empleada</button>
-      <button type="button" data-modo="dos" role="tab">2 empleadas</button>
+      <button type="button" class="activo" data-modo="uno" role="tab" title="Una empleada">Simple</button>
+      <button type="button" data-modo="dos" role="tab" title="Dos turnos seguidos de la misma clienta, con dos empleadas">Dos juntos</button>
     </div>
   </div>
 
@@ -77,6 +77,7 @@
     <span class="rotulo">Horario</span>
     <div class="chips" id="horarios"><span class="ayuda-chips">Elegí empleada y duración para ver los horarios.</span></div>
     <div class="chips" id="otros" hidden></div>
+    <p class="nota-hora" id="nota-hora" hidden><span id="nota-hora-texto"></span> <button type="button" class="chip secundario" id="usar-igual"></button></p>
     <div class="hora-manual" id="hora-manual" hidden>
       <label for="inicio-manual">Hora de inicio</label>
       <input id="inicio-manual" class="hora-turno" placeholder="10:30" inputmode="decimal" maxlength="5" autocomplete="off">
@@ -108,6 +109,7 @@
       <span class="rotulo">Horarios <span class="opcional">· inicio del 1° turno → inicio del 2°</span></span>
       <div class="chips" id="opciones"><span class="ayuda-chips">Elegí las dos empleadas y cuánto dura cada turno.</span></div>
       <div class="chips" id="otras-opciones" hidden></div>
+      <p class="nota-hora" id="nota-dos" hidden></p>
     </div>
   </div>
 
@@ -132,12 +134,14 @@
         <button type="button" class="chip elegido" data-emp="">Todas</button>
         {% for e in empleadas %}<button type="button" class="chip" data-emp="{{ e.id }}"><span class="punto" style="background-color: {{ e.color }}"></span>{{ e.nombre }}</button>{% endfor %}
       </div>
-      <div class="zoom" id="zoom">
-        <button type="button" data-h="28">Compacto</button><button type="button" class="activo" data-h="44">Normal</button><button type="button" data-h="66">Amplio</button>
+      <div class="zoom" id="zoom" role="group" aria-label="Zoom de la vista del día">
+        <button type="button" id="zoom-menos" aria-label="Alejar" title="Alejar (ver más horas)">−</button>
+        <button type="button" id="zoom-mas" aria-label="Acercar" title="Acercar (también con Ctrl + la rueda del mouse sobre el día)">+</button>
       </div>
       <button type="button" class="boton-secundario chico" id="ampliar">Ampliar</button>
     </div>
-    <div class="linea-tiempo" id="linea-tiempo" data-desde="{{ minutos_desde }}" style="height: calc(var(--h) * {{ alto_total }} / 60)">
+    <div class="dia-scroll" id="dia-scroll">
+    <div class="linea-tiempo" id="linea-tiempo" data-desde="{{ minutos_desde }}" data-total="{{ alto_total }}" style="height: calc(var(--h) * {{ alto_total }} / 60)">
       {% for h in horas %}
         {% set top = h * 60 - minutos_desde %}
         <div class="linea" style="top: calc(var(--h) * {{ top }} / 60)"></div>
@@ -175,22 +179,85 @@
       </div>
       {% if not bloques %}<p class="dia-vacio">{{ 'Nadie atiende este día.' if empleadas else 'Cargá las empleadas en Nosotras.' }}</p>{% endif %}
     </div>
+    </div>
   </section>
 
-  <aside class="tarjeta panel-verif" aria-label="Para revisar">
+  <aside class="tarjeta panel-verif" id="panel-verif" aria-label="Para revisar">
     <h2>Verificación{% if pendientes %} <span class="contador">{{ pendientes|length }}</span>{% endif %}</h2>
+    {% for categoria, mensaje in get_flashed_messages(with_categories=true) if categoria.startswith('verif') %}
+      <div class="mensaje {{ 'error' if categoria == 'verif-error' else 'exito' }}" role="status">{{ mensaje }}</div>
+    {% endfor %}
     {% for p in pendientes %}
-      <div class="verif">
+      {% set err = error_verif if error_verif and error_verif.id == p.id else none %}
+      <div class="verif" id="verif-{{ p.id }}">
         <span class="motivo">{{ p.motivo }}</span>
         <b>{{ p.titulo }}</b>
         {% if p.cuando %}<span class="verif-horario">{{ p.cuando }}{% if p.empleada %} · {{ p.empleada }}{% endif %}</span>{% endif %}
         {% if p.fecha %}<a class="ver-en-dia" href="{{ url_for('agenda', fecha=p.fecha, resaltar=p.turno_id, _anchor='vista-dia') }}">Ver en el día</a>{% endif %}
+        {% if p.clienta and not solo_lectura %}
+          {% set c = p.clienta %}
+          {% if c.duena %}<p class="verif-nota">El teléfono del turno es de <b>{{ c.duena.nombre }}</b>.</p>{% endif %}
+          <div class="verif-acciones">
+            <button type="button" class="boton chico" data-abrir="nueva" aria-expanded="{{ 'true' if err else 'false' }}">Agregar clienta</button>
+            <button type="button" class="boton-secundario chico" data-abrir="otra" aria-expanded="false">Es otra clienta</button>
+            <button type="button" class="boton-texto chico" data-abrir="ignorar" aria-expanded="false">Ignorar</button>
+          </div>
+
+          <form class="verif-panel" data-panel="nueva" method="post" action="{{ url_for('verificacion_clienta_nueva', verificacion_id=p.id) }}"{% if not err %} hidden{% endif %}>
+            <input type="hidden" name="csrf" value="{{ token_csrf }}">
+            <input type="hidden" name="volver" value="">
+            <input type="hidden" name="pais" value="{{ err.datos.pais if err else c.pais }}">
+            {% if p.clave == 'nombre_compuesto' %}<p class="ayuda">Revisá qué parte es el nombre y cuál el apellido.</p>{% endif %}
+            <div class="verif-campos">
+              <label>Nombre<input name="nombre" value="{{ err.datos.nombre if err else c.nombre }}" autocomplete="off"{% if err and err.errores.nombre %} aria-invalid="true"{% endif %}></label>
+              <label>Apellido<input name="apellido" value="{{ err.datos.apellido if err else c.apellido }}" autocomplete="off"{% if err and err.errores.apellido %} aria-invalid="true"{% endif %}></label>
+              <label class="ancho">Teléfono <span class="opcional">(opcional, para el recordatorio)</span><input name="telefono" type="tel" inputmode="tel" placeholder="11 2233-4455" value="{{ err.datos.telefono if err else c.telefono }}" autocomplete="off"{% if err and err.errores.telefono %} aria-invalid="true"{% endif %}></label>
+            </div>
+            {% if err %}{% for texto in err.errores.values() %}<p class="error-campo">{{ texto }}</p>{% endfor %}{% endif %}
+            <div class="verif-botones">
+              <button type="submit" class="boton chico">Guardar y vincular</button>
+              <button type="button" class="boton-secundario chico" data-cerrar>Cancelar</button>
+            </div>
+          </form>
+          {% if err and err.duplicada %}
+          <form class="verif-panel abierto-solo" method="post" action="{{ url_for('verificacion_clienta', verificacion_id=p.id) }}">
+            <input type="hidden" name="csrf" value="{{ token_csrf }}">
+            <input type="hidden" name="volver" value="">
+            <button type="submit" class="opcion-clienta" name="clienta_id" value="{{ err.duplicada.id }}">Es {{ err.duplicada.nombre }}: vincular el turno a ella</button>
+          </form>
+          {% endif %}
+
+          <form class="verif-panel" data-panel="otra" method="post" action="{{ url_for('verificacion_clienta', verificacion_id=p.id) }}" hidden>
+            <input type="hidden" name="csrf" value="{{ token_csrf }}">
+            <input type="hidden" name="volver" value="">
+            {% if c.sugeridas %}
+            <span class="rotulo">¿Es alguna de estas?</span>
+            <div class="lista-opciones">
+              {% for s in c.sugeridas %}<button type="submit" class="opcion-clienta" name="clienta_id" value="{{ s.id }}"><b>{{ s.nombre }}</b><span>{{ s.telefono or 'Sin teléfono' }}</span></button>{% endfor %}
+            </div>
+            {% endif %}
+            <input class="buscar-clienta" placeholder="Buscar por nombre o teléfono" aria-label="Buscar la clienta" autocomplete="off">
+            <div class="lista-opciones resultados-clienta" aria-live="polite"></div>
+            <p class="ayuda">Al elegirla, el turno queda a su nombre{% if p.cuando %} y en el Calendar se corrige el título{% endif %}.{% if c.telefono_titulo %} Si no tiene teléfono, se le guarda el del turno ({{ c.telefono_titulo }}).{% endif %}</p>
+            <div class="verif-botones"><button type="button" class="boton-secundario chico" data-cerrar>Cancelar</button></div>
+          </form>
+
+          <form class="verif-panel" data-panel="ignorar" method="post" action="{{ url_for('verificacion_ignorar', verificacion_id=p.id) }}" hidden>
+            <input type="hidden" name="csrf" value="{{ token_csrf }}">
+            <input type="hidden" name="volver" value="">
+            <p>Si no es el turno de una clienta (por ejemplo, una nota), se ignora: deja de ocupar el horario y no lleva recordatorio. En el Calendar queda como está.</p>
+            <div class="verif-botones">
+              <button type="submit" class="boton chico boton-peligro">Sí, ignorar</button>
+              <button type="button" class="boton-secundario chico" data-cerrar>No</button>
+            </div>
+          </form>
+        {% endif %}
       </div>
     {% else %}
       <p class="vacio-verif"><span class="tilde">✓</span>Nada para revisar.</p>
     {% endfor %}
   </aside>
 </div>
-<script id="datos-agenda" type="application/json">{{ {"clientas": clientas, "empleadas": empleadas, "seleccion": seleccion, "fecha": fecha.isoformat(), "hoy": hoy, "solo_lectura": solo_lectura, "turnos": turnos_info}|tojson }}</script>
+<script id="datos-agenda" type="application/json">{{ {"clientas": clientas, "empleadas": empleadas, "seleccion": seleccion, "fecha": fecha.isoformat(), "hoy": hoy, "solo_lectura": solo_lectura, "turnos": turnos_info, "ultimo_turno": ultimo_turno, "url_agenda": url_for('agenda')}|tojson }}</script>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='agenda.js') }}"></script>{% endblock %}

@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 
 from turnos.agenda import (
+    antes_del_ultimo,
     calcular_bloques_libre_dia,
     sugerir_turnos_seguidos,
     calcular_tramos_libres_dia,
@@ -137,16 +139,17 @@ def armar_dia(repo: Repositorio, config: ConfigSistema, fecha: date, ahora: date
         bloques.append(BloqueDia("bloqueo", b.bloqueo.empleada_id, inicio, fin, b.titulo or "Bloqueo"))
 
     desde_libre = max(_redondear_15(ahora), desde)
+    tz, ultimo = config.zona_horaria, config.ultimo_turno
     for emp in config.empleadas:
-        tramos = calcular_tramos_libres_dia(emp, fecha, turnos, bloqueos, config.zona_horaria)
-        libres = calcular_bloques_libre_dia(emp, fecha, turnos, bloqueos, config.zona_horaria, ahora=ahora)
+        tramos = calcular_tramos_libres_dia(emp, fecha, turnos, bloqueos, tz)
+        libres = calcular_bloques_libre_dia(emp, fecha, turnos, bloqueos, tz, ahora=ahora, ultimo_inicio=ultimo)
         for b in libres:
             bloques.append(BloqueDia("libre", emp.id, b.inicio, b.fin, "LIBRE", emp.color_id))
         for tramo in tramos:
             for resto in restar_intervalos(tramo, libres):
                 inicio = max(resto.inicio, desde_libre)
-                if inicio >= resto.fin:
-                    continue
+                if inicio >= resto.fin or not antes_del_ultimo(inicio, ultimo, tz):
+                    continue  # lo que queda después del último turno del día no se ofrece (sería sobreturno)
                 minutos = int((resto.fin - inicio).total_seconds() // 60)
                 tipo = "hueco" if minutos <= 30 else "tiempo"
                 bloques.append(BloqueDia(tipo, emp.id, inicio, resto.fin, f"{texto_duracion(minutos)} libre", emp.color_id))
@@ -192,16 +195,20 @@ def _ubicar(dia: DiaAgenda, orden: list[int]) -> None:
 # ==================================================================== horarios para elegir
 def opciones_de_horario(repo: Repositorio, config: ConfigSistema, empleada_id: int, fecha: date,
                         duracion_min: int, ahora: datetime) -> tuple[list[dict], list[dict]]:
-    """Horarios sugeridos (RF2, pegados al inicio o al turno anterior) y los otros cada 15 min (RF3)."""
+    """Horarios sugeridos (RF2, pegados al inicio o al turno anterior) y los otros cada 15 min (RF3).
+
+    Ninguno arranca después del último turno del día (``config.ultimo_turno``): eso es sobreturno.
+    """
     emp = _empleada(config, empleada_id)
     validar_duracion_min(duracion_min)
     desde, hasta = _medianoche(fecha, config), _medianoche(fecha + timedelta(days=1), config)
     turnos = [g.turno for g in repo.turnos_entre(desde, hasta)]
     bloqueos = [b.bloqueo for b in repo.bloqueos_entre(desde, hasta)]
-    tz = config.zona_horaria
-    sugeridos = sugerir_horarios(emp, fecha, duracion_min, turnos, bloqueos, tz, ahora=ahora)
+    tz, ultimo = config.zona_horaria, config.ultimo_turno
+    sugeridos = sugerir_horarios(emp, fecha, duracion_min, turnos, bloqueos, tz, ahora=ahora, ultimo_inicio=ultimo)
     ya = {s.inicio for s in sugeridos}
-    otros = [o for o in horarios_otros(emp, fecha, duracion_min, turnos, bloqueos, tz, ahora=ahora) if o.inicio not in ya]
+    otros = [o for o in horarios_otros(emp, fecha, duracion_min, turnos, bloqueos, tz, ahora=ahora, ultimo_inicio=ultimo)
+             if o.inicio not in ya]
     return (
         [{"inicio": f"{s.inicio:%H:%M}", "fin": f"{s.fin:%H:%M}", "hueco": s.es_hueco_corto} for s in sugeridos],
         [{"inicio": f"{o.inicio:%H:%M}", "fin": f"{o.fin:%H:%M}"} for o in otros],
@@ -226,8 +233,12 @@ def _superposicion(inicio: datetime, fin: datetime, otro_inicio: datetime, otro_
 
 # ==================================================================== agendar
 def revisar_turno(repo: Repositorio, config: ConfigSistema, *, clienta_id: int, empleada_id: int,
-                  inicio: datetime, fin: datetime) -> list[str]:
-    """Avisos que hay que confirmar antes de agendar (RF5, RF6). Si no se puede, NoSePuedeAgendar."""
+                  inicio: datetime, fin: datetime, controlar_ultimo: bool = True) -> list[str]:
+    """Avisos que hay que confirmar antes de agendar (RF5, RF6). Si no se puede, NoSePuedeAgendar.
+
+    ``controlar_ultimo``: avisar si arranca después del último turno del día (sobreturno). En dos
+    turnos seguidos solo se controla el 1°, que es cuando llega la clienta.
+    """
     emp = _empleada(config, empleada_id)
     tz = config.zona_horaria
     dia = inicio.astimezone(tz).date()
@@ -238,6 +249,8 @@ def revisar_turno(repo: Repositorio, config: ConfigSistema, *, clienta_id: int, 
     bloqueos_g = repo.bloqueos_entre(desde, hasta)
     avisos: list[str] = []
 
+    if controlar_ultimo and not antes_del_ultimo(inicio, config.ultimo_turno, tz):
+        avisos.append(f"Es sobreturno: el último turno se da a las {texto_hora(config.ultimo_turno)}.")
     if verificar_fuera_de_franja(emp, inicio, fin, tz):
         franjas = franjas_del_dia(emp, dia)
         if franjas:
@@ -326,6 +339,14 @@ class _Google:
         return False
 
 
+def cliente_de(fabrica: Callable[[], ClienteCalendar] | None) -> ClienteCalendar | None:
+    """Crea el cliente de Google. Si falta iniciar sesión o no hay conexión, lo avisa como los demás errores."""
+    if fabrica is None:
+        return None
+    with _Google("no se hizo el cambio"):
+        return fabrica()
+
+
 def _crear_y_guardar(repo: Repositorio, cliente: ClienteCalendar | None, emp: Empleada, clienta, inicio: datetime,  # noqa: ANN001
                      fin: datetime, servicio: str | None, grupo_id: str | None = None) -> TurnoGuardado:
     if cliente is None:
@@ -373,7 +394,7 @@ def opciones_seguidas(repo: Repositorio, config: ConfigSistema, *, empleada_a: i
                       clienta_id: int | None = None) -> tuple[list[dict], list[dict]]:
     """Opciones donde la 2° empleada está libre justo cuando termina la 1° (RF6)."""
     if empleada_a == empleada_b:
-        raise NoSePuedeAgendar("Para turnos con 2 empleadas, elegí dos distintas.")
+        raise NoSePuedeAgendar("Para dos juntos, elegí dos empleadas distintas.")
     emp_a, emp_b = _empleada(config, empleada_a), _empleada(config, empleada_b)
     for minutos in (duracion_a, duracion_b):
         try:
@@ -383,12 +404,13 @@ def opciones_seguidas(repo: Repositorio, config: ConfigSistema, *, empleada_a: i
     desde, hasta = _medianoche(fecha, config), _medianoche(fecha + timedelta(days=1), config)
     turnos = [g.turno for g in repo.turnos_entre(desde, hasta)]
     bloqueos = [b.bloqueo for b in repo.bloqueos_entre(desde, hasta)]
-    tz = config.zona_horaria
+    tz, ultimo = config.zona_horaria, config.ultimo_turno
     sugeridas = sugerir_turnos_seguidos(emp_a, duracion_a, emp_b, duracion_b, fecha, turnos, bloqueos, tz,
-                                        ahora=ahora, clienta_id=clienta_id)
+                                        ahora=ahora, clienta_id=clienta_id, ultimo_inicio=ultimo)
     ya = {o.inicio_a for o in sugeridas}
     otras = [o for o in sugerir_turnos_seguidos(emp_a, duracion_a, emp_b, duracion_b, fecha, turnos, bloqueos, tz,
-                                                ahora=ahora, clienta_id=clienta_id, modo_otros=True)
+                                                ahora=ahora, clienta_id=clienta_id, modo_otros=True,
+                                                ultimo_inicio=ultimo)
              if o.inicio_a not in ya]
     return [_fmt_seguido(o) for o in sugeridas], [_fmt_seguido(o) for o in otras]
 
@@ -410,7 +432,7 @@ def agendar_turnos_seguidos(
 ) -> tuple[TurnoGuardado, TurnoGuardado]:
     """Agenda dos turnos seguidos de la misma clienta con dos empleadas, con un código de grupo (RF6)."""
     if empleada_a == empleada_b:
-        raise NoSePuedeAgendar("Para turnos con 2 empleadas, elegí dos distintas.")
+        raise NoSePuedeAgendar("Para dos juntos, elegí dos empleadas distintas.")
     for minutos in (duracion_a, duracion_b):
         try:
             validar_duracion_min(minutos)
@@ -428,7 +450,8 @@ def agendar_turnos_seguidos(
     if inicio_a < ahora - timedelta(minutes=5):
         raise NoSePuedeAgendar("Ese horario ya pasó.")
     avisos = revisar_turno(repo, config, clienta_id=clienta.id, empleada_id=emp_a.id, inicio=inicio_a, fin=fin_a)
-    avisos += revisar_turno(repo, config, clienta_id=clienta.id, empleada_id=emp_b.id, inicio=inicio_b, fin=fin_b)
+    avisos += revisar_turno(repo, config, clienta_id=clienta.id, empleada_id=emp_b.id, inicio=inicio_b, fin=fin_b,
+                            controlar_ultimo=False)
     if avisos and not confirmado:
         raise AvisosAlAgendar(avisos)
     repo.sincronizar_empleadas(config.empleadas)
