@@ -10,7 +10,7 @@ from __future__ import annotations
 import copy
 import json
 from collections.abc import Callable
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -139,6 +139,8 @@ class ServicioCalendarFalso:
             for i in range(1, cantidad_colores + 1)
         }
         self.etiquetas = etiquetas
+        # Si es True, al cortar una serie quedan sus ocurrencias modificadas (para probar la limpieza).
+        self.conservar_excepciones = False
         self.calendarios = calendarios or [
             {"id": calendario_id, "summary": "Turnos prueba", "accessRole": "owner"}
         ]
@@ -249,13 +251,36 @@ class ServicioCalendarFalso:
             cambios.pop("eventLabelId", None)  # Con la versión 0 la etiqueta no se toca
         evento.update(cambios)
         self._sellar(evento)
+        if "recurrence" in cambios:
+            self._aplicar_corte(evento)
         return copy.deepcopy(evento)
+
+    def _aplicar_corte(self, serie: dict[str, Any]) -> None:
+        """Como Google: las ocurrencias que quedan fuera de la nueva regla desaparecen."""
+        hasta = None
+        for regla in serie.get("recurrence", []):
+            for parte in regla.split(":", 1)[-1].split(";"):
+                if parte.startswith("UNTIL="):
+                    hasta = datetime.strptime(parte[6:], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+        if hasta is None:
+            return
+        for ocurrencia in self.eventos.values():
+            if ocurrencia.get("recurringEventId") != serie["id"] or _instante(ocurrencia["start"]) <= hasta:
+                continue
+            if self.conservar_excepciones and ocurrencia.get("summary") != serie.get("summary"):
+                continue
+            ocurrencia["status"] = "cancelled"
+            self._sellar(ocurrencia)
 
     def _borrar(self, kw: dict[str, Any], headers: dict[str, str]) -> str:
         evento = self._buscar(kw)
         self._chequear_borrado_y_etag(evento, headers)
         evento["status"] = "cancelled"
         self._sellar(evento)
+        if "recurrence" in evento:  # Borrar la serie borra todas sus ocurrencias
+            for ocurrencia in self.eventos.values():
+                if ocurrencia.get("recurringEventId") == evento["id"]:
+                    ocurrencia["status"] = "cancelled"
         return ""
 
     def _calendario(self, kw: dict[str, Any]) -> dict[str, Any]:

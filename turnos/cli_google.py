@@ -36,6 +36,11 @@ from turnos.calendario_google import (
     resolver_color,
 )
 from turnos.config import ConfigError, cargar_config, guardar_config
+from turnos.base_datos import RUTA_POR_DEFECTO, conectar
+from turnos.migracion import MESES_POR_DEFECTO, MigracionDetenida, PlanMigracion, migrar, planificar
+from turnos.proceso_sync import nuevo_id_de_proceso, soltar_turno, tomar_turno
+from turnos.repositorio import Repositorio
+from turnos.sincronizacion import Sincronizador, describir
 from turnos.modelos import ConfigSistema, MotivoVerificacion
 from turnos.sesion_google import (
     ErrorGoogle,
@@ -453,6 +458,92 @@ def _comando_prueba(
     return 0
 
 
+_DIAS_LARGOS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+
+
+def _imprimir_plan(plan: PlanMigracion, config: ConfigSistema, out: TextIO) -> None:
+    corte = plan.corte
+    print("Migración de LIBRE repetidos a LIBRE sueltos (RF8)", file=out)
+    print(f"Corte: desde el {_DIAS_LARGOS[corte.weekday()]} {corte:%d/%m/%Y %H:%M} en adelante. "
+          "Nada de antes se toca.", file=out)
+    if plan.series:
+        print(f"\nSeries LIBRE que se cortan ({len(plan.series)}):", file=out)
+        for s in plan.series:
+            ev = s.serie.evento
+            print(f"  - {s.empleada.nombre}: {_DIAS_LARGOS[ev.inicio.weekday()]} {ev.inicio:%H:%M}–{ev.fin:%H:%M} · "
+                  f"{len(s.libres)} LIBRE futuros · {len(s.sobreescritas)} ya ocupados", file=out)
+    if plan.copias:
+        print(f"\nTurnos sobre esas series que pasan a ser eventos sueltos ({len(plan.copias)}), "
+              "con el mismo título, color y horario:", file=out)
+        for o in plan.copias:
+            print(f"  - {describir(o.titulo, o.inicio, o.fin)}", file=out)
+    if plan.sin_empleada:
+        print(f"\nSeries LIBRE sin color de ninguna empleada ({len(plan.sin_empleada)}): no se tocan. "
+              "Asignales el color con asignar-color o cambiá su color en el Calendar y volvé a correr esto.",
+              file=out)
+        for s in plan.sin_empleada:
+            ev = s.serie.evento
+            print(f"  - «{ev.titulo}» {_DIAS_LARGOS[ev.inicio.weekday()]} {ev.inicio:%H:%M}–{ev.fin:%H:%M}", file=out)
+    if plan.series:
+        print(f"\nDespués se crean los LIBRE sueltos de las próximas {config.semanas_libre_adelante} semanas "
+              "(la sincronización los mantiene de ahí en más).", file=out)
+
+
+def _comando_migrar_libres(
+    cliente: ClienteCalendar,
+    config: ConfigSistema,
+    ruta_config: Path,
+    sin_confirmar: bool,
+    meses: int,
+    confirmar: Callable[[str], str],
+    out: TextIO,
+) -> int:
+    if config.modo_solo_lectura:
+        print("config.json tiene modo_solo_lectura: true, así que no se puede migrar (hay que escribir en el "
+              "Calendar). Cambialo a false para migrar.", file=sys.stderr)
+        return 1
+    conexion = conectar(ruta_config.resolve().parent / RUTA_POR_DEFECTO)
+    repo = Repositorio(conexion, config.zona_horaria)
+    quien = nuevo_id_de_proceso()
+    try:
+        if not tomar_turno(repo, quien, datetime.now(config.zona_horaria)):
+            print("ERROR: la sincronización está andando (la pantalla del sistema o python -m turnos.sincronizar). "
+                  "Cerrala y volvé a correr la migración.", file=sys.stderr)
+            return 1
+        plan = planificar(cliente, config, datetime.now(config.zona_horaria), meses)
+        _imprimir_plan(plan, config, out)
+        if not plan.series:
+            print("\nNo hay LIBRE repetidos para migrar.", file=out)
+            return 0
+        if not sin_confirmar:
+            respuesta = confirmar("\n¿Hacer la migración? (s/n): ")
+            if respuesta.strip().lower() not in RESPUESTAS_SI:
+                print("Cancelado: no se cambió nada.", file=out)
+                return 1
+        resultado = migrar(cliente, config, plan, repo)
+        print(f"\nListo: {len(resultado.copias)} turnos copiados como eventos sueltos, "
+              f"{resultado.series_cortadas} series cortadas y {resultado.series_borradas} borradas.", file=out)
+        if resultado.ocurrencias_limpiadas:
+            print(f"Se borraron {resultado.ocurrencias_limpiadas} ocurrencias que habían quedado colgadas.", file=out)
+        print("Creando los LIBRE sueltos...", file=out)
+        creados = 0
+        for _ in range(30):
+            tomar_turno(repo, quien, datetime.now(config.zona_horaria))
+            pasada = Sincronizador(repo, cliente, config).sincronizar()
+            creados += pasada.libres_creados
+            if not pasada.quedan_escrituras:
+                break
+        print(f"LIBRE sueltos creados: {creados}. Ya podés abrir el sistema: la sincronización sigue desde acá.",
+              file=out)
+        return 0
+    except MigracionDetenida as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        soltar_turno(repo, quien)
+        conexion.close()
+
+
 def _crear_parser() -> argparse.ArgumentParser:
     comun = argparse.ArgumentParser(add_help=False)
     comun.add_argument(
@@ -481,6 +572,11 @@ def _crear_parser() -> argparse.ArgumentParser:
     eventos.add_argument("--dias", type=int, default=7, help="Cuántos días mirar (por defecto 7).")
     prueba = sub.add_parser("prueba", parents=[comun], help="Crear, editar y borrar eventos de prueba.")
     prueba.add_argument("--si", action="store_true", help="No pedir confirmación.")
+    migrar_ = sub.add_parser("migrar-libres", parents=[comun],
+                             help="Pasar los LIBRE repetidos (series) a LIBRE sueltos, una sola vez (RF8).")
+    migrar_.add_argument("--si", action="store_true", help="No pedir confirmación.")
+    migrar_.add_argument("--meses", type=int, default=MESES_POR_DEFECTO,
+                         help=f"Hasta cuántos meses buscar turnos sobre las series (por defecto {MESES_POR_DEFECTO}).")
     return parser
 
 
@@ -519,6 +615,8 @@ def main(
             return _comando_asignar_color(cliente, config, ruta_config, args.empleada, args.color, out)
         if args.comando == "eventos":
             return _comando_eventos(cliente, config, args.dias, out)
+        if args.comando == "migrar-libres":
+            return _comando_migrar_libres(cliente, config, ruta_config, args.si, args.meses, confirmar, out)
         return _comando_prueba(cliente, config, args.si, confirmar, out)
     except SesionRequeridaError as exc:
         print(f"ERROR: {exc}\nPara iniciar sesión: python -m turnos.cli_google login", file=sys.stderr)

@@ -141,6 +141,14 @@ class CalendarioGoogle:
     zona_horaria: str | None = None
 
 
+@dataclass(frozen=True)
+class SerieCalendar:
+    """Evento repetido (la serie entera, no una ocurrencia) con sus reglas de repetición."""
+
+    evento: EventoCalendar
+    reglas: tuple[str, ...]  # líneas RRULE/EXDATE/RDATE tal como las guarda Google
+
+
 def nuevo_id_evento() -> str:
     """ID para un evento nuevo, en el formato que acepta Google (hex de un UUID4)."""
     return uuid.uuid4().hex
@@ -632,6 +640,32 @@ class ClienteCalendar:
                 return actual
             raise EventoCambiadoError(MENSAJE_EVENTO_CAMBIADO, evento_actual=actual) from None
         return evento_desde_api(item, self.zona_horaria)
+
+    def obtener_serie(self, evento_id: str) -> SerieCalendar:
+        """Lee una serie repetida (por ejemplo un LIBRE semanal) con sus reglas (RF8)."""
+        item = self._ejecutar(
+            self._servicio.events().get(
+                calendarId=self._calendario(), eventId=evento_id, timeZone=self.zona_horaria.key
+            ),
+            "leer la serie",
+            evento_id=evento_id,
+        )
+        if item.get("status") == "cancelled":
+            raise EventoNoEncontradoError(f"La serie {evento_id} no existe o fue borrada de Google Calendar.")
+        return SerieCalendar(evento_desde_api(item, self.zona_horaria), tuple(item.get("recurrence") or ()))
+
+    def cambiar_recurrencia(
+        self, evento_id: str, reglas: Sequence[str], *, etag_esperado: str | None = None
+    ) -> SerieCalendar:
+        """Reemplaza las reglas de repetición de una serie (por ejemplo para cortarla en una fecha)."""
+        self._verificar_escritura()
+        solicitud = self._servicio.events().patch(
+            calendarId=self._calendario(), eventId=evento_id, body={"recurrence": list(reglas)}
+        )
+        if etag_esperado:
+            solicitud.headers["If-Match"] = etag_esperado
+        item = self._ejecutar(solicitud, "cambiar la repetición del evento", evento_id=evento_id)
+        return SerieCalendar(evento_desde_api(item, self.zona_horaria), tuple(item.get("recurrence") or ()))
 
     def borrar_evento(self, evento_id: str, *, etag_esperado: str | None = None) -> None:
         """Borra el evento. Si ya no existía, no hace nada (el resultado buscado ya se cumple).
