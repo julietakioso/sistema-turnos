@@ -47,7 +47,12 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - normaliza título y color de los turnos futuros (RF15), salvo cuando el título trae un teléfono que todavía no está en la ficha;
     - **seguridad (RF12):** nunca cambia horarios ni borra turnos, no toca eventos que ya empezaron y antes de cada escritura vuelve a leer el evento (con `etag`): si alguien lo cambió en el medio, no escribe y lo toma la pasada siguiente;
     - hace como máximo 60 escrituras por pasada (el resto en la siguiente), no escribe en `modo_solo_lectura` y no toca los `LIBRE` mientras haya series `LIBRE` repetidas sin migrar. Con `simular=True` no escribe nada y devuelve lo que haría.
-  - [ ] Proceso único cada 15 segundos, con espera progresiva ante errores y aviso sin conexión (RF13, RNF4).
+  - [x] Proceso de sincronización (`turnos/proceso_sync.py`): una pasada cada `intervalo_sync_segundos` (15 s por defecto).
+    - **Uno solo:** toma un turno en la base y lo renueva mientras corre; si ya hay otra sincronización andando, no abre una segunda (RNF4).
+    - **PC apagada:** la primera pasada al arrancar se pone al día con todo lo que cambió (RF13).
+    - **Sin internet o errores de Google:** no se cae; avisa y reintenta con espera progresiva (15 s, 30 s, 60 s… hasta 1 minuto sin conexión y 5 minutos ante otros errores). Si la sesión de Google venció, pide volver a iniciarla.
+    - **Cambios locales:** `pedir_sincronizacion` adelanta la próxima pasada (lo va a usar la Agenda al agendar).
+    - La pantalla web la corre en segundo plano y muestra arriba a la derecha si el Calendar está al día, si no hay conexión o si falta iniciar sesión. Ver [Sincronización](#sincronización-con-google-calendar).
   - [ ] Migración única de `LIBRE` repetidos (RF8), probada en el calendario de prueba.
 - [ ] **Etapa 4 — Pantalla web:** la pestaña **Clientas** ya funciona (01/12/2026). Ver [Pantalla web](#pantalla-web-clientas).
   - `turnos/base_datos.py`: base local SQLite en modo WAL (`datos/turnos.db`, ignorada por Git) con la tabla `clientas`.
@@ -120,6 +125,23 @@ Después abrí http://127.0.0.1:5000 en el navegador y entrá con la contraseña
 - La base se crea sola en `datos/turnos.db`, junto a `config.json`. La carpeta `datos/` está en el `.gitignore` porque guarda datos reales de clientas (RNF1).
 - Para usar otro puerto: `python -m turnos.web --puerto 5050`.
 - El aviso de Flask "This is a development server" es esperable: la pantalla solo se usa en esta PC.
+
+---
+
+## Sincronización con Google Calendar
+
+La pantalla web (`python -m turnos.web`) sincroniza sola mientras está abierta. Para probarla o verla en detalle desde la consola:
+
+```bash
+python -m turnos.sincronizar --simular   # una pasada SIN escribir nada: muestra qué encontró y qué haría
+python -m turnos.sincronizar --una-vez   # una pasada de verdad
+python -m turnos.sincronizar             # queda andando (Ctrl+C para cortar)
+```
+
+- Conviene empezar siempre con `--simular`: lista los turnos que reconoce, lo que mandaría a verificación y los `LIBRE` que crearía o borraría.
+- Si el calendario todavía tiene los `LIBRE` repetidos (series), el sistema registra los turnos pero **no toca los `LIBRE`** hasta que se corra la migración (RF8).
+- Con `"modo_solo_lectura": true` en `config.json` lee y registra, pero no escribe en el Calendar (para los primeros días en el local, Etapa 7).
+- Para abrir la pantalla sin sincronizar: `python -m turnos.web --sin-sincronizar`.
 
 ---
 

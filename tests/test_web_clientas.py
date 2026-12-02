@@ -239,12 +239,35 @@ def test_arranque_con_config_levanta_en_localhost(tmp_path, monkeypatch, capsys)
         encoding="utf-8",
     )
     llamadas = []
+    hilos = []
+
+    class HiloFalso:
+        def __init__(self, target, name, daemon):
+            hilos.append((target.__self__, name, daemon))
+
+        def start(self):
+            pass
+
     monkeypatch.setattr("flask.Flask.run", lambda self, **kw: llamadas.append(kw))
+    monkeypatch.setattr("turnos.web.__main__.threading.Thread", HiloFalso)
     assert main_web(["--config", str(ruta), "--puerto", "5050"]) == 0
     assert llamadas == [{"host": "127.0.0.1", "port": 5050, "debug": False}]
     assert (tmp_path / "datos" / "turnos.db").exists()
     assert (tmp_path / "datos" / ".clave_sesion").exists()
-    assert "http://127.0.0.1:5050" in capsys.readouterr().out
+    salida = capsys.readouterr().out
+    assert "http://127.0.0.1:5050" in salida and "Sincronizando con Google Calendar cada 15 s" in salida
+    # La sincronización corre en segundo plano y se le pide parar al cerrar la pantalla (RNF4)
+    [(proceso, nombre, daemon)] = hilos
+    assert nombre == "sincronizacion" and daemon and proceso.detener.is_set()
+
+    hilos.clear()
+    assert main_web(["--config", str(ruta), "--puerto", "5050", "--sin-sincronizar"]) == 0
+    assert hilos == []
+
+
+def test_la_barra_muestra_el_estado_de_la_sincronizacion(ingresada) -> None:
+    html = ingresada.get("/clientas").get_data(as_text=True)
+    assert 'class="estado-sync apagada"' in html and "Calendar sin sincronizar" in html
 
 
 def test_el_foco_va_al_primer_campo_con_error(ingresada) -> None:

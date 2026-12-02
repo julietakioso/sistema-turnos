@@ -113,6 +113,7 @@ def conectar(ruta: str | Path) -> sqlite3.Connection:
     ruta.parent.mkdir(parents=True, exist_ok=True)
     conexion = sqlite3.connect(ruta)
     conexion.row_factory = sqlite3.Row
+    conexion.execute("PRAGMA busy_timeout=5000")  # la pantalla y la sincronización escriben a la vez
     conexion.execute("PRAGMA journal_mode=WAL")
     conexion.execute("PRAGMA foreign_keys=ON")
     crear_esquema(conexion)
