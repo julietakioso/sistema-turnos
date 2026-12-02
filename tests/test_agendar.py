@@ -198,8 +198,8 @@ def test_vista_del_dia_con_turnos_libre_huecos_y_bloqueos(entorno):
     repo.crear_verificacion(MotivoVerificacion.NOMBRE_DESCONOCIDO, AHORA, turno_ids=[1])
     dia = armar_dia(repo, entorno["config"], MIE, AHORA)
     lara = [(b.tipo, f"{b.inicio:%H:%M}-{b.fin:%H:%M}") for b in dia.bloques if b.empleada_id == 1]
-    assert lara == [("turno", "15:00-16:00"), ("libre", "16:00-17:30"), ("libre", "17:30-19:00"),
-                    ("hueco", "19:00-19:30")]
+    # Los 30 min de 19:00 a 19:30 no se ofrecen: después de las 18:30 es sobreturno.
+    assert lara == [("turno", "15:00-16:00"), ("libre", "16:00-17:30"), ("libre", "17:30-19:00")]
     nati = [(b.tipo, f"{b.inicio:%H:%M}-{b.fin:%H:%M}") for b in dia.bloques if b.empleada_id == 2]
     assert ("bloqueo", "09:00-10:00") in nati and ("libre", "10:00-11:00") in nati
     turno = next(b for b in dia.bloques if b.tipo == "turno")
@@ -209,6 +209,48 @@ def test_vista_del_dia_con_turnos_libre_huecos_y_bloqueos(entorno):
     nati_1500 = next(b for b in dia.bloques if b.empleada_id == 2 and b.inicio == h("15:00"))
     assert (nati_1500.col, nati_1500.ancho) == (50, 50)
     assert (dia.desde, dia.hasta) == (time(9), time(19, 30))
+
+
+def test_despues_del_ultimo_turno_no_se_ofrece_tiempo_libre(entorno):
+    repo = entorno["repo"]
+    repo.insertar_turno(Turno(h("15:00"), h("16:00"), empleada_id=1, evento_google_id="t1"), "Bea Sosa - Lara",
+                        LARA, ORIGEN_CALENDAR)
+    repo.insertar_turno(Turno(h("16:30"), h("18:45"), empleada_id=1, evento_google_id="t2"), "Eva Paz - Lara",
+                        LARA, ORIGEN_CALENDAR)
+    dia = armar_dia(repo, entorno["config"], MIE, AHORA)
+    lara = [(b.tipo, f"{b.inicio:%H:%M}-{b.fin:%H:%M}") for b in dia.bloques if b.empleada_id == 1]
+    # El hueco de 16:00 sí; lo que queda de 18:45 a 19:30 sería un sobreturno.
+    assert lara == [("turno", "15:00-16:00"), ("hueco", "16:00-16:30"), ("turno", "16:30-18:45")]
+    tarde = armar_dia(repo, _config(ultimo_turno="19:00"), MIE, AHORA)
+    assert ("tiempo", "18:45-19:30") in [(b.tipo, f"{b.inicio:%H:%M}-{b.fin:%H:%M}") for b in tarde.bloques]
+
+
+def test_horarios_hasta_el_ultimo_turno(entorno):
+    sugeridos, otros = opciones_de_horario(entorno["repo"], entorno["config"], 2, MIE, 30, AHORA)
+    inicios = [s["inicio"] for s in sugeridos] + [o["inicio"] for o in otros]
+    assert "18:30" in inicios and "18:45" not in inicios and "19:00" not in inicios
+    sugeridos, otros = opciones_de_horario(entorno["repo"], _config(ultimo_turno="18:00"), 2, MIE, 30, AHORA)
+    assert max(s["inicio"] for s in sugeridos + otros) == "18:00"
+
+
+def test_despues_del_ultimo_turno_avisa_sobreturno(entorno):
+    with pytest.raises(AvisosAlAgendar) as exc:
+        _agendar(entorno, h("18:45"), dur=15, empleada=2)
+    assert exc.value.avisos == ["Es sobreturno: el último turno se da a las 18:30."]
+    assert _agendar(entorno, h("18:30"), dur=30, empleada=2).turno.inicio == h("18:30")
+    guardado = _agendar(entorno, h("18:45"), dur=30, empleada=1, confirmado=True)
+    assert guardado.turno.inicio == h("18:45")
+
+
+def test_dos_juntos_solo_el_primero_tiene_tope(entorno):
+    sugeridas, otras = opciones_seguidas(entorno["repo"], entorno["config"], empleada_a=2, duracion_a=30,
+                                         empleada_b=1, duracion_b=30, fecha=MIE, ahora=AHORA)
+    opciones = {o["inicio_a"]: o["inicio_b"] for o in sugeridas + otras}
+    assert opciones["18:30"] == "19:00" and "18:45" not in opciones
+    primero, segundo = agendar_turnos_seguidos(
+        entorno["repo"], entorno["cliente"], entorno["config"], clienta_id=entorno["ana"].id, empleada_a=2,
+        duracion_a=30, empleada_b=1, duracion_b=30, inicio_a=h("18:30"), ahora=AHORA)
+    assert (primero.turno.inicio, segundo.turno.inicio) == (h("18:30"), h("19:00"))  # sin avisos
 
 
 def test_hoy_no_muestra_tiempo_libre_que_ya_paso(entorno):
@@ -227,7 +269,11 @@ def test_horarios_sugeridos_y_otros(entorno):
     assert [o["inicio"] for o in otros][:3] == ["16:15", "16:30", "16:45"]
     assert not {s["inicio"] for s in sugeridos} & {o["inicio"] for o in otros}
     sugeridos, _ = opciones_de_horario(repo, config, 1, MIE, 30, AHORA)
-    assert sugeridos[-1] == {"inicio": "19:00", "fin": "19:30", "hueco": True}
+    assert [s["inicio"] for s in sugeridos] == ["16:00", "17:30"]  # 19:00 sería sobreturno
+    repo.insertar_turno(Turno(h("16:30"), h("18:00"), empleada_id=1, evento_google_id="t2"), "Eva Paz - Lara",
+                        LARA, ORIGEN_CALENDAR)
+    sugeridos, _ = opciones_de_horario(repo, config, 1, MIE, 30, AHORA)
+    assert sugeridos[0] == {"inicio": "16:00", "fin": "16:30", "hueco": True}
     with pytest.raises(NoSePuedeAgendar):
         opciones_de_horario(repo, config, 7, MIE, 60, AHORA)
 
@@ -250,7 +296,7 @@ def test_opciones_seguidas_la_segunda_arranca_cuando_termina_la_primera(entorno)
     assert sugeridas[0] == {"inicio_a": "14:00", "fin_a": "15:00", "inicio_b": "15:00", "fin_b": "16:30", "aviso": False}
     assert all(o["fin_a"] == o["inicio_b"] for o in sugeridas + otras)
     assert not {o["inicio_a"] for o in sugeridas} & {o["inicio_a"] for o in otras}
-    with pytest.raises(NoSePuedeAgendar, match="dos distintas"):
+    with pytest.raises(NoSePuedeAgendar, match="dos empleadas distintas"):
         opciones_seguidas(entorno["repo"], entorno["config"], empleada_a=1, duracion_a=60, empleada_b=1,
                           duracion_b=60, fecha=MIE, ahora=AHORA)
 
@@ -322,3 +368,15 @@ def test_no_cancela_si_cambio_en_el_calendar_o_ya_empezo(entorno):
     assert repo.obtener_turno(g.turno.id).turno.estado.value == "activo"
     with pytest.raises(NoSePuedeAgendar, match="ya empezó"):
         cancelar_turno(repo, cliente, turno_id=g.turno.id, ahora=h("15:10"))
+
+
+def test_sin_sesion_de_google_avisa_en_vez_de_fallar():
+    from turnos.agendar import cliente_de
+    from turnos.sesion_google import SesionRequeridaError
+
+    def sin_sesion():
+        raise SesionRequeridaError("Falta el token")
+
+    assert cliente_de(None) is None
+    with pytest.raises(NoSePuedeAgendar, match="volver a iniciar sesión con Google"):
+        cliente_de(sin_sesion)

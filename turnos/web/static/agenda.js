@@ -1,33 +1,53 @@
-// Agenda: fecha con calendario del mes, clienta con sugerencias y alta rápida, turnos de 1 o 2 empleadas,
-// horarios (sugeridos, otros c/15 min, fuera de horario y sobreturno), la vista del día con el turno
-// remarcado donde caería, tocar un LIBRE para precargarlo y tocar un turno para cancelarlo (RF1-RF7).
+// Agenda: fecha con calendario del mes, clienta con sugerencias y alta rápida, turno Simple o Dos juntos,
+// horarios (sugeridos, otros c/15 min, fuera de horario y sobreturno), la vista del día (alto fijo, con zoom),
+// tocar un LIBRE para precargarlo, tocar un turno para cancelarlo (RF1-RF7) y el panel de Verificación (RF16).
 (function () {
   "use strict";
   const $ = (id) => document.getElementById(id);
   const datos = JSON.parse($("datos-agenda").textContent);
   const linea = $("linea-tiempo");
+  const caja = $("dia-scroll");
+  const campo = $("clienta");
   const desde = Number(linea.dataset.desde);
   const nombreEmp = Object.fromEntries(datos.empleadas.map((e) => [e.id, e.nombre]));
   const bloqueEmp = Object.fromEntries(datos.empleadas.map((e) => [e.id, e.bloque]));
   const estado = {
     modo: "uno", empleada: null, dur: null, inicio: null, fin: null, manual: false,
     a: null, da: null, b: null, db: null, opcion: null,
+    deseado: null, // la hora elegida: se mantiene al cambiar de día, de empleada, de duración o de modo
   };
   const norm = (t) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
   const csrf = document.querySelector('#form-agendar input[name="csrf"]').value;
   const dos = (n) => String(n).padStart(2, "0");
   const aMin = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
   const aHora = (min) => `${dos(Math.floor(min / 60) % 24)}:${dos(min % 60)}`;
+  const verHora = (t) => t.replace(/^0(?=\d:)/, ""); // "09:30" → "9:30"
+  const grupoDos = (k) => document.querySelector(`#bloque-dos [data-campo="${k}"]`);
+  const AYUDA_FUERA = "Antes o después de su horario, o un día que no atiende. Al agendar te pide confirmar.";
+  const AYUDA_SOBRETURNO = `Encima de otro turno o después de las ${datos.ultimo_turno} (el último turno). ` +
+    "Al agendar te avisa y te pide confirmar.";
 
-  // ---------------------------------------------------------------- fecha (conserva lo elegido)
-  function irAFecha(fecha) {
-    const p = new URLSearchParams({ fecha });
+  // ---------------------------------------------------------------- lo elegido viaja al cambiar de día
+  function parametrosSeleccion() {
+    const p = new URLSearchParams();
     if ($("clienta_id").value) p.set("clienta_id", $("clienta_id").value);
-    if (estado.modo === "uno") {
-      if (estado.empleada) p.set("empleada", estado.empleada);
-      if (estado.dur) p.set("dur", estado.dur);
+    else if (campo.value.trim()) p.set("clienta_nombre", campo.value.trim());
+    if ($("servicio").value.trim()) p.set("servicio", $("servicio").value.trim());
+    if (estado.modo === "dos") {
+      p.set("modo", "dos");
+      ["a", "da", "b", "db"].forEach((k) => { if (estado[k]) p.set(k, estado[k]); });
+      if (estado.deseado) p.set("inicio_a", estado.deseado);
+    } else {
+      ["empleada", "dur"].forEach((k) => { if (estado[k]) p.set(k, estado[k]); });
+      if (estado.deseado) p.set("inicio", estado.deseado);
+      if (estado.deseado && estado.manual) p.set("manual", "1");
     }
-    location.href = `${location.pathname}?${p}`;
+    return p;
+  }
+  function irAFecha(fecha) {
+    const p = parametrosSeleccion();
+    p.set("fecha", fecha);
+    location.href = `${datos.url_agenda}?${p}`; // la dirección de la Agenda (no la del formulario que se mandó)
   }
   document.querySelectorAll("a[data-fecha]").forEach((a) => a.addEventListener("click", (ev) => {
     ev.preventDefault();
@@ -89,7 +109,6 @@
   });
 
   // ---------------------------------------------------------------- clienta
-  const campo = $("clienta");
   const lista = $("sugerencias");
   let activa = 0;
 
@@ -144,7 +163,7 @@
   });
   campo.addEventListener("blur", () => setTimeout(cerrarSugerencias, 150));
 
-  function elegirClienta(c) {
+  function elegirClienta(c, pedir = true) {
     campo.value = c.nombre;
     $("clienta_id").value = c.id;
     $("clienta_nombre").value = c.nombre;
@@ -152,7 +171,7 @@
     cerrarSugerencias();
     $("nueva-clienta").hidden = true;
     redibujarPrevia(false);
-    if (estado.modo === "dos" && estado.a && estado.b) pedirSeguidos(true); // el aviso depende de la clienta
+    if (pedir && estado.modo === "dos" && estado.a && estado.b) pedirSeguidos(); // el aviso depende de la clienta
     actualizar();
   }
 
@@ -198,14 +217,29 @@
     }
   });
 
-  // ---------------------------------------------------------------- 1 o 2 empleadas
-  function cambiarModo(modo) {
+  // ---------------------------------------------------------------- Simple o Dos juntos
+  function mostrarModo(modo) {
     estado.modo = modo;
-    $("modos").querySelectorAll("button").forEach((x) => x.classList.toggle("activo", x.dataset.modo === modo));
+    $("modos").querySelectorAll("button").forEach((x) => {
+      x.classList.toggle("activo", x.dataset.modo === modo);
+      x.setAttribute("aria-selected", String(x.dataset.modo === modo));
+    });
     $("bloque-uno").hidden = modo !== "uno";
     $("bloque-dos").hidden = modo !== "dos";
-    redibujarPrevia(false);
-    actualizar();
+  }
+  function cambiarModo(modo) {
+    if (modo === estado.modo) return;
+    // Lo elegido pasa al otro modo: la empleada y la duración del turno simple son las del 1° turno.
+    if (modo === "dos") {
+      if (estado.empleada) estado.a = estado.empleada;
+      if (estado.dur) estado.da = estado.dur;
+    } else {
+      if (estado.a) estado.empleada = estado.a;
+      if (estado.da) estado.dur = estado.da;
+    }
+    marcarTodo();
+    mostrarModo(modo);
+    if (modo === "dos") pedirSeguidos(); else pedirHorarios();
   }
   $("modos").addEventListener("click", (ev) => {
     const b = ev.target.closest("button");
@@ -213,7 +247,13 @@
   });
 
   function marcar(contenedor, valor) {
+    if (!contenedor) return;
     contenedor.querySelectorAll(".chip").forEach((c) => c.classList.toggle("elegido", c.dataset.valor === String(valor)));
+  }
+  function marcarTodo() {
+    marcar($("empleadas"), estado.empleada);
+    marcar($("duraciones"), estado.dur);
+    ["a", "da", "b", "db"].forEach((k) => marcar(grupoDos(k), estado[k]));
   }
   $("empleadas").addEventListener("click", (ev) => {
     const chip = ev.target.closest(".chip");
@@ -239,25 +279,30 @@
     const dur = { a: "da", b: "db" }[nombre];
     if (dur && !estado[dur]) {
       estado[dur] = bloqueEmp[estado[nombre]];
-      marcar(document.querySelector(`#bloque-dos [data-campo="${dur}"]`), estado[dur]);
+      marcar(grupoDos(dur), estado[dur]);
     }
-    pedirSeguidos(false);
+    pedirSeguidos();
   }));
 
-  // ---------------------------------------------------------------- horarios de 1 empleada
+  // ---------------------------------------------------------------- horarios del turno simple
   function chipHora(s, contenedor) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "chip chip-hora" + (s.hueco ? " hueco-corto" : "");
     b.dataset.inicio = s.inicio;
+    b.dataset.fin = s.fin;
     b.textContent = s.inicio;
     if (s.hueco) b.title = "Hueco corto: completa el tiempo que queda libre";
-    b.addEventListener("click", () => {
-      document.querySelectorAll("#horarios .chip-hora, #otros .chip-hora").forEach((c) => c.classList.toggle("elegido", c === b));
-      $("hora-manual").hidden = true;
-      elegirHorario(s.inicio, s.fin, false);
-    });
+    b.addEventListener("click", () => elegirChip(b));
     contenedor.appendChild(b);
+  }
+  function elegirChip(b) {
+    document.querySelectorAll("#horarios .chip-hora, #otros .chip-hora").forEach((c) => c.classList.toggle("elegido", c === b));
+    $("hora-manual").hidden = true;
+    $("nota-hora").hidden = true;
+    estado.deseado = b.dataset.inicio;
+    estado.manual = false;
+    elegirHorario(b.dataset.inicio, b.dataset.fin, false);
   }
   function chipExtra(contenedor, texto, alTocar) {
     const b = document.createElement("button");
@@ -266,6 +311,7 @@
     b.textContent = texto;
     b.addEventListener("click", () => alTocar(b));
     contenedor.appendChild(b);
+    return b;
   }
   function ayuda(contenedor, texto) {
     const s = document.createElement("span");
@@ -273,37 +319,71 @@
     s.textContent = texto;
     contenedor.appendChild(s);
   }
+  async function traer(url) {
+    try {
+      return await (await fetch(url)).json();
+    } catch (e) {
+      return { error: "No se pudieron traer los horarios. Probá de nuevo." };
+    }
+  }
 
+  let pedidoHorarios = 0, botonOtros = null;
   async function pedirHorarios() {
+    const pedido = ++pedidoHorarios;
     estado.inicio = null;
     limpiarPrevia();
     actualizar();
-    const cont = $("horarios");
-    if (!estado.empleada || !estado.dur) return;
-    const r = await (await fetch(`/agenda/horarios?empleada=${estado.empleada}&fecha=${datos.fecha}&dur=${estado.dur}`)).json();
+    const cont = $("horarios"), otros = $("otros");
     cont.innerHTML = "";
-    $("otros").innerHTML = "";
-    $("otros").hidden = true;
+    otros.innerHTML = "";
+    otros.hidden = true;
     $("hora-manual").hidden = true;
+    $("nota-hora").hidden = true;
+    if (!estado.empleada || !estado.dur) { ayuda(cont, "Elegí empleada y duración para ver los horarios."); return; }
+    const r = await traer(`/agenda/horarios?empleada=${estado.empleada}&fecha=${datos.fecha}&dur=${estado.dur}`);
+    if (pedido !== pedidoHorarios) return; // mientras tanto se eligió otra cosa
     if (r.error) { ayuda(cont, r.error); return; }
     if (!r.sugeridos.length) ayuda(cont, `${nombreEmp[estado.empleada]} no tiene horarios libres para esa duración ese día.`);
     r.sugeridos.forEach((s) => chipHora(s, cont));
-    r.otros.forEach((s) => chipHora(s, $("otros")));
-    if (r.otros.length) {
-      chipExtra(cont, "Otros horarios", (b) => {
-        $("otros").hidden = !$("otros").hidden;
-        b.classList.toggle("abierto", !$("otros").hidden);
-      });
-    }
-    chipExtra(cont, "Fuera de horario", () => abrirManual("Antes o después de su horario, o un día que no atiende. Al agendar te pide confirmar."));
-    chipExtra(cont, "Sobreturno", () => abrirManual("Encima de otro turno. Al agendar te avisa cuánto se pisan y te pide confirmar."));
+    r.otros.forEach((s) => chipHora(s, otros));
+    botonOtros = r.otros.length ? chipExtra(cont, "Otros horarios", (b) => {
+      otros.hidden = !otros.hidden;
+      b.classList.toggle("abierto", !otros.hidden);
+    }) : null;
+    chipExtra(cont, "Fuera de horario", () => abrirManual(AYUDA_FUERA));
+    chipExtra(cont, "Sobreturno", () => abrirManual(AYUDA_SOBRETURNO));
+    volverALaHora();
   }
 
-  function abrirManual(texto) {
+  // La hora que había elegido: si está libre queda elegida; si no, se avisa y se puede usar igual.
+  function volverALaHora() {
+    const hora = estado.deseado;
+    if (!hora) return;
+    if (estado.manual) { abrirManual("Al agendar te avisa lo que pasa a esa hora y te pide confirmar.", hora, false); return; }
+    const chip = document.querySelector(`#horarios .chip-hora[data-inicio="${hora}"], #otros .chip-hora[data-inicio="${hora}"]`);
+    if (chip) {
+      if (chip.parentNode.id === "otros") {
+        $("otros").hidden = false;
+        if (botonOtros) botonOtros.classList.add("abierto");
+      }
+      elegirChip(chip);
+      return;
+    }
+    $("nota-hora-texto").textContent = `No hay lugar a las ${verHora(hora)} con ${nombreEmp[estado.empleada]}.`;
+    $("usar-igual").textContent = `Usar las ${verHora(hora)} igual`;
+    $("nota-hora").hidden = false;
+  }
+  $("usar-igual").addEventListener("click", () => {
+    abrirManual("Al agendar te avisa lo que pasa a esa hora y te pide confirmar.", estado.deseado);
+  });
+
+  function abrirManual(texto, hora = null, enfocar = true) {
     document.querySelectorAll("#horarios .chip-hora, #otros .chip-hora").forEach((c) => c.classList.remove("elegido"));
+    $("nota-hora").hidden = true;
     $("hora-manual").hidden = false;
     $("ayuda-manual").textContent = texto;
-    $("inicio-manual").focus();
+    if (hora) $("inicio-manual").value = verHora(hora);
+    if (enfocar) $("inicio-manual").focus();
     leerManual();
   }
   function ordenarHora(texto) {
@@ -316,14 +396,18 @@
     return `${dos(h)}:${dos(m)}`;
   }
   function leerManual() {
-    const hora = ordenarHora($("inicio-manual").value || "");
+    const texto = $("inicio-manual").value || "";
+    const hora = ordenarHora(texto);
+    if (!texto.trim()) { estado.deseado = null; estado.manual = false; }
     if (!hora || !estado.dur) { estado.inicio = null; limpiarPrevia(); actualizar(); return; }
+    estado.deseado = hora;
+    estado.manual = true;
     elegirHorario(hora, aHora(aMin(hora) + estado.dur), true);
   }
   $("inicio-manual").addEventListener("input", leerManual);
   $("inicio-manual").addEventListener("blur", () => {
     const hora = ordenarHora($("inicio-manual").value || "");
-    if (hora) $("inicio-manual").value = hora;
+    if (hora) $("inicio-manual").value = verHora(hora);
   });
 
   function elegirHorario(ini, fin, manual) {
@@ -334,22 +418,28 @@
     actualizar();
   }
 
-  // ---------------------------------------------------------------- turnos seguidos con 2 empleadas (RF6)
-  async function pedirSeguidos(conservar) {
-    const elegida = conservar && estado.opcion ? estado.opcion.inicio_a : null;
+  // ---------------------------------------------------------------- Dos juntos: la 2° arranca cuando termina la 1° (RF6)
+  let pedidoSeguidos = 0;
+  async function pedirSeguidos() {
+    const pedido = ++pedidoSeguidos;
     estado.opcion = null;
     limpiarPrevia();
     actualizar();
-    const cont = $("opciones");
-    const otras = $("otras-opciones");
-    if (!estado.a || !estado.da || !estado.b || !estado.db) return;
+    const cont = $("opciones"), otras = $("otras-opciones"), nota = $("nota-dos");
     cont.innerHTML = "";
     otras.innerHTML = "";
     otras.hidden = true;
+    nota.hidden = true;
+    if (!estado.a || !estado.da || !estado.b || !estado.db) {
+      ayuda(cont, estado.a && estado.da ? "Elegí la 2° empleada y cuánto dura su turno." : "Elegí las dos empleadas y cuánto dura cada turno.");
+      previaPrimero(true); // por ejemplo, después de tocar un LIBRE: ya se ve dónde cae el 1°
+      return;
+    }
     if (estado.a === estado.b) { ayuda(cont, "Elegí dos empleadas distintas."); return; }
     const p = new URLSearchParams({ a: estado.a, da: estado.da, b: estado.b, db: estado.db, fecha: datos.fecha });
     if ($("clienta_id").value) p.set("clienta", $("clienta_id").value);
-    const r = await (await fetch(`/agenda/seguidos?${p}`)).json();
+    const r = await traer(`/agenda/seguidos?${p}`);
+    if (pedido !== pedidoSeguidos) return;
     if (r.error) { ayuda(cont, r.error); return; }
     if (!r.sugeridos.length && !r.otros.length) {
       ayuda(cont, `Ese día no hay un horario en que ${nombreEmp[estado.b]} esté libre justo cuando termina ${nombreEmp[estado.a]}.`);
@@ -364,7 +454,10 @@
       if (o.aviso) b.title = "La clienta ya tiene otro turno a esa hora: al agendar te pide confirmar";
       b.addEventListener("click", () => {
         document.querySelectorAll("#opciones .chip-hora, #otras-opciones .chip-hora").forEach((c) => c.classList.toggle("elegido", c === b));
+        nota.hidden = true;
         estado.opcion = o;
+        estado.deseado = o.inicio_a;
+        estado.manual = false;
         redibujarPrevia(true);
         actualizar();
       });
@@ -373,16 +466,27 @@
     if (!r.sugeridos.length) ayuda(cont, "Sin horarios pegados: mirá los otros.");
     r.sugeridos.forEach((o) => chip(o, cont));
     r.otros.forEach((o) => chip(o, otras));
-    if (r.otros.length) {
-      chipExtra(cont, "Otros horarios", (b) => { otras.hidden = !otras.hidden; b.classList.toggle("abierto", !otras.hidden); });
-    }
-    if (elegida) {
-      const antes = document.querySelector(`#opciones .chip-hora[data-inicio="${elegida}"], #otras-opciones .chip-hora[data-inicio="${elegida}"]`);
+    const botonOtras = r.otros.length ?
+      chipExtra(cont, "Otros horarios", (b) => { otras.hidden = !otras.hidden; b.classList.toggle("abierto", !otras.hidden); }) : null;
+    if (estado.deseado) {
+      const antes = document.querySelector(`#opciones .chip-hora[data-inicio="${estado.deseado}"], #otras-opciones .chip-hora[data-inicio="${estado.deseado}"]`);
       if (antes) {
-        if (antes.parentNode.id === "otras-opciones") otras.hidden = false;
+        if (antes.parentNode.id === "otras-opciones") {
+          otras.hidden = false;
+          if (botonOtras) botonOtras.classList.add("abierto");
+        }
         antes.click();
+      } else {
+        nota.textContent = `No hay lugar para empezar a las ${verHora(estado.deseado)} con ${nombreEmp[estado.a]} ` +
+          `y seguir con ${nombreEmp[estado.b]}: elegí otro horario.`;
+        nota.hidden = false;
       }
     }
+  }
+  function previaPrimero(desplazar) {
+    if (estado.modo !== "dos" || !estado.a || !estado.da || !estado.deseado) return;
+    const fin = aHora(aMin(estado.deseado) + estado.da);
+    previa(estado.a, estado.deseado, fin, `1° ${nombreEmp[estado.a]} · ${verHora(estado.deseado)}–${verHora(fin)}`, desplazar);
   }
 
   // ---------------------------------------------------------------- dónde cae en el día (RF7)
@@ -390,12 +494,15 @@
     limpiarPrevia();
     const quien = $("clienta_id").value ? campo.value : "Turno nuevo";
     if (estado.modo === "uno" && estado.inicio && estado.empleada) {
-      previa(estado.empleada, estado.inicio, estado.fin, `${quien} · ${nombreEmp[estado.empleada]} · ${estado.inicio}–${estado.fin}`, desplazar);
+      previa(estado.empleada, estado.inicio, estado.fin,
+        `${quien} · ${nombreEmp[estado.empleada]} · ${verHora(estado.inicio)}–${verHora(estado.fin)}`, desplazar);
     }
     if (estado.modo === "dos" && estado.opcion && estado.opcion.fin_b) {
       const o = estado.opcion;
-      previa(estado.a, o.inicio_a, o.fin_a, `1° ${nombreEmp[estado.a]} · ${o.inicio_a}–${o.fin_a}`, desplazar);
-      previa(estado.b, o.inicio_b, o.fin_b, `2° ${nombreEmp[estado.b]} · ${o.inicio_b}–${o.fin_b}`, false);
+      previa(estado.a, o.inicio_a, o.fin_a, `1° ${nombreEmp[estado.a]} · ${verHora(o.inicio_a)}–${verHora(o.fin_a)}`, desplazar);
+      previa(estado.b, o.inicio_b, o.fin_b, `2° ${nombreEmp[estado.b]} · ${verHora(o.inicio_b)}–${verHora(o.fin_b)}`, false);
+    } else if (estado.modo === "dos" && (!estado.b || !estado.db)) {
+      previaPrimero(desplazar);
     }
   }
   function previa(emp, ini, fin, texto, desplazar) {
@@ -414,9 +521,17 @@
     etiqueta.textContent = texto;
     d.appendChild(etiqueta);
     linea.appendChild(d);
-    if (desplazar) d.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (desplazar) mostrarEnCaja(d, true);
   }
   function limpiarPrevia() { linea.querySelectorAll(".previa").forEach((p) => p.remove()); }
+
+  // Lleva la vista del día hasta un turno o una previa, sin mover la página.
+  function mostrarEnCaja(el, suave) {
+    const arriba = linea.offsetTop + el.offsetTop, alto = el.offsetHeight;
+    if (arriba >= caja.scrollTop + 8 && arriba + alto <= caja.scrollTop + caja.clientHeight - 8) return;
+    const margen = Math.max(16, (caja.clientHeight - alto) / 2);
+    caja.scrollTo({ top: Math.max(0, arriba - margen), behavior: suave ? "smooth" : "auto" });
+  }
 
   // ---------------------------------------------------------------- botón Agendar
   function actualizar() {
@@ -431,11 +546,11 @@
     $("f-inicio_a").value = estado.opcion ? estado.opcion.inicio_a : "";
     let texto = "Agendar", listo = false;
     if (estado.modo === "uno" && estado.inicio) {
-      texto = `Agendar ${estado.inicio}–${estado.fin}`;
+      texto = `Agendar ${verHora(estado.inicio)}–${verHora(estado.fin)}`;
       listo = hayClienta && Boolean(estado.empleada && estado.dur);
     }
     if (estado.modo === "dos" && estado.opcion && estado.opcion.fin_b) {
-      texto = `Agendar ${estado.opcion.inicio_a}–${estado.opcion.fin_b}`;
+      texto = `Agendar ${verHora(estado.opcion.inicio_a)}–${verHora(estado.opcion.fin_b)}`;
       listo = hayClienta;
     }
     listo = listo && !datos.solo_lectura;
@@ -462,7 +577,10 @@
     linea.querySelectorAll(".evento.seleccionado").forEach((e) => e.classList.remove("seleccionado"));
   }
   $("cerrar-detalle").addEventListener("click", cerrarDetalle);
-  $("dt-no").addEventListener("click", () => { $("dt-confirmar").hidden = true; $("dt-acciones").hidden = false; });
+  $("dt-no").addEventListener("click", () => {
+    $("dt-confirmar").hidden = true;
+    $("dt-acciones").hidden = false;
+  });
   $("dt-cancelar").addEventListener("click", () => {
     $("dt-confirmar").hidden = false;
     $("dt-acciones").hidden = true;
@@ -494,35 +612,36 @@
     detalle.hidden = false;
     ubicarDetalle(el);
   }
-  // Abajo del turno; si no entra (cerca del final del día), arriba.
+  // Abajo del turno si entra en lo que se ve de la vista del día; si no, arriba.
   function ubicarDetalle(el) {
-    const abajo = el.offsetTop + el.offsetHeight + 6;
-    const alto = detalle.offsetHeight + 120; // lugar para la confirmación
-    detalle.style.top = `${abajo + alto > linea.clientHeight && el.offsetTop > alto ? el.offsetTop - detalle.offsetHeight - 6 : abajo}px`;
+    const alto = detalle.offsetHeight;
+    const abajo = el.offsetTop + el.offsetHeight + 6, arriba = el.offsetTop - alto - 6;
+    const finVisible = caja.scrollTop + caja.clientHeight - linea.offsetTop;
+    const inicioVisible = caja.scrollTop - linea.offsetTop;
+    detalle.style.top = `${abajo + alto <= finVisible || arriba < inicioVisible ? abajo : arriba}px`;
+    mostrarEnCaja(detalle, true);
   }
 
   // Tocar un LIBRE (o un tiempo libre / hueco corto) precarga la empleada y el horario (RF7).
+  // En Dos juntos, es el 1° turno: la 2° empleada se elige aparte.
   async function precargar(el) {
     const emp = Number(el.dataset.emp);
     const inicio = aHora(Number(el.dataset.ini));
     const largo = Number(el.dataset.fin) - Number(el.dataset.ini);
+    const durDelLibre = largo <= 120 && largo % 15 === 0 ? largo : bloqueEmp[emp];
     cerrarDetalle();
-    cambiarModo("uno");
-    estado.empleada = emp;
-    marcar($("empleadas"), emp);
-    if (!estado.dur) {
-      estado.dur = largo <= 120 && largo % 15 === 0 ? largo : bloqueEmp[emp];
-      marcar($("duraciones"), estado.dur);
-    }
-    await pedirHorarios();
-    const chip = document.querySelector(`#horarios .chip-hora[data-inicio="${inicio}"], #otros .chip-hora[data-inicio="${inicio}"]`);
-    if (chip) {
-      if (chip.parentNode.id === "otros") $("otros").hidden = false;
-      chip.click();
+    estado.deseado = inicio;
+    estado.manual = false;
+    if (estado.modo === "dos") {
+      estado.a = emp;
+      marcar(grupoDos("a"), emp);
+      if (!estado.da) { estado.da = durDelLibre; marcar(grupoDos("da"), estado.da); }
+      await pedirSeguidos();
     } else {
-      abrirManual("");
-      $("inicio-manual").value = inicio;
-      leerManual();
+      estado.empleada = emp;
+      marcar($("empleadas"), emp);
+      if (!estado.dur) { estado.dur = durDelLibre; marcar($("duraciones"), estado.dur); }
+      await pedirHorarios();
     }
     $("form-agendar").scrollIntoView({ block: "start", behavior: "smooth" });
     if (!$("clienta_id").value) campo.focus({ preventScroll: true });
@@ -545,55 +664,131 @@
       e.classList.toggle("oculto", Boolean(emp) && e.dataset.emp !== "" && e.dataset.emp !== emp);
     });
   });
-  $("zoom").addEventListener("click", (ev) => {
-    const b = ev.target.closest("button");
-    if (!b) return;
-    $("zoom").querySelectorAll("button").forEach((x) => x.classList.toggle("activo", x === b));
-    linea.style.setProperty("--h", `${b.dataset.h}px`);
+
+  // La vista del día tiene siempre el mismo alto: sin zoom entra el día entero; al acercar (botones,
+  // dos dedos en el celular o Ctrl + rueda en la compu) se recorre para arriba y para abajo.
+  const ZOOM_MAX = 6, PASO_ZOOM = 1.5, CLAVE_ZOOM = "agenda-zoom";
+  const totalMin = Number(linea.dataset.total) || 630;
+  let zoom = 1, hActual = 0, altoCaja = 0;
+  try { zoom = Number(localStorage.getItem(CLAVE_ZOOM)) || 1; } catch (e) { zoom = 1; }
+  function guardarZoom() {
+    try { localStorage.setItem(CLAVE_ZOOM, String(zoom)); } catch (e) { /* sin almacenamiento: no pasa nada */ }
+  }
+  function aplicarZoom(nuevo, yPantalla) {
+    nuevo = Math.min(ZOOM_MAX, Math.max(1, nuevo));
+    const y = yPantalla == null ? caja.clientHeight / 2 : yPantalla - caja.getBoundingClientRect().top;
+    const minuto = hActual ? (caja.scrollTop + y - linea.offsetTop) * 60 / hActual : null; // queda en el mismo lugar
+    altoCaja = caja.clientHeight;
+    zoom = nuevo;
+    hActual = Math.max(30, (altoCaja - 32) / (totalMin / 60)) * zoom;
+    linea.style.setProperty("--h", `${hActual}px`);
+    if (minuto !== null) caja.scrollTop = minuto * hActual / 60 + linea.offsetTop - y;
+    $("zoom-menos").disabled = zoom <= 1.001;
+    $("zoom-mas").disabled = zoom >= ZOOM_MAX - 0.001;
+  }
+  $("zoom-menos").addEventListener("click", () => { aplicarZoom(zoom / PASO_ZOOM); guardarZoom(); });
+  $("zoom-mas").addEventListener("click", () => { aplicarZoom(zoom * PASO_ZOOM); guardarZoom(); });
+  caja.addEventListener("wheel", (ev) => {
+    if (!ev.ctrlKey) return; // la rueda sola recorre el día; con Ctrl hace zoom
+    ev.preventDefault();
+    aplicarZoom(zoom * Math.min(1.4, Math.max(0.7, Math.exp(-ev.deltaY / 300))), ev.clientY);
+    guardarZoom();
+  }, { passive: false });
+  let pellizco = null;
+  const distancia = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  caja.addEventListener("touchstart", (ev) => {
+    if (ev.touches.length === 2) pellizco = { d: distancia(ev.touches) || 1, zoom };
+  }, { passive: true });
+  caja.addEventListener("touchmove", (ev) => {
+    if (!pellizco || ev.touches.length !== 2) return;
+    ev.preventDefault(); // que no agrande toda la página
+    aplicarZoom(pellizco.zoom * distancia(ev.touches) / pellizco.d, (ev.touches[0].clientY + ev.touches[1].clientY) / 2);
+  }, { passive: false });
+  caja.addEventListener("touchend", (ev) => {
+    if (pellizco && ev.touches.length < 2) { pellizco = null; guardarZoom(); }
   });
+  window.addEventListener("resize", () => { if (caja.clientHeight !== altoCaja) aplicarZoom(zoom); });
   $("ampliar").addEventListener("click", () => {
     const ampliada = $("vista-dia").classList.toggle("ampliada");
     $("ampliar").textContent = ampliada ? "Achicar" : "Ampliar";
+    aplicarZoom(zoom);
   });
+  aplicarZoom(zoom);
+  (function lugarInicial() {
+    const nuevo = linea.querySelector(".evento.nuevo");
+    if (nuevo) { mostrarEnCaja(nuevo, false); return; }
+    if (datos.fecha === datos.hoy) {
+      const ahora = new Date();
+      caja.scrollTop = Math.max(0, (ahora.getHours() * 60 + ahora.getMinutes() - desde - 60) * hActual / 60);
+    }
+  })();
+
+  // ---------------------------------------------------------------- panel de Verificación (RF16)
+  const enCelular = window.matchMedia("(max-width: 600px)");
+  document.querySelectorAll(".verif").forEach((v) => {
+    const acciones = v.querySelector(".verif-acciones");
+    if (!acciones) return;
+    const paneles = [...v.querySelectorAll(".verif-panel[data-panel]")];
+    const abrir = (cual) => {
+      paneles.forEach((f) => { f.hidden = f.dataset.panel !== cual; });
+      acciones.querySelectorAll("[data-abrir]").forEach((b) => b.setAttribute("aria-expanded", String(b.dataset.abrir === cual)));
+      const panel = paneles.find((f) => f.dataset.panel === cual);
+      if (panel) panel.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    };
+    acciones.addEventListener("click", (ev) => {
+      const b = ev.target.closest("[data-abrir]");
+      if (b) abrir(b.getAttribute("aria-expanded") === "true" ? null : b.dataset.abrir);
+    });
+    v.querySelectorAll("[data-cerrar]").forEach((x) => x.addEventListener("click", () => abrir(null)));
+    const buscador = v.querySelector(".buscar-clienta");
+    if (!buscador) return;
+    const resultados = v.querySelector(".resultados-clienta");
+    buscador.addEventListener("input", () => {
+      resultados.innerHTML = "";
+      const texto = buscador.value.trim();
+      if (!texto) return;
+      const halladas = buscar(texto);
+      halladas.forEach((c) => {
+        const b = document.createElement("button");
+        b.type = "submit";
+        b.name = "clienta_id";
+        b.value = c.id;
+        b.className = "opcion-clienta";
+        b.innerHTML = "<b></b><span></span>";
+        b.querySelector("b").textContent = c.nombre;
+        b.querySelector("span").textContent = c.telefono || "Sin teléfono";
+        resultados.appendChild(b);
+      });
+      if (!halladas.length) ayuda(resultados, "No hay ninguna con ese nombre o teléfono: usá «Agregar clienta».");
+    });
+    buscador.addEventListener("keydown", (ev) => { if (ev.key === "Enter") ev.preventDefault(); });
+  });
+  // Al resolver un pendiente se vuelve a la Agenda como estaba: mismo día y lo elegido arriba.
+  document.querySelectorAll(".verif-panel").forEach((f) => f.addEventListener("submit", () => {
+    const p = parametrosSeleccion();
+    p.set("fecha", datos.fecha);
+    f.querySelector('input[name="volver"]').value = `${datos.url_agenda}?${p}#${enCelular.matches ? "panel-verif" : "vista-dia"}`;
+  }));
+  const conError = document.querySelector(".verif-panel:not([hidden]) .error-campo");
+  if (conError) conError.closest(".verif").scrollIntoView({ block: "center" });
 
   // ---------------------------------------------------------------- volver a lo elegido
   (async function restaurar() {
     const sel = datos.seleccion || {};
     if (sel.clienta_id) {
       const c = datos.clientas.find((x) => String(x.id) === String(sel.clienta_id));
-      if (c) elegirClienta(c);
+      if (c) elegirClienta(c, false);
     }
-    if (sel.modo === "dos") {
-      cambiarModo("dos");
-      ["a", "da", "b", "db"].forEach((k) => {
-        if (sel[k]) {
-          estado[k] = Number(sel[k]);
-          marcar(document.querySelector(`#bloque-dos [data-campo="${k}"]`), estado[k]);
-        }
-      });
-      if (sel.inicio_a) estado.opcion = { inicio_a: sel.inicio_a };
-      await pedirSeguidos(true);
-      actualizar();
-      return;
-    }
-    if (sel.empleada) { estado.empleada = Number(sel.empleada); marcar($("empleadas"), estado.empleada); }
-    if (sel.dur) { estado.dur = Number(sel.dur); marcar($("duraciones"), estado.dur); }
-    if (estado.empleada && estado.dur) {
-      await pedirHorarios();
-      if (sel.inicio) {
-        if (sel.manual) {
-          abrirManual("");
-          $("inicio-manual").value = sel.inicio;
-          leerManual();
-        } else {
-          const chip = document.querySelector(`#horarios .chip-hora[data-inicio="${sel.inicio}"], #otros .chip-hora[data-inicio="${sel.inicio}"]`);
-          if (chip) {
-            if (chip.parentNode.id === "otros") $("otros").hidden = false;
-            chip.click();
-          }
-        }
-      }
-    }
+    ["empleada", "dur", "a", "da", "b", "db"].forEach((k) => {
+      if (sel[k] && Number(sel[k]) > 0) estado[k] = Number(sel[k]);
+    });
+    const modo = sel.modo === "dos" ? "dos" : "uno";
+    const hora = ordenarHora((modo === "dos" ? (sel.inicio_a || sel.inicio) : (sel.inicio || sel.inicio_a)) || "");
+    estado.deseado = hora;
+    estado.manual = Boolean(hora && sel.manual && modo === "uno");
+    marcarTodo();
+    mostrarModo(modo);
+    if (modo === "dos") await pedirSeguidos(); else await pedirHorarios();
     actualizar();
   })();
 })();

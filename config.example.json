@@ -8,6 +8,7 @@
   "password_local": "cambiar-en-produccion",
   "semanas_libre_adelante": 6,
   "intervalo_sync_segundos": 15,
+  "ultimo_turno": "18:30",
   "empleadas": [
     {
       "id": 1,

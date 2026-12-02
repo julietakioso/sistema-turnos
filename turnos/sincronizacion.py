@@ -662,7 +662,8 @@ class Sincronizador:
             for emp in self.empleadas:
                 esperados = calcular_bloques_libre_dia(emp, fecha, turnos_dia, bloqueos_dia, self.tz,
                                                        ahora=self._ahora,
-                                                       fecha_implementacion=self.config.fecha_implementacion)
+                                                       fecha_implementacion=self.config.fecha_implementacion,
+                                                       ultimo_inicio=self.config.ultimo_turno)
                 guardados = libres[(emp.id, fecha)]
                 por_id = {g.bloque.id: g for g in guardados}
                 diff = diff_bloques_libre([g.bloque for g in guardados], esperados, self._ahora)

@@ -141,6 +141,23 @@ def test_intervalo_sync_y_guardar_config_roundtrip(tmp_path: Path) -> None:
     assert cargar_config(destino) == cfg
 
 
+def test_ultimo_turno_por_defecto_y_roundtrip(tmp_path: Path) -> None:
+    from datetime import time
+
+    cfg = cargar_config_desde_dict(_config_valida())
+    assert cfg.ultimo_turno == time(18, 30)  # más tarde es sobreturno
+    data = _config_valida()
+    data["ultimo_turno"] = "18:00"
+    cfg = cargar_config_desde_dict(data)
+    destino = tmp_path / "config.json"
+    guardar_config(cfg, destino)
+    assert cargar_config(destino).ultimo_turno == time(18, 0)
+    for invalido in ("25:00", "18", 1830, ""):
+        data["ultimo_turno"] = invalido
+        with pytest.raises(ConfigError, match="ultimo_turno"):
+            cargar_config_desde_dict(data)
+
+
 def test_horario_cortado_multiples_franjas_roundtrip_y_rechaza_superpuestas(tmp_path: Path) -> None:
     data = _config_valida()
     data["empleadas"][0]["horarios_por_dia"]["martes"] = [

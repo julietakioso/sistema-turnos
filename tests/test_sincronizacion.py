@@ -122,6 +122,16 @@ def test_primera_pasada_crea_los_libre_y_la_segunda_no_hace_nada(entorno):
     assert otra.escrituras == 0 and len(entorno.servicio.llamadas_de("insert")) == inserciones
 
 
+def test_no_crea_libre_que_arranquen_despues_del_ultimo_turno(entorno):
+    entorno.config = crear_config(empleadas=[
+        {"id": 2, "nombre": "Nati", "color_id": NATI, "bloque_habitual_min": 60,
+         "horarios_por_dia": {"miercoles": {"inicio": "16:00", "fin": "21:00"}}},
+    ])
+    entorno.sync()
+    # De 16 a 21 entrarían 5 LIBRE, pero de las 18:30 en adelante sería sobreturno.
+    assert [f[1] for f in entorno.activos("LIBRE")] == ["16:00", "17:00", "18:00"]
+
+
 def test_simular_no_escribe_en_el_calendar_ni_en_la_base(entorno):
     entorno.evento("Ana Ruiz - Lara", h("16:30"), h("18:00"), LARA)
     r = entorno.sync(simular=True)

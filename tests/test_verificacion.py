@@ -1,0 +1,226 @@
+"""Panel de Verificación: agregar la clienta, elegir otra o ignorar el evento (RF16)."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, time, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from turnos.base_datos import conectar
+from turnos.calendario_google import ClienteCalendar
+from turnos.clientas import DatosClientaInvalidosError, guardar_clienta, obtener_clienta
+from turnos.config import cargar_config_desde_dict
+from turnos.modelos import EstadoTurno, EstadoVerificacion, MotivoVerificacion
+from turnos.proceso_sync import CLAVE_PEDIDO
+from turnos.repositorio import Repositorio
+from turnos.sincronizacion import Sincronizador
+from turnos.verificacion import (
+    NoSePuedeResolver,
+    agregar_clienta,
+    clienta_del_pendiente,
+    ignorar_turno,
+    vincular_clienta,
+)
+
+TZ = ZoneInfo("America/Argentina/Buenos_Aires")
+AHORA = datetime(2026, 12, 1, 15, 30, tzinfo=TZ)  # martes
+MIE = date(2026, 12, 2)
+LARA, NATI = "4", "2"
+
+
+def h(hhmm: str, dia: date = MIE) -> datetime:
+    return datetime.combine(dia, time.fromisoformat(hhmm), tzinfo=TZ)
+
+
+CONFIG = cargar_config_desde_dict({
+    "zona_horaria": "America/Argentina/Buenos_Aires",
+    "fecha_implementacion": "2026-12-01",
+    "modo_solo_lectura": False,
+    "calendario_id": "cal-prueba",
+    "password_local": "x",
+    "semanas_libre_adelante": 1,
+    "empleadas": [
+        {"id": 1, "nombre": "Lara", "color_id": LARA, "bloque_habitual_min": 90,
+         "horarios_por_dia": {"martes": {"inicio": "15:00", "fin": "19:30"},
+                              "miercoles": {"inicio": "15:00", "fin": "19:30"}}},
+        {"id": 2, "nombre": "Nati", "color_id": NATI, "bloque_habitual_min": 60,
+         "horarios_por_dia": {"miercoles": {"inicio": "14:00", "fin": "19:00"}}},
+    ],
+})
+
+
+class Entorno:
+    def __init__(self, conexion, servicio) -> None:  # noqa: ANN001
+        self.repo = Repositorio(conexion, TZ)
+        self.servicio = servicio
+        self.cliente = ClienteCalendar(servicio, "cal-prueba", TZ, solo_lectura=False)
+
+    def evento(self, titulo: str, ini: datetime, fin: datetime, color: str | None = LARA) -> str:
+        campos: dict[str, Any] = {"summary": titulo, "start": {"dateTime": ini.isoformat()},
+                                  "end": {"dateTime": fin.isoformat()}}
+        if color:
+            campos["colorId"] = color
+        return self.servicio.agregar_evento(**campos)["id"]
+
+    def sync(self, ahora: datetime = AHORA):  # noqa: ANN201
+        return Sincronizador(self.repo, self.cliente, CONFIG).sincronizar(ahora)
+
+    def pendiente(self, motivo: MotivoVerificacion = MotivoVerificacion.NOMBRE_DESCONOCIDO):  # noqa: ANN201
+        [v] = self.repo.verificaciones(motivo=motivo)
+        return v
+
+    def titulo(self, evento_id: str) -> str:
+        return self.servicio.eventos[evento_id]["summary"]
+
+    def vincular(self, v, clienta_id: int, ahora: datetime = AHORA):  # noqa: ANN001, ANN201
+        return vincular_clienta(self.repo, self.cliente, CONFIG, verificacion_id=v.id, clienta_id=clienta_id,
+                                ahora=ahora)
+
+    def agregar(self, v, ahora: datetime = AHORA, **datos: Any):  # noqa: ANN001, ANN201
+        return agregar_clienta(self.repo, self.cliente, CONFIG, verificacion_id=v.id, ahora=ahora,
+                               **{"telefono": "", **datos})
+
+
+@pytest.fixture
+def e(tmp_path, servicio_falso):
+    conexion = conectar(tmp_path / "turnos.db")
+    yield Entorno(conexion, servicio_falso)
+    conexion.close()
+
+
+def test_agregar_clienta_corrige_el_nombre_en_el_calendar(e):
+    evento = e.evento("jorgelina ioso 11 2233 4455 - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    v = e.pendiente()
+    datos = clienta_del_pendiente(e.repo, CONFIG, v)
+    assert (datos.nombre, datos.apellido, datos.telefono) == ("Jorgelina", "Ioso", "11 2233-4455")
+
+    r = e.agregar(v, nombre="Jorgelina", apellido="Kioso", telefono=datos.telefono)
+    assert r.clienta.nombre_completo == "Jorgelina Kioso" and r.clienta.telefono == "5491122334455"
+    assert e.titulo(evento) == "Jorgelina Kioso - Lara" and r.titulo_cambiado
+    assert r.turno.turno.clienta_id == r.clienta.id and r.turno.titulo == "Jorgelina Kioso - Lara"
+    assert e.repo.verificaciones() == []
+    assert e.repo.leer_estado(CLAVE_PEDIDO)  # pide sincronizar enseguida
+    # La sincronización siguiente lo deja como está: no vuelve el pendiente ni se desvincula.
+    otra = e.sync(AHORA + timedelta(seconds=15))
+    assert otra.verificaciones_nuevas == 0
+    assert e.repo.obtener_turno(r.turno.turno.id).turno.clienta_id == r.clienta.id
+
+
+def test_si_borra_el_telefono_del_formulario_no_se_toma_del_titulo(e):
+    e.evento("Bea Sosa 11 2233 4455 - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    r = e.agregar(e.pendiente(), nombre="Bea", apellido="Sosa", telefono="")
+    assert r.clienta.telefono is None and not r.telefono_guardado
+
+
+def test_elegir_una_clienta_de_la_lista(e):
+    ana = guardar_clienta(e.repo.conexion, nombre="Ana", apellido="Ruiz", telefono=None)
+    evento = e.evento("Ana R 11 2233 4455 - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    v = e.pendiente()
+    assert [c.id for c in clienta_del_pendiente(e.repo, CONFIG, v).sugeridas] == [ana.id]
+
+    r = e.vincular(v, ana.id)
+    assert e.titulo(evento) == "Ana Ruiz - Lara"
+    assert r.telefono_guardado and obtener_clienta(e.repo.conexion, ana.id).telefono == "5491122334455"
+    assert e.repo.verificaciones() == []
+    assert e.sync(AHORA + timedelta(seconds=15)).verificaciones_nuevas == 0
+
+
+def test_con_servicio_lo_conserva_y_no_pisa_otro_telefono(e):
+    ana = guardar_clienta(e.repo.conexion, nombre="Ana", apellido="Ruiz", telefono="1162345678")
+    evento = e.evento("Anita - Uñas - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    r = e.vincular(e.pendiente(), ana.id)
+    assert e.titulo(evento) == "Ana Ruiz - Uñas - Lara" and not r.telefono_guardado
+    assert obtener_clienta(e.repo.conexion, ana.id).telefono == "5491162345678"
+
+
+def test_turno_que_ya_empezo_no_se_toca_en_el_calendar(e):
+    evento = e.evento("Bea Sosa - Lara", h("15:00", MIE), h("16:30", MIE))
+    e.sync()
+    v = e.pendiente()
+    r = e.agregar(v, ahora=h("15:10", MIE), nombre="Beatriz", apellido="Sosa")
+    assert e.titulo(evento) == "Bea Sosa - Lara" and not r.titulo_cambiado
+    assert r.turno.turno.clienta_id == r.clienta.id and e.repo.verificaciones() == []
+
+
+def test_si_cambio_en_el_calendar_no_toca_nada(e):
+    evento = e.evento("Bea Sosa - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    v = e.pendiente()
+    e.servicio.eventos[evento]["summary"] = "Bea Sosa - Uñas - Lara"
+    e.servicio._sellar(e.servicio.eventos[evento])
+    ana = guardar_clienta(e.repo.conexion, nombre="Ana", apellido="Ruiz", telefono=None)
+    with pytest.raises(NoSePuedeResolver, match="cambió en el Calendar"):
+        e.vincular(v, ana.id)
+    assert e.titulo(evento) == "Bea Sosa - Uñas - Lara"
+    assert e.repo.obtener_turno(v.turno_ids[0]).turno.clienta_id is None and e.repo.verificaciones() == [v]
+
+
+def test_datos_invalidos_no_crean_nada(e):
+    guardar_clienta(e.repo.conexion, nombre="Ana", apellido="Ruiz", telefono="1122334455")
+    e.evento("Bea Sosa - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    v = e.pendiente()
+    with pytest.raises(DatosClientaInvalidosError) as exc:
+        e.agregar(v, nombre="Bea", apellido="", telefono="11 2233-4455")
+    assert set(exc.value.errores) == {"apellido", "telefono"}
+    assert exc.value.clienta_con_mismo_telefono.nombre_completo == "Ana Ruiz"
+    assert len(e.repo.clientas()) == 1 and e.repo.verificaciones() == [v]
+
+
+def test_sin_conexion_la_clienta_queda_y_el_pendiente_sigue(e):
+    e.evento("Bea Sosa - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    v = e.pendiente()
+    with pytest.raises(NoSePuedeResolver, match="Se agregó a Beatriz Sosa"):
+        agregar_clienta(e.repo, None, CONFIG, verificacion_id=v.id, nombre="Beatriz", apellido="Sosa",
+                        telefono="", ahora=AHORA)
+    assert [c.nombre_completo for c in e.repo.clientas()] == ["Beatriz Sosa"] and e.repo.verificaciones() == [v]
+
+
+def test_nombre_compuesto_propone_la_division(e):
+    e.evento("María José Pérez - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    v = e.pendiente(MotivoVerificacion.NOMBRE_COMPUESTO)
+    datos = clienta_del_pendiente(e.repo, CONFIG, v)
+    assert (datos.nombre, datos.apellido) == ("María", "José Pérez")
+    r = e.agregar(v, nombre="María José", apellido="Pérez")
+    assert r.clienta.nombre == "María José" and e.repo.verificaciones() == []
+
+
+def test_si_la_empleada_no_esta_clara_no_cambia_el_titulo(e):
+    evento = e.evento("Bea Sosa - Nati", h("15:00"), h("16:30"), color=LARA)  # color de Lara, nombre de Nati
+    e.sync()
+    v = e.pendiente()
+    r = e.agregar(v, nombre="Beatriz", apellido="Sosa")
+    assert e.titulo(evento) == "Bea Sosa - Nati" and not r.titulo_cambiado
+    assert [p.motivo for p in e.repo.verificaciones()] == [MotivoVerificacion.CONFLICTO_EMPLEADA]
+
+
+def test_ignorar_libera_el_horario(e):
+    e.evento("Comprar esmaltes - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    v = e.pendiente()
+    g = ignorar_turno(e.repo, verificacion_id=v.id, ahora=AHORA)
+    assert g.turno.estado == EstadoTurno.IGNORADO
+    assert [x.estado for x in e.repo.verificaciones(estados=list(EstadoVerificacion))] == [EstadoVerificacion.IGNORADA]
+    e.sync(AHORA + timedelta(seconds=15))
+    libres = [(f"{x.bloque.inicio:%H:%M}") for x in e.repo.libres_entre(h("00:00"), h("23:59")) if x.bloque.empleada_id == 1]
+    assert "15:00" in libres and e.repo.verificaciones() == []  # ya no ocupa el horario ni vuelve a verificación
+
+
+def test_un_pendiente_resuelto_no_se_resuelve_dos_veces(e):
+    ana = guardar_clienta(e.repo.conexion, nombre="Ana", apellido="Ruiz", telefono=None)
+    e.evento("Ana R - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    v = e.pendiente()
+    e.vincular(v, ana.id)
+    with pytest.raises(NoSePuedeResolver, match="ya se resolvió"):
+        e.vincular(v, ana.id)
+    with pytest.raises(NoSePuedeResolver, match="ya se resolvió"):
+        ignorar_turno(e.repo, verificacion_id=v.id, ahora=AHORA)

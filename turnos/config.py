@@ -29,6 +29,7 @@ NOMBRE_DIA_POR_INDICE: dict[int, str] = {v: k for k, v in DIAS_SEMANA.items()}
 INTERVALO_SYNC_DEFECTO_SEG = 15
 INTERVALO_SYNC_MIN_SEG = 10
 INTERVALO_SYNC_MAX_SEG = 300
+ULTIMO_TURNO_DEFECTO = "18:30"  # más tarde es sobreturno
 
 
 class ConfigError(ValueError):
@@ -94,6 +95,8 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
         raise ConfigError(
             f"intervalo_sync_segundos debe estar entre {INTERVALO_SYNC_MIN_SEG} y {INTERVALO_SYNC_MAX_SEG}."
         )
+
+    ultimo_turno = _parsear_hora(data.get("ultimo_turno", ULTIMO_TURNO_DEFECTO), "ultimo_turno")
 
     empleadas_raw = data.get("empleadas")
     if not isinstance(empleadas_raw, list) or not empleadas_raw:
@@ -223,6 +226,7 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
         semanas_libre_adelante=semanas,
         empleadas=tuple(empleadas),
         intervalo_sync_segundos=intervalo_sync,
+        ultimo_turno=ultimo_turno,
     )
 
 
@@ -238,6 +242,7 @@ def config_a_dict(config: ConfigSistema) -> dict[str, Any]:
         "password_local": config.password_local,
         "semanas_libre_adelante": config.semanas_libre_adelante,
         "intervalo_sync_segundos": config.intervalo_sync_segundos,
+        "ultimo_turno": config.ultimo_turno.strftime("%H:%M"),
         "empleadas": [
             {
                 "id": emp.id,
