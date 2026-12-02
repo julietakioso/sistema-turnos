@@ -36,6 +36,11 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
 > **Punto abierto (modo Producción de Google, RNF3):** para pasar la app de **Prueba** a **En producción**, Google ahora exige en la página de marca (*Branding*) una URL de página principal y una URL de política de privacidad válidas (públicas, de un dominio autorizado). En modo Prueba la sesión vence cada 7 días: sirve para el calendario de prueba, pero no para la PC del local. Opciones a decidir antes de la Etapa 7: (1) publicar con dos páginas simples en GitHub Pages desde un repositorio público aparte (el de este proyecto es privado), o (2) usar una cuenta de servicio de Google con el calendario y la hoja compartidos con ella, que no requiere iniciar sesión ni publicar la app (cambia RNF3).
 
 ### En curso
+- [ ] **Etapa 3 — Base local y sincronización** (empezada el 01/12/2026):
+  - [x] Base local: tablas `empleadas`, `turnos`, `bloques_libres`, `bloqueos`, `verificaciones` (con `verificacion_turnos` para agrupar turnos superpuestos) y `estado_sync` en `datos/turnos.db`. Las fechas se guardan en UTC. `turnos/repositorio.py` las lee y escribe, y copia las empleadas de `config.json` a `empleadas` (si dos empleadas intercambian colores no hay choque, y la que sale de la config libera el suyo). Se agregó el motivo `turnos_superpuestos`.
+  - [ ] Motor de sincronización: casos manuales, cancelaciones, bloqueos, turnos superpuestos, recálculo de `LIBRE` y normalización (RF9–RF15).
+  - [ ] Proceso único cada 15 segundos, con espera progresiva ante errores y aviso sin conexión (RF13, RNF4).
+  - [ ] Migración única de `LIBRE` repetidos (RF8), probada en el calendario de prueba.
 - [ ] **Etapa 4 — Pantalla web:** la pestaña **Clientas** ya funciona (01/12/2026). Ver [Pantalla web](#pantalla-web-clientas).
   - `turnos/base_datos.py`: base local SQLite en modo WAL (`datos/turnos.db`, ignorada por Git) con la tabla `clientas`.
   - `turnos/clientas.py`: alta, edición y búsqueda (sin tildes ni mayúsculas, nombre y apellido en cualquier orden o al menos 3 dígitos del teléfono), teléfono validado con `phonenumbers` y único entre clientas, aviso de homónimas y limpieza de nombres (espacios de más; si vienen todo en minúscula o en mayúscula, se capitalizan).

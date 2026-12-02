@@ -31,6 +31,7 @@ class MotivoVerificacion(str, Enum):
     CAMBIO_TURNO_SEGUIDO = "cambio_turno_seguido"
     TELEFONO_EXISTENTE = "telefono_existente"
     CONFLICTO_BLOQUEO = "conflicto_bloqueo"
+    TURNOS_SUPERPUESTOS = "turnos_superpuestos"  # Cargados a mano en el Calendar (RF10/RF16)
 
 
 @dataclass(frozen=True)
