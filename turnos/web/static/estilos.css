@@ -58,6 +58,15 @@ h1 { font-size: 1.6rem; margin: 0 0 1rem; letter-spacing: -0.01em; }
 .estado-sync.ok .punto-estado { background: var(--exito); }
 .estado-sync.error { color: var(--error); font-weight: 600; }
 .estado-sync.error .punto-estado { background: var(--error); }
+/* Botón «Sincronizar»: al lado del estado del Calendar, pide una pasada ya. */
+.form-sincronizar { margin: 0 0 0 -0.75rem; }
+.boton-sync { font: inherit; font-size: 0.82rem; display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0.65rem; min-height: 30px; border: 1px solid var(--borde); border-radius: 999px; background: var(--superficie); color: var(--texto-suave); cursor: pointer; white-space: nowrap; }
+.boton-sync:hover { color: var(--acento-oscuro); border-color: var(--acento); }
+.boton-sync:disabled { cursor: progress; color: var(--acento-oscuro); border-color: var(--acento); background: var(--acento-suave); }
+.icono-sync { display: inline-block; font-size: 1rem; line-height: 1; }
+.boton-sync.girando .icono-sync { animation: girar 0.9s linear infinite; }
+@keyframes girar { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .boton-sync.girando .icono-sync { animation: none; } }
 
 /* Contenido */
 .contenido { max-width: 880px; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; }
@@ -571,6 +580,10 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
   .barra { padding: 0 0.75rem; gap: 0.5rem; flex-wrap: wrap; justify-content: space-between; }
   .marca { padding: 0.9rem 0.25rem 0; }
   .salir { padding-top: 0.5rem; }
+  /* En el celular el botón queda solo con el ícono, para que entre en el mismo renglón. */
+  .form-sincronizar { margin-left: -0.25rem; }
+  .boton-sync { padding: 0.2rem 0.5rem; }
+  .boton-sync .texto-sync { display: none; }
   .pestanas { order: 3; flex-basis: 100%; gap: 0; }
   .pestana { padding: 0.7rem 0.6rem; }
   .fila-campos, .telefono-grupo { grid-template-columns: 1fr; }

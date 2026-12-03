@@ -7,6 +7,8 @@
 - **Sin internet o errores de Google:** no se cae. Guarda el aviso para la pantalla y reintenta con
   espera progresiva (hasta 1 minuto sin conexión, hasta 5 minutos ante otros errores).
 - **Cambios locales:** ``pedir_sincronizacion`` adelanta la próxima pasada (RF10).
+- **Botón «Sincronizar»:** la pantalla pide una pasada y ``esperar_pasada`` espera a que termine una
+  que haya arrancado después del pedido, para mostrar cómo quedó.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ import json
 import os
 import socket
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -33,12 +36,15 @@ CLAVE_PEDIDO = "pedido_sync"
 CLAVE_ERROR = "ultimo_error"
 CLAVE_ERROR_DESDE = "ultimo_error_desde"
 CLAVE_ULTIMA = "ultima_sync"
+CLAVE_INTENTO = "ultimo_intento"  # cuándo arrancó la última pasada que terminó, bien o con error
+CLAVE_RESUMEN = "resumen_ultima"  # qué cambió en la última pasada que anduvo, para la pantalla
 VENCIMIENTO_TURNO = timedelta(seconds=60)
 RENOVAR_CADA = timedelta(seconds=10)
 ESPERA_MAX_SIN_CONEXION = 60
 ESPERA_MAX_ERROR = 300
 ESPERA_SESION_VENCIDA = 300
 ESPERA_SI_QUEDAN_ESCRITURAS = 2
+ESPERA_SINCRONIZAR_AHORA = 20  # lo que la pantalla espera la pasada pedida con el botón
 
 AVISO_SIN_CONEXION = "Sin conexión a internet: el sistema reintenta solo."
 AVISO_SESION = "Hay que volver a iniciar sesión con Google: python -m turnos.cli_google login"
@@ -89,6 +95,42 @@ class EstadoSync:
     error: str | None
     error_desde: datetime | None
     activa: bool
+
+
+def resumen_corto(r: ResultadoSync) -> str:
+    """Qué cambió en una pasada, en pocas palabras («1 turno nuevo y 2 LIBRE acomodados»)."""
+    conteos = (
+        (r.turnos_nuevos + r.libres_ocupados, "turno nuevo", "turnos nuevos"),
+        (r.turnos_modificados, "turno cambiado", "turnos cambiados"),
+        (r.turnos_cancelados, "turno cancelado", "turnos cancelados"),
+        (r.bloqueos_nuevos, "bloqueo nuevo", "bloqueos nuevos"),
+        (r.verificaciones_nuevas, "para revisar", "para revisar"),
+        (r.libres_creados + r.libres_borrados + r.libres_corregidos, "LIBRE acomodado", "LIBRE acomodados"),
+        (r.titulos_normalizados, "título corregido", "títulos corregidos"),
+    )
+    partes = [f"{n} {uno if n == 1 else varios}" for n, uno, varios in conteos if n]
+    if not partes:
+        return ""
+    return partes[0] if len(partes) == 1 else f"{', '.join(partes[:-1])} y {partes[-1]}"
+
+
+def esperar_pasada(repo: Repositorio, pedido: datetime, *, segundos: float = ESPERA_SINCRONIZAR_AHORA,
+                   dormir: Callable[[float], None] = time.sleep,
+                   reloj: Callable[[], float] = time.monotonic) -> EstadoSync | None:
+    """Espera a que termine una pasada que arrancó después de ``pedido`` (botón «Sincronizar»).
+
+    Devuelve cómo quedó (con el error, si falló), o None si no terminó a tiempo: sigue sola.
+    """
+    desde = a_texto(pedido)
+    limite = reloj() + segundos
+    while True:
+        repo.conexion.commit()  # para ver lo que escribe el proceso de sincronización
+        intento = repo.leer_estado(CLAVE_INTENTO)
+        if intento and intento >= desde:
+            return estado_actual(repo, datetime.now(pedido.tzinfo))
+        if reloj() >= limite:
+            return None
+        dormir(0.3)
 
 
 def estado_actual(repo: Repositorio, ahora: datetime) -> EstadoSync:
@@ -158,13 +200,15 @@ class ProcesoSync:
             while True:
                 if self._recargar_config_si_cambio():
                     cliente = None  # por si cambió el calendario o el modo solo lectura
+                inicio = self.reloj()
                 try:
                     if cliente is None:
                         cliente = self.fabrica_cliente()
-                    resultado = Sincronizador(repo, cliente, self.config, simular=self.simular).sincronizar(self.reloj())
+                    resultado = Sincronizador(repo, cliente, self.config, simular=self.simular).sincronizar(inicio)
                     errores = 0
                     if not self.simular:
                         self._guardar_error(repo, None)
+                        repo.guardar_estado(CLAVE_RESUMEN, resumen_corto(resultado))
                     self.informar(resultado)
                     espera = ESPERA_SI_QUEDAN_ESCRITURAS if resultado.quedan_escrituras else self.config.intervalo_sync_segundos
                 except SesionRequeridaError as exc:
@@ -183,6 +227,10 @@ class ProcesoSync:
                     cliente, errores = None, errores + 1
                     self._registrar_falla(repo, f"Error inesperado en la sincronización ({type(exc).__name__}: {exc})", exc)
                     espera = min(self.config.intervalo_sync_segundos * 2 ** (errores - 1), ESPERA_MAX_ERROR)
+                if not self.simular:
+                    # Con esto el pedido queda atendido aunque la pasada falle (si no, reintentaría cada segundo).
+                    repo.guardar_estado(CLAVE_INTENTO, a_texto(inicio))
+                    repo.commit()
                 if una_vez or self.detener.is_set():
                     return 0
                 self._esperar(repo, espera)
@@ -229,7 +277,7 @@ class ProcesoSync:
     def _esperar(self, repo: Repositorio, segundos: float) -> None:
         """Espera hasta la próxima pasada; se adelanta si alguien la pide o si se pide detener."""
         objetivo = self.reloj() + timedelta(seconds=segundos)
-        ultima = repo.leer_estado(CLAVE_ULTIMA)
+        ultima = repo.leer_estado(CLAVE_INTENTO) or repo.leer_estado(CLAVE_ULTIMA)
         renovado = self.reloj()
         while not self.detener.is_set():
             restante = (objetivo - self.reloj()).total_seconds()

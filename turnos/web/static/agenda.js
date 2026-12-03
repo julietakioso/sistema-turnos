@@ -58,6 +58,13 @@
     ev.preventDefault();
     irAFecha(a.dataset.fecha);
   }));
+  // Al sincronizar desde la barra, la Agenda vuelve con lo elegido arriba.
+  const formSync = document.getElementById("form-sincronizar");
+  if (formSync) formSync.addEventListener("submit", () => {
+    const p = parametrosSeleccion();
+    p.set("fecha", datos.fecha);
+    formSync.elements.volver.value = `${datos.url_agenda}?${p}`;
+  });
 
   // Calendario del mes con flechas ◀ ▶ (RF1).
   const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre",

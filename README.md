@@ -52,7 +52,7 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - **PC apagada:** la primera pasada al arrancar se pone al día con todo lo que cambió (RF13).
     - **Sin internet o errores de Google:** no se cae; avisa y reintenta con espera progresiva (15 s, 30 s, 60 s… hasta 1 minuto sin conexión y 5 minutos ante otros errores). Si la sesión de Google venció, pide volver a iniciarla.
     - **Cambios locales:** `pedir_sincronizacion` adelanta la próxima pasada (lo va a usar la Agenda al agendar).
-    - La pantalla web la corre en segundo plano y muestra arriba a la derecha si el Calendar está al día, si no hay conexión o si falta iniciar sesión. Ver [Sincronización](#sincronización-con-google-calendar).
+    - La pantalla web la corre en segundo plano y muestra arriba a la derecha si el Calendar está al día, si no hay conexión o si falta iniciar sesión, con el botón **«↻ Sincronizar»** para hacer una pasada en el momento. Ver [Sincronización](#sincronización-con-google-calendar).
   - [x] Migración única de `LIBRE` repetidos (`turnos/migracion.py`, comando `migrar-libres`, RF8). Desde el corte (`fecha_implementacion` o ahora, lo que sea más tarde; nunca hacia atrás):
     1. busca las series `LIBRE` y sus ocurrencias futuras que ya son turnos, y las copia como eventos sueltos (mismo título, color, descripción y horario);
     2. verifica que estén todas las copias y, si falta alguna, se detiene sin cortar nada;
@@ -74,7 +74,7 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
   - `turnos/web/`: app Flask solo en `127.0.0.1`, con la contraseña `password_local` (RNF5) y protección de formularios. Tiene las pestañas del diseño (por ahora solo Clientas está activa), la lista alfabética con buscador en vivo y el formulario de alta y edición con selector de país y prefijo `+54 9`.
   - `tests/`: 45 pruebas nuevas (224 en total).
   - [x] Pestaña **Nosotras** (01/12/2026): agregar, editar y borrar empleadas desde la pantalla, sin tocar `config.json` a mano. Ver [Nosotras](#nosotras-agregar-editar-y-borrar-empleadas).
-    - `turnos/empleadas.py`: validación (nombre único y sin guiones, color único, 1h o 1h30, al menos un día, franjas en cuartos de hora sin pisarse), guardado atómico en `config.json` y copia a la tabla `empleadas`. Los números de empleadas borradas no se reutilizan.
+    - `turnos/empleadas.py`: validación (nombre único y sin guiones, color único, 1h, 1h30 o 2h, al menos un día, franjas en cuartos de hora sin pisarse), guardado atómico en `config.json` y copia a la tabla `empleadas`. Los números de empleadas borradas no se reutilizan.
     - Colores: se eligen entre las etiquetas del calendario (o la paleta clásica si no tiene) con una copia local por si no hay conexión. Al cambiar el color, el anterior queda en `colores_anteriores` y sus turnos se siguen reconociendo; la sincronización los pasa al color nuevo. Un color que todavía está en turnos futuros de otra empleada (también de una borrada) no se puede elegir.
     - Borrar: nunca borra turnos. Sus turnos desde ahora van a verificación (motivo `empleada_de_baja`, se cierra solo cuando el turno pasa a otra), la sincronización borra sus `LIBRE` futuros y libera su color.
     - La sincronización relee `config.json` cuando cambia, sin reiniciar. Al guardar se conserva lo que se haya agregado a mano en `config.json` y el sistema no usa.
@@ -110,6 +110,7 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - Pruebas: 13 nuevas (434 en total).
   - [x] **Horario del local, feriados y días sin trabajar** (03/12/2026): en Nosotras, «Último turno del día» pasó a ser **Horario del local** (por día: abre, cierra, último turno o «No abre»; la primera vez se propone según los horarios de cada una) y se agregó **Feriados y días sin trabajar** (uno o varios días, con motivo; en el Calendar queda «FERIADO - motivo» o «CERRADO - motivo» de todo el día). Fuera del horario del local, los días que no abre y los feriados no se ofrecen horarios ni tiempo libre y la sincronización no deja `LIBRE`; se puede agendar igual como sobreturno (avisa y pide confirmar). Los turnos que ya estaban un día que se cierra no se borran: pasan a Verificación. La vista del día va de que abre a que cierra. Pruebas: 8 nuevas (442 en total).
   - [x] **Sobreturno solo por el horario del local** (03/12/2026): el horario de cada empleada no cuenta para el sobreturno. Si la empleada no trabaja a esa hora (con el local abierto) avisa «Juli no trabaja a esa hora: el jueves está de 10:00 a 15:00» y pide confirmar, sin decir sobreturno; si llega en su horario pero el turno termina después de que se va, avisa «se va antes de que termine el turno», salvo que ya sea sobreturno (ahí se sabe que se queda). Lo que pasa del cierre del local siempre se avisa como sobreturno. El botón «Fuera de horario» pasó a llamarse «Fuera de su horario». Además, con la ventana más angosta (o con zoom) la ventanita de «+ Nueva clienta» en Agenda ya no se sale de su recuadro: los campos bajan de renglón, y la fecha y la clienta pasan una abajo de la otra. En el celular, el horario del local muestra los días cortos para que entre. Pruebas: 4 nuevas (446 en total).
+  - [x] **Turnos habituales de 2h y botón «Sincronizar»** (03/12/2026): en Nosotras, la duración habitual de cada empleada puede ser 1h, 1h30 o **2h** (con esa medida se arman sus `LIBRE` y los horarios sugeridos). Arriba, al lado de «Calendar al día», el botón **«↻ Sincronizar»** hace una pasada con Google Calendar en el momento en vez de esperar los 15 s (en el celular queda solo el ícono). Cada pasada anota cuándo arrancó aunque falle, así un pedido sin internet no reintenta cada segundo. Pruebas: 12 nuevas (458 en total).
   - Falta de la Etapa 4: el resto de los botones de Verificación (empleada en conflicto, sin color, superpuestos, bloqueos, empleada de baja y «Cambiar turno»), Recordatorios y los bloqueos de Nosotras.
 
 ### Pendiente de implementar
@@ -128,9 +129,9 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
 - **Panel lateral derecho siempre visible (aprox. 1/3):** muestra todos los pendientes de verificación con su `motivo`. En `Nombre compuesto`, permite editar la sugerencia de Nombre/Apellido **o elegir otra clienta existente**.
 - **Formulario de agendar:**
   - Fila 1: **Fecha** (con calendario custom cuyas flechas de mes son izquierda/derecha `◀`/`▶`) y al lado **Clienta** (autocompletado con el teléfono de cada sugerencia; **se limpia automáticamente al agendar un turno**). La última sugerencia es siempre **`+ Nueva clienta: <lo escrito>`**, que abre un alta rápida (nombre, apellido y teléfono opcional) sin perder lo elegido; **`Guardar y usar`** la deja seleccionada en el turno (RF1).
-  - Fila 2: debajo de la fecha, **Empleada** (o **1° Empleada** en modo `Dos juntos`). Los desplegables de empleada muestran solo nombre y **horario disponible de ese día** (sin aclarar si su bloque habitual es 1h o 1h30; eso queda interno para los sugeridos óptimos y `LIBRE`).
+  - Fila 2: debajo de la fecha, **Empleada** (o **1° Empleada** en modo `Dos juntos`). Los desplegables de empleada muestran solo nombre y **horario disponible de ese día** (sin aclarar si su bloque habitual es 1h, 1h30 o 2h; eso queda interno para los sugeridos óptimos y `LIBRE`).
   - Modos: `Simple` | `Dos juntos` (solo nombres con horario del día + duración separada de cada turno, sin especificar servicio; cada opción combinada muestra únicamente **inicio del 1° turno e inicio del 2° turno**, y el botón de agendar muestra el rango **desde–hasta del servicio completo**) | `Sobreturno`.
-  - Junto a los horarios sugeridos/otros del turno simple hay una opción directa **`Fuera de horario`** para agendar a una empleada antes o después de su horario habitual (o en un día no habitual) con aviso y confirmación usando `verificar_choque_empleada` + `verificar_fuera_de_franja`.
+  - Junto a los horarios sugeridos/otros del turno simple hay una opción directa **`Fuera de su horario`** para agendar a una empleada a una hora en que no trabaja con el local abierto (o en un día no habitual), con aviso y confirmación pero sin ser sobreturno usando `verificar_choque_empleada` + `verificar_fuera_de_franja`.
   - Duraciones: `15m`, `30m`, `45m`, `1h`, `1h15`, `1h30`, `1h45`, `2h`.
   - Sugeridos óptimos + **Otros horarios disponibles (c/15m)** para limitaciones de la clienta.
 - **Vista del día (pensada para 5 a 7 empleadas):**
@@ -213,7 +214,7 @@ En la pantalla, pestaña **Nosotras**: `+ Nueva empleada`, `Editar` o `Borrar`. 
 
 - **Nombre:** como va en el título de los turnos («Ana Ruiz - Juli»). No puede repetirse ni llevar guiones.
 - **Color:** el de la empleada en Google Calendar. Los que ya son de otra aparecen tachados. Si sus turnos del Calendar («… - Juli») tienen otro color, Nosotras lo marca con «sus turnos» y avisa. Si se le cambia el color, sus turnos ya cargados con el color viejo se siguen reconociendo como de ella y el sistema los pasa al nuevo.
-- **Duración habitual (1h o 1h30) y días con sus horarios:** con eso se arman sus `LIBRE`. Para horario cortado, `+ Otra franja`. Las horas se pueden escribir `9`, `9:30` o `1430`.
+- **Duración habitual (1h, 1h30 o 2h) y días con sus horarios:** con eso se arman sus `LIBRE`. Para horario cortado, `+ Otra franja`. Las horas se pueden escribir `9`, `9:30` o `1430`.
 - **Borrar:** pide confirmación y muestra sus turnos desde hoy. Ningún turno se borra: quedan para pasarlos a otra empleada (panel de verificación). Sus `LIBRE` futuros se borran del Calendar y su color queda libre.
 - **Cambio de nombre:** el nombre de antes se sigue reconociendo en los títulos, y la sincronización lo cambia por el nuevo en sus turnos de acá en adelante. También arregla los títulos que quedaron con los dos nombres («Ana Ruiz - Juli - EmpleadaDos» → «Ana Ruiz - Juli»).
 - **Empleadas de ejemplo:** mientras sigan las de `config.example.json` (EmpleadaUno, EmpleadaDos, EmpleadaTres), la sincronización registra los turnos pero no crea ni borra `LIBRE` ni cambia títulos, y `migrar-libres` no corre. Nosotras lo avisa arriba.
@@ -225,7 +226,7 @@ En la pantalla, pestaña **Nosotras**: `+ Nueva empleada`, `Editar` o `Borrar`. 
 
 ## Sincronización con Google Calendar
 
-La pantalla web (`python -m turnos.web`) sincroniza sola mientras está abierta. Para probarla o verla en detalle desde la consola:
+La pantalla web (`python -m turnos.web`) sincroniza sola mientras está abierta, cada 15 s. Para no esperar (por ejemplo, después de cargar algo en el Calendar desde el celular), el botón **«↻ Sincronizar»** de arriba, al lado de «Calendar al día», hace una pasada en el momento: espera a que termine (hasta 20 s), avisa qué cambió («1 turno nuevo y 2 LIBRE acomodados») o el problema (sin conexión, falta iniciar sesión) y vuelve a la misma página; en la Agenda, con lo que estaba elegido arriba. Para probarla o verla en detalle desde la consola:
 
 ```bash
 python -m turnos.sincronizar --simular   # una pasada SIN escribir nada: muestra qué encontró y qué haría

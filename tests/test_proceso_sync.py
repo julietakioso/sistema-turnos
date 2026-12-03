@@ -18,15 +18,20 @@ from turnos.proceso_sync import (
     AVISO_SESION,
     AVISO_SIN_CONEXION,
     CLAVE_ERROR,
+    CLAVE_INTENTO,
     CLAVE_PEDIDO,
+    CLAVE_RESUMEN,
     CLAVE_TURNO,
     CLAVE_ULTIMA,
     ProcesoSync,
+    esperar_pasada,
     estado_actual,
     pedir_sincronizacion,
+    resumen_corto,
 )
 from turnos.repositorio import Repositorio, a_texto
 from turnos.sesion_google import SesionRequeridaError, SinConexionError
+from turnos.sincronizacion import ResultadoSync
 from turnos.sincronizar import main as main_sync
 from turnos.web import presentar_estado_sync
 
@@ -187,6 +192,54 @@ def test_sin_pedidos_espera_el_intervalo_y_renueva_el_turno(ruta, config, client
     assert reloj.ahora == INICIO + timedelta(seconds=15)
     latido = json.loads(repo.leer_estado(CLAVE_TURNO))["latido"]
     assert latido == a_texto(INICIO + timedelta(seconds=10))
+
+
+def test_cada_pasada_anota_cuando_arranco_y_que_cambio(ruta, config, cliente):
+    _proceso(ruta, config, lambda: cliente).correr(una_vez=True)
+    repo = _repo(ruta)
+    assert repo.leer_estado(CLAVE_INTENTO) == a_texto(INICIO)
+    assert repo.leer_estado(CLAVE_RESUMEN) == "3 LIBRE acomodados"
+
+
+def test_una_pasada_que_falla_igual_atiende_el_pedido(ruta, config, cliente, monkeypatch):
+    # Sin internet: el pedido queda atendido y la próxima espera respeta la pausa (no reintenta cada segundo).
+    monkeypatch.setattr(cliente, "listar_eventos", lambda *_: (_ for _ in ()).throw(SinConexionError("x")))
+    reloj = Reloj()
+    repo = _repo(ruta)
+    pedir_sincronizacion(repo, INICIO)
+    proceso = _proceso(ruta, config, lambda: cliente, reloj)
+    proceso.correr(una_vez=True)
+    assert repo.leer_estado(CLAVE_INTENTO) == a_texto(INICIO) and repo.leer_estado(CLAVE_ULTIMA) is None
+    proceso._esperar(repo, 15)
+    assert reloj.ahora == INICIO + timedelta(seconds=15)
+
+
+def test_esperar_la_pasada_pedida(ruta):
+    repo = _repo(ruta)
+    segundos = {"t": 0.0}
+
+    def dormir(s: float) -> None:
+        segundos["t"] += s
+
+    def esperar():
+        segundos["t"] = 0.0
+        return esperar_pasada(repo, INICIO, segundos=5, dormir=dormir, reloj=lambda: segundos["t"])
+
+    assert esperar() is None and segundos["t"] >= 5  # nadie la hizo: no espera más de la cuenta
+    repo.guardar_estado(CLAVE_INTENTO, a_texto(INICIO - timedelta(seconds=10)))
+    assert esperar() is None  # la última arrancó antes del pedido: no sirve
+    repo.guardar_estado(CLAVE_INTENTO, a_texto(INICIO + timedelta(seconds=1)))
+    repo.guardar_estado(CLAVE_ULTIMA, a_texto(INICIO + timedelta(seconds=1)))
+    repo.commit()
+    estado = esperar()
+    assert estado is not None and estado.ultima == INICIO + timedelta(seconds=1) and segundos["t"] == 0
+
+
+def test_resumen_de_lo_que_cambio():
+    assert resumen_corto(ResultadoSync()) == ""
+    assert resumen_corto(ResultadoSync(turnos_nuevos=1)) == "1 turno nuevo"
+    r = ResultadoSync(turnos_nuevos=1, libres_ocupados=1, turnos_cancelados=1, libres_creados=2, libres_borrados=1)
+    assert resumen_corto(r) == "2 turnos nuevos, 1 turno cancelado y 3 LIBRE acomodados"
 
 
 def test_estado_para_la_pantalla(ruta, config, cliente):
