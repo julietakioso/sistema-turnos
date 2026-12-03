@@ -95,6 +95,18 @@ def test_dias_laborables_franja_distinta_y_franja_no_multiplo() -> None:
     ]
 
 
+def test_libre_de_2h() -> None:
+    # Martes 15:00-19:30 (4h30) con turnos habituales de 2h: dos LIBRE y la media hora final queda en la app.
+    elena = Empleada(id=1, nombre="Elena", color_id="1", bloque_habitual_min=120,
+                     horarios_por_dia={1: FranjaHoraria(time(15, 0), time(19, 30))})
+    bloques = calcular_bloques_libre_dia(elena, MARTES, [], [], TZ)
+    assert [(b.inicio.hour, b.fin.hour) for b in bloques] == [(15, 17), (17, 19)]
+    tramos = calcular_tramos_libres_dia(elena, MARTES, [], [], TZ)
+    assert [(h.inicio.hour, h.inicio.minute, h.duracion_min) for h in obtener_huecos_cortos(tramos, 120)] == [(19, 0, 30)]
+    sugeridos = sugerir_horarios(elena, MARTES, 120, [], [], TZ)
+    assert [s.inicio.hour for s in sugeridos] == [15, 17]
+
+
 def test_recalculo_libre_pegado_al_turno_y_huecos_cortos_incluyendo_resto_final() -> None:
     elena = _elena()
     # Turno 15:00-16:00 -> tramo libre 16:00-19:30 (210 min):

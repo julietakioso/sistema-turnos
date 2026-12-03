@@ -97,6 +97,11 @@ def test_agregar_empleada_la_guarda_en_config_y_en_la_base(ruta, repo):
     assert resumen_horario(guardada) == [("Lun", "9:00–13:00 y 15:00–19:00")]
 
 
+def test_turnos_habituales_de_2h(ruta, repo):
+    vero = _alta(ruta, repo, bloque="120")
+    assert vero.bloque_habitual_min == 120 and cargar_config(ruta).empleadas[2].bloque_habitual_min == 120
+
+
 def test_el_numero_de_una_empleada_borrada_no_se_repite(ruta, repo):
     _alta(ruta, repo)
     borrar_empleada(ruta, repo, 3, AHORA)
@@ -111,7 +116,7 @@ def test_el_numero_de_una_empleada_borrada_no_se_repite(ruta, repo):
         ({"nombre": "Ana-Laura"}, "nombre", "Sin guiones"),
         ({"color": ""}, "color", "Elegí un color"),
         ({"color": LARA}, "color", "Ese color ya es de Lara"),
-        ({"bloque": "45"}, "bloque", "1h o 1h30"),
+        ({"bloque": "45"}, "bloque", "1h, 1h30 o 2h"),
         ({"horarios": {}}, "horarios", "al menos un día"),
         ({"horarios": {2: [("", "")]}}, "dia_2", "Cargá el horario de este día"),
         ({"horarios": {2: [("25:00", "13:00")]}}, "dia_2", "Completá las dos horas"),

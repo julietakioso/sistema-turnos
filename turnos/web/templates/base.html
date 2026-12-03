@@ -25,6 +25,11 @@
     </nav>
     {% if estado_sync %}
     <span class="estado-sync {{ estado_sync.clase }}" title="{{ estado_sync.detalle }}" role="status"><span class="punto-estado"></span>{{ estado_sync.texto }}</span>
+    <form method="post" action="{{ url_for('sincronizar_ahora') }}" class="form-sincronizar" id="form-sincronizar">
+      <input type="hidden" name="csrf" value="{{ token_csrf }}">
+      <input type="hidden" name="volver" value="{{ volver_aqui }}">
+      <button type="submit" class="boton-sync" title="Sincronizar con Google Calendar ahora, sin esperar los 15 segundos" aria-label="Sincronizar con Google Calendar"><span class="icono-sync" aria-hidden="true">↻</span> <span class="texto-sync">Sincronizar</span></button>
+    </form>
     {% endif %}
     <form method="post" action="{{ url_for('salir') }}" class="salir">
       <input type="hidden" name="csrf" value="{{ token_csrf }}">
@@ -41,6 +46,7 @@
     {% endwith %}
     {% block contenido %}{% endblock %}
   </main>
+  {% if session.get('ingresada') %}<script src="{{ url_for('static', filename='comun.js') }}" defer></script>{% endif %}
   {% block scripts %}{% endblock %}
 </body>
 </html>

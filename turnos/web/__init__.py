@@ -80,7 +80,16 @@ from turnos.local import (
     turnos_fuera_del_horario,
 )
 from turnos.modelos import ConfigSistema, DiaCerrado, Empleada
-from turnos.proceso_sync import AVISO_SESION, AVISO_SIN_CONEXION, EstadoSync, estado_actual, pedir_sincronizacion
+from turnos.proceso_sync import (
+    AVISO_SESION,
+    AVISO_SIN_CONEXION,
+    CLAVE_RESUMEN,
+    ESPERA_SINCRONIZAR_AHORA,
+    EstadoSync,
+    esperar_pasada,
+    estado_actual,
+    pedir_sincronizacion,
+)
 from turnos.repositorio import Repositorio
 from turnos.sincronizacion import MOTIVOS_TEXTO
 from turnos.telefonos import (
@@ -154,6 +163,16 @@ def _verificar_csrf() -> None:
 
 def _es_ruta_interna(destino: str | None) -> bool:
     return bool(destino) and destino.startswith("/") and not destino.startswith("//") and "\\" not in destino
+
+
+def _pagina_actual() -> str:
+    """Adónde volver después de sincronizar: esta página, o la anterior si esta es la respuesta a un formulario."""
+    if request.method == "GET":
+        return request.full_path.rstrip("?")
+    anterior = urlsplit(request.referrer or "")
+    if anterior.netloc == request.host and _es_ruta_interna(anterior.path):
+        return anterior.path + (f"?{anterior.query}" if anterior.query else "")
+    return "/"
 
 
 def presentar_estado_sync(estado: EstadoSync) -> dict[str, str]:
@@ -241,9 +260,11 @@ def crear_app(
     ruta_config: str | Path | None = None,
     leer_colores: Callable[[], list[OpcionColor]] | None = None,
     fabrica_cliente: Callable[[], ClienteCalendar] | None = None,
+    espera_sincronizar: float = ESPERA_SINCRONIZAR_AHORA,
 ) -> Flask:
     """Arma la pantalla. Con ``ruta_config`` se habilita Nosotras (alta, edición y baja de empleadas);
-    ``leer_colores`` trae los colores del calendario de Google para elegir el de cada empleada."""
+    ``leer_colores`` trae los colores del calendario de Google para elegir el de cada empleada.
+    ``espera_sincronizar``: segundos que el botón «Sincronizar» espera la pasada antes de seguir."""
     if not config.password_local.strip():
         raise ValueError("Falta 'password_local' en config.json: es la contraseña para entrar al sistema.")
     ruta = Path(ruta_base_datos)
@@ -282,6 +303,7 @@ def crear_app(
         if session.get("ingresada"):
             ahora = datetime.now(config.zona_horaria)
             datos["estado_sync"] = presentar_estado_sync(estado_actual(Repositorio(conexion(), config.zona_horaria), ahora))
+            datos["volver_aqui"] = _pagina_actual()
         return datos
 
     @app.before_request
@@ -311,6 +333,28 @@ def crear_app(
     def salir():  # noqa: ANN202
         session.clear()
         return redirect(url_for("ingresar"))
+
+    @app.post("/sincronizar")
+    def sincronizar_ahora():  # noqa: ANN202
+        """Botón «Sincronizar»: una pasada con el Calendar ya, sin esperar los 15 s."""
+        volver = request.form.get("volver", "")
+        if not _es_ruta_interna(volver):
+            volver = url_for("agenda")
+        repo = repositorio()
+        momento = ahora()
+        if not estado_actual(repo, momento).activa:
+            flash("La sincronización no está andando: se activa sola al abrir el sistema con py -m turnos.web.", "error")
+            return redirect(volver)
+        pedir_sincronizacion(repo, momento)
+        estado = esperar_pasada(repo, momento, segundos=espera_sincronizar)
+        if estado is None:
+            flash("La sincronización está tardando más de lo normal: sigue sola y en un rato queda al día.", "aviso")
+        elif estado.error:
+            flash(f"No se pudo sincronizar. {estado.error}", "error")
+        else:
+            cambios = repo.leer_estado(CLAVE_RESUMEN)
+            flash(f"Listo: sincronizado con Google Calendar ({cambios or 'sin cambios'}).", "exito")
+        return redirect(volver)
 
     @app.get("/")
     def inicio():  # noqa: ANN202

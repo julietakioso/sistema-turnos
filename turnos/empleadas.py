@@ -35,7 +35,7 @@ from turnos.titulos import normalizar_texto_busqueda
 
 DIAS = ("Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo")
 DIAS_CORTOS = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
-BLOQUES = {60: "1h", 90: "1h30"}
+BLOQUES = {60: "1h", 90: "1h30", 120: "2h"}
 HORIZONTE_TURNOS = timedelta(days=800)
 _HORA = re.compile(r"^\s*(\d{1,2})(?:[:.]?(\d{2}))?\s*$")
 
@@ -280,7 +280,7 @@ def guardar_empleada(
         bloque_min = 0
     actual = existente.bloque_habitual_min if existente else None
     if bloque_min not in BLOQUES and bloque_min != actual:
-        errores["bloque"] = "Elegí 1h o 1h30."
+        errores["bloque"] = "Elegí 1h, 1h30 o 2h."
     horarios_ok = _leer_horarios(horarios, errores)
     if not horarios_ok and not any(k.startswith("dia_") for k in errores):
         errores["horarios"] = "Marcá al menos un día y cargá su horario."
