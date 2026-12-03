@@ -53,6 +53,7 @@ from turnos.config import ConfigError, cargar_config, empleadas_de_ejemplo, guar
 from turnos.empleadas import (
     BLOQUES,
     DIAS,
+    DIAS_CORTOS,
     HEX_CLASICOS,
     leer_hora,
     BajaNoPermitidaError,
@@ -787,8 +788,8 @@ def crear_app(
             else:
                 abre, cierra, ultimo = (texto_hora(h.abre), texto_hora(h.cierra), texto_hora(h.ultimo_turno)) if h else ("", "", "")
                 no_abre = h is None
-            filas.append({"i": i, "nombre": nombre, "abre": abre or "", "cierra": cierra or "", "ultimo": ultimo or "",
-                          "no_abre": no_abre})
+            filas.append({"i": i, "nombre": nombre, "corto": DIAS_CORTOS[i], "abre": abre or "", "cierra": cierra or "",
+                          "ultimo": ultimo or "", "no_abre": no_abre})
         return filas, sin_cargar
 
     def mostrar_nosotras(*, escrito: dict | None = None, errores: dict | None = None,
