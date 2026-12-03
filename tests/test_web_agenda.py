@@ -309,3 +309,36 @@ def test_elegir_otra_clienta_e_ignorar_desde_el_panel(entorno):
     assert "quedó ignorado" in texto and "Nada para revisar." in texto
     respuesta = navegador.post(f"/verificacion/{otro.id}/ignorar", data={"volver": _volver(), "csrf": _csrf(navegador)})
     assert "ya se resolvió" in _texto(navegador.get(respuesta.headers["Location"]))
+
+
+def test_mas_al_lado_de_la_clienta_y_dar_turno_desde_clientas(entorno):
+    texto = _texto(entorno["navegador"].get("/agenda"))
+    assert 'id="mas-clienta"' in texto and 'aria-label="Agregar una clienta nueva"' in texto
+    ana = entorno["ana"]
+    texto = _texto(entorno["navegador"].get(f"/clientas?resaltar={ana.id}"))
+    assert f'href="/agenda?clienta_id={ana.id}"' in texto and "Darle un turno" in texto
+    assert '"clienta_id": "%d"' % ana.id in _texto(entorno["navegador"].get(f"/agenda?clienta_id={ana.id}"))
+
+
+def test_dejar_asi_y_pasar_a_bloqueo_desde_el_panel(entorno):
+    navegador = entorno["navegador"]
+    v, _ = _pendiente(entorno, "Señora de la calle - Lara")
+    texto = _texto(navegador.get("/agenda"))
+    assert "Dejar así" in texto and "Es un bloqueo" in texto and 'name="motivo" value="Señora de la calle"' in texto
+    respuesta = navegador.post(f"/verificacion/{v.id}/dejar", data={"volver": _volver(), "csrf": _csrf(navegador)})
+    assert "queda como turno, sin cargar a la clienta" in _texto(navegador.get(respuesta.headers["Location"]))
+
+    otro, evento = _pendiente(entorno, "tengo médico - Lara")
+    datos = {"empleada": "1", "todo_el_dia": "", "fecha": FECHA.isoformat(), "desde": "13:00", "hasta": "12:00",
+             "fecha_hasta": "", "motivo": "Tengo médico", "volver": _volver(), "csrf": _csrf(navegador)}
+    respuesta = navegador.post(f"/verificacion/{otro.id}/bloqueo", data=datos)
+    texto = _texto(respuesta)
+    assert respuesta.status_code == 422 and "La hora de fin tiene que ser después de la de inicio." in texto
+    assert 'value="13:00"' in texto and '"empleada": "1"' in texto  # vuelve con lo escrito y lo elegido arriba
+    respuesta = navegador.post(f"/verificacion/{otro.id}/bloqueo", data={**datos, "hasta": "15:00"})
+    assert respuesta.status_code == 302
+    assert entorno["servicio"].eventos[evento]["status"] == "cancelled"
+    [bloqueo] = [x for x in entorno["servicio"].eventos_activos() if x["summary"].startswith("NO DISPONIBLE")]
+    assert bloqueo["summary"] == "NO DISPONIBLE - Tengo médico - Lara"
+    texto = _texto(navegador.get(respuesta.headers["Location"]))
+    assert "quedó el bloqueo «NO DISPONIBLE - Tengo médico - Lara»" in texto and "Nada para revisar." in texto

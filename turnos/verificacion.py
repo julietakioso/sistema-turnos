@@ -2,7 +2,8 @@
 
 Por ahora, los de la clienta del turno: «clienta que no está en la lista», «nombre compuesto» y
 «el teléfono es de otra clienta». Se puede agregar la clienta (corrigiendo el nombre si hace falta),
-elegir una que ya está en la lista o ignorar el evento si no es el turno de una clienta.
+elegir una que ya está en la lista, dejarlo como turno sin cargar a la clienta («señora de la calle»),
+pasarlo a bloqueo («tengo médico», «no estoy») o ignorarlo si no ocupa a nadie («cumple»).
 
 Al elegir la clienta, el título del Calendar pasa al formato estándar con su nombre (RF14): el nombre
 solo se cambia cuando alguien lo confirma acá (RF16). Los turnos que ya empezaron no se tocan en el
@@ -11,9 +12,10 @@ Calendar (RF12): solo quedan vinculados en la base.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
 
 from turnos.agendar import NoSePuedeAgendar, _Google
 from turnos.calendario_google import ClienteCalendar, EventoCambiadoError, EventoNoEncontradoError
@@ -22,7 +24,12 @@ from turnos.modelos import Clienta, ConfigSistema, EstadoTurno, EstadoVerificaci
 from turnos.proceso_sync import pedir_sincronizacion
 from turnos.repositorio import Repositorio, TurnoGuardado, VerificacionGuardada
 from turnos.telefonos import buscar_duplicado_telefono, separar_telefono_para_formulario
-from turnos.titulos import formatear_titulo_estandar, interpretar_evento_calendar, separar_nombre_apellido
+from turnos.titulos import (
+    formatear_titulo_estandar,
+    interpretar_evento_calendar,
+    normalizar_texto_busqueda,
+    separar_nombre_apellido,
+)
 
 NoSePuedeResolver = NoSePuedeAgendar  # mismos mensajes y mismo manejo en la pantalla
 
@@ -221,3 +228,169 @@ def ignorar_turno(repo: Repositorio, *, verificacion_id: int, ahora: datetime) -
     repo.commit()
     pedir_sincronizacion(repo, ahora)  # para que acomode los LIBRE de ese rato
     return g
+
+
+def dejar_asi(repo: Repositorio, *, verificacion_id: int, ahora: datetime) -> TurnoGuardado:
+    """Es una clienta que no se va a cargar (por ejemplo «señora de la calle»): el turno queda como está.
+
+    Sigue ocupando el horario; el pendiente no vuelve salvo que alguien cambie el evento en el Calendar.
+    """
+    _, g = _pendiente_de_clienta(repo, verificacion_id)
+    for p in repo.verificaciones_de_turno(g.turno.id):
+        if p.motivo in MOTIVOS_DE_CLIENTA:
+            repo.cambiar_estado_verificacion(p.id, EstadoVerificacion.RESUELTA)
+    repo.commit()
+    return g
+
+
+# ==================================================================== pasarlo a bloqueo
+MAX_DIAS_BLOQUEO = 60
+
+
+class DatosBloqueoInvalidosError(ValueError):
+    """Hay campos del bloqueo para corregir. ``errores`` va de nombre de campo a mensaje."""
+
+    def __init__(self, errores: dict[str, str]) -> None:
+        super().__init__(" ".join(errores.values()))
+        self.errores = errores
+
+
+@dataclass(frozen=True)
+class BloqueoPropuesto:
+    """Lo que el panel precarga para pasar un evento a bloqueo: lo que dice el evento."""
+
+    empleada_id: int | None
+    fecha: date
+    desde: time
+    hasta: time
+    motivo: str
+
+
+def bloqueo_del_pendiente(repo: Repositorio, config: ConfigSistema, v: VerificacionGuardada) -> BloqueoPropuesto | None:
+    if v.motivo not in MOTIVOS_DE_CLIENTA or len(v.turno_ids) != 1:
+        return None
+    try:
+        g = repo.obtener_turno(v.turno_ids[0])
+    except KeyError:
+        return None
+    interp = interpretar_evento_calendar(g.titulo or v.titulo_original, g.color, config.empleadas, repo.clientas())
+    texto = " ".join(x for x in (interp.nombre_clienta_detectado, interp.servicio) if x)
+    tz = config.zona_horaria
+    inicio, fin = g.turno.inicio.astimezone(tz), g.turno.fin.astimezone(tz)
+    return BloqueoPropuesto(
+        empleada_id=g.turno.empleada_id if any(e.id == g.turno.empleada_id for e in config.empleadas) else None,
+        fecha=inicio.date(), desde=inicio.time(), hasta=fin.time() if fin.date() == inicio.date() else time(23, 59),
+        motivo=_limpiar_motivo(texto),
+    )
+
+
+def _limpiar_motivo(texto: str | None) -> str:
+    """Sin guiones (en el Calendar separan las partes del título) y con mayúscula al principio."""
+    limpio = " ".join(re.sub(r"[-–—]", " ", texto or "").split())[:60]
+    return limpio[:1].upper() + limpio[1:]
+
+
+@dataclass(frozen=True)
+class BloqueoCreado:
+    titulo: str
+    descripcion: str  # «Nico, mié 2/12 de 15:00 a 16:30»
+    turnos_debajo: int  # turnos de clientas que quedan bajo el bloqueo (pasan a Verificación)
+
+
+def pasar_a_bloqueo(repo: Repositorio, cliente: ClienteCalendar | None, config: ConfigSistema, *,
+                    verificacion_id: int, empleada: str, todo_el_dia: bool, fecha: date | None,
+                    fecha_hasta: date | None, desde: time | None, hasta: time | None, motivo: str,
+                    ahora: datetime) -> BloqueoCreado:
+    """No es una clienta: alguien no está («tengo médico», «no estoy»). El evento pasa a ser un bloqueo.
+
+    Se crea el bloqueo en el Calendar con el formato que reconoce la sincronización («NO DISPONIBLE -
+    motivo - Empleada», o «CERRADO - motivo» para todo el local), con el día y el horario elegidos, y
+    se borra el evento original. Los turnos que queden debajo no se borran: la sincronización los
+    manda a Verificación (RF7).
+    """
+    _, g = _pendiente_de_clienta(repo, verificacion_id)
+    tz = config.zona_horaria
+    errores: dict[str, str] = {}
+    emp = None
+    if empleada != "local":
+        emp = next((e for e in config.empleadas if str(e.id) == str(empleada)), None)
+        if emp is None:
+            errores["empleada"] = "Elegí quién no está (o todo el local)."
+    motivo = _limpiar_motivo(motivo)
+    if any(normalizar_texto_busqueda(motivo) == normalizar_texto_busqueda(e.nombre) for e in config.empleadas):
+        errores["motivo"] = "El motivo no puede ser el nombre de una empleada."
+    if fecha is None:
+        errores["fecha"] = "Elegí el día."
+    inicio = fin = None
+    if fecha is not None and todo_el_dia:
+        ultimo = fecha_hasta or fecha
+        if ultimo < fecha:
+            errores["fecha_hasta"] = "El último día no puede ser antes del primero."
+        elif (ultimo - fecha).days >= MAX_DIAS_BLOQUEO:
+            errores["fecha_hasta"] = f"Como mucho {MAX_DIAS_BLOQUEO} días seguidos."
+        else:
+            inicio = datetime.combine(fecha, time(0), tzinfo=tz)
+            fin = datetime.combine(ultimo + timedelta(days=1), time(0), tzinfo=tz)
+    elif fecha is not None:
+        if desde is None or hasta is None:
+            errores["horario"] = "Escribí desde y hasta qué hora (por ejemplo 15:00 y 16:30)."
+        elif hasta <= desde:
+            errores["horario"] = "La hora de fin tiene que ser después de la de inicio."
+        else:
+            inicio, fin = datetime.combine(fecha, desde, tzinfo=tz), datetime.combine(fecha, hasta, tzinfo=tz)
+    if fin is not None and fin <= ahora:
+        errores["fecha"] = "Ese horario ya pasó."
+    if errores:
+        raise DatosBloqueoInvalidosError(errores)
+    assert inicio is not None and fin is not None and fecha is not None
+
+    if emp is not None:
+        titulo = f"NO DISPONIBLE - {motivo} - {emp.nombre}" if motivo else f"NO DISPONIBLE - {emp.nombre}"
+    else:
+        titulo = f"CERRADO - {motivo}" if motivo else "CERRADO"
+    quien = emp.nombre if emp else "Todo el local"
+    dia = f"{_DIAS[fecha.weekday()]} {fecha.day}/{fecha.month}"
+    if todo_el_dia:
+        ultimo = (fin - timedelta(days=1)).date()
+        cuando = f"{dia}, todo el día" if ultimo == fecha else f"del {dia} al {_DIAS[ultimo.weekday()]} {ultimo.day}/{ultimo.month}"
+    else:
+        cuando = f"{dia} de {_hora(inicio)} a {_hora(fin)}"
+
+    if cliente is None:
+        raise NoSePuedeResolver("No hay conexión con Google Calendar configurada.")
+    with _Google("no se pasó a bloqueo"):
+        # Primero se mira que el evento siga como lo conoce el sistema; después se crea el bloqueo y
+        # recién ahí se borra el original (si algo falla, el turno original no se pierde).
+        try:
+            actual = cliente.obtener_evento(g.turno.evento_google_id or "")
+        except EventoNoEncontradoError:
+            actual = None
+        if actual is not None and actual.estado != "cancelled" and \
+                (actual.titulo, actual.inicio, actual.fin) != (g.titulo, g.turno.inicio, g.turno.fin):
+            raise NoSePuedeResolver(_CAMBIO_EN_EL_CALENDAR)
+        color = emp.color_id if emp else None
+        if todo_el_dia:
+            cliente.crear_evento_dia_completo(titulo, fecha, (fin - timedelta(days=1)).date(), color_id=color)
+        else:
+            cliente.crear_evento(titulo, inicio, fin, color_id=color)
+        if actual is not None and actual.estado != "cancelled":
+            try:
+                cliente.borrar_evento(actual.id, etag_esperado=actual.etag)
+            except EventoCambiadoError as exc:
+                raise NoSePuedeResolver(f"Se creó el bloqueo, pero «{g.titulo}» cambió en el Calendar hace un "
+                                        "momento: revisalo ahí.") from exc
+    repo.cancelar_turno(g.turno.id)
+    for p in repo.verificaciones_de_turno(g.turno.id):
+        repo.cambiar_estado_verificacion(p.id, EstadoVerificacion.RESUELTA)
+    repo.commit()
+    debajo = [x for x in repo.turnos_entre(inicio, fin)
+              if x.turno.id != g.turno.id and (emp is None or x.turno.afecta_a_empleada(emp.id))]
+    pedir_sincronizacion(repo, ahora)  # registra el bloqueo, saca los LIBRE de ese rato y revisa los turnos de abajo
+    return BloqueoCreado(titulo, f"{quien}, {cuando}", len(debajo))
+
+
+_DIAS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
+
+
+def _hora(momento: datetime) -> str:
+    return f"{momento.hour}:{momento.minute:02d}"

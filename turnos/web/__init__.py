@@ -78,11 +78,16 @@ from turnos.telefonos import (
 )
 from turnos.titulos import normalizar_texto_busqueda
 from turnos.verificacion import (
+    BloqueoPropuesto,
     ClientaDelPendiente,
+    DatosBloqueoInvalidosError,
     NoSePuedeResolver,
     agregar_clienta,
+    bloqueo_del_pendiente,
     clienta_del_pendiente,
+    dejar_asi,
     ignorar_turno,
+    pasar_a_bloqueo,
     vincular_clienta,
 )
 
@@ -194,6 +199,15 @@ def _tel(telefono: str | None) -> str:
     return (formatear_telefono_visual(telefono) or "") if telefono else ""
 
 
+def _bloqueo_propuesto(b: BloqueoPropuesto | None) -> dict | None:
+    """Lo que el panel precarga para pasar el evento a bloqueo (lo que dice el evento)."""
+    if b is None:
+        return None
+    return {"empleada": str(b.empleada_id) if b.empleada_id is not None else "local", "todo_el_dia": False,
+            "fecha": b.fecha.isoformat(), "fecha_hasta": b.fecha.isoformat(), "desde": texto_hora(b.desde),
+            "hasta": texto_hora(b.hasta), "motivo": b.motivo}
+
+
 def _opciones_de_clienta(c: ClientaDelPendiente | None) -> dict | None:
     """Lo que muestra el panel para elegir o agregar la clienta de un turno (RF16)."""
     if c is None:
@@ -292,12 +306,20 @@ def crear_app(
     @app.get("/clientas")
     def lista_clientas():  # noqa: ANN202
         busqueda = request.args.get("q", "")
+        resaltar = request.args.get("resaltar", type=int)
+        recien = None  # la que se acaba de cargar o editar: para darle un turno enseguida
+        if resaltar is not None:
+            try:
+                recien = obtener_clienta(conexion(), resaltar)
+            except ClientaNoEncontradaError:
+                recien = None
         return render_template(
             "clientas.html",
             pestana_activa="clientas",
             clientas=listar_clientas(conexion(), busqueda),
             busqueda=busqueda,
-            resaltar=request.args.get("resaltar", type=int),
+            resaltar=resaltar,
+            recien=recien,
         )
 
     def formulario(clienta_id: int | None):  # noqa: ANN202
@@ -419,6 +441,7 @@ def crear_app(
                 "id": v.id,
                 "clave": v.motivo.value,
                 "clienta": _opciones_de_clienta(clienta_del_pendiente(repo, cfg, v)) if turno else None,
+                "bloqueo": _bloqueo_propuesto(bloqueo_del_pendiente(repo, cfg, v)) if turno else None,
                 "motivo": MOTIVOS_TEXTO.get(v.motivo, v.motivo.value),
                 "titulo": v.titulo_original or "Turno",
                 "cuando": _cuando(turno.inicio, turno.fin) if turno else "",
@@ -632,7 +655,7 @@ def crear_app(
             destino = urlsplit(volver_a_la_agenda())
             args = dict(parse_qsl(destino.query))
             duplicada = exc.clienta_con_mismo_telefono
-            error = {"id": verificacion_id, "datos": {**datos, "pais": pais}, "errores": exc.errores,
+            error = {"id": verificacion_id, "panel": "nueva", "datos": {**datos, "pais": pais}, "errores": exc.errores,
                      "duplicada": {"id": duplicada.id, "nombre": duplicada.nombre_completo} if duplicada else None}
             return mostrar_agenda(fecha_pedida(args.get("fecha")), seleccion=_seleccion(args), error_verif=error), 422
         except NoSePuedeResolver as exc:
@@ -640,6 +663,49 @@ def crear_app(
             return redirect(volver_a_la_agenda())
         flash(f"Se agregó a {r.clienta.nombre_completo} y el {_que_turno(r.turno)} quedó a su nombre.{_extras(r)}",
               "verif-exito")
+        return redirect(volver_a_la_agenda())
+
+    @app.post("/verificacion/<int:verificacion_id>/dejar")
+    def verificacion_dejar(verificacion_id: int):  # noqa: ANN202
+        try:
+            g = dejar_asi(repositorio(), verificacion_id=verificacion_id, ahora=ahora())
+        except NoSePuedeResolver as exc:
+            flash(str(exc), "verif-error")
+            return redirect(volver_a_la_agenda())
+        flash(f"Listo: «{g.titulo}» ({_cuando(g.turno.inicio, g.turno.fin)}) queda como turno, sin cargar a la clienta.",
+              "verif-exito")
+        return redirect(volver_a_la_agenda())
+
+    @app.post("/verificacion/<int:verificacion_id>/bloqueo")
+    def verificacion_bloqueo(verificacion_id: int):  # noqa: ANN202
+        f = request.form
+        datos = {k: f.get(k, "") for k in ("empleada", "fecha", "fecha_hasta", "desde", "hasta", "motivo")}
+        datos["todo_el_dia"] = f.get("todo_el_dia") == "1"
+
+        def dia(texto: str) -> date | None:
+            try:
+                return date.fromisoformat(texto)
+            except ValueError:
+                return None
+
+        try:
+            r = pasar_a_bloqueo(repositorio(), cliente_google(), config_vigente(), verificacion_id=verificacion_id,
+                                empleada=datos["empleada"], todo_el_dia=datos["todo_el_dia"], fecha=dia(datos["fecha"]),
+                                fecha_hasta=dia(datos["fecha_hasta"]), desde=leer_hora(datos["desde"]),
+                                hasta=leer_hora(datos["hasta"]), motivo=datos["motivo"], ahora=ahora())
+        except DatosBloqueoInvalidosError as exc:
+            destino = urlsplit(volver_a_la_agenda())
+            args = dict(parse_qsl(destino.query))
+            error = {"id": verificacion_id, "panel": "bloqueo", "datos": datos, "errores": exc.errores}
+            return mostrar_agenda(fecha_pedida(args.get("fecha")), seleccion=_seleccion(args), error_verif=error), 422
+        except NoSePuedeResolver as exc:
+            flash(str(exc), "verif-error")
+            return redirect(volver_a_la_agenda())
+        texto = f"Listo: quedó el bloqueo «{r.titulo}» ({r.descripcion}) y se sacó el turno."
+        if r.turnos_debajo:
+            texto += (f" Ojo: en ese rato hay {r.turnos_debajo} turno{'s' if r.turnos_debajo > 1 else ''} de clientas: "
+                      "no se borran y quedan en Verificación para pasarlos a otra o cambiarlos.")
+        flash(texto, "verif-exito")
         return redirect(volver_a_la_agenda())
 
     @app.post("/verificacion/<int:verificacion_id>/ignorar")

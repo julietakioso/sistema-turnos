@@ -6,6 +6,10 @@
   <a class="boton" href="{{ url_for('nueva_clienta') }}">+ Nueva clienta</a>
 </div>
 
+{% if recien %}
+<p class="dar-turno">¿Le das un turno a {{ recien.nombre_completo }}? <a class="boton chico" href="{{ url_for('agenda', clienta_id=recien.id) }}">Darle un turno</a></p>
+{% endif %}
+
 <form class="buscador" method="get" action="{{ url_for('lista_clientas') }}" role="search">
   <label for="q" class="visualmente-oculto">Buscar clienta</label>
   <input id="q" name="q" type="search" value="{{ busqueda }}" placeholder="Nombre, apellido o teléfono" autocomplete="off" autofocus>

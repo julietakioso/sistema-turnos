@@ -164,6 +164,8 @@
     $("cargar-ahora").hidden = iguales.length > 1;
   }
   $("cargar-ahora").addEventListener("click", () => abrirNueva(campo.value.trim()));
+  // «+» al lado del campo: cargar una clienta nueva; al guardarla queda elegida para el turno.
+  $("mas-clienta").addEventListener("click", () => abrirNueva($("clienta_id").value ? "" : campo.value.trim()));
 
   campo.addEventListener("input", () => {
     $("clienta_id").value = "";
@@ -792,6 +794,17 @@
     buscador.addEventListener("keydown", (ev) => { if (ev.key === "Enter") ev.preventDefault(); });
   });
   // Al resolver un pendiente se vuelve a la Agenda como estaba: mismo día y lo elegido arriba.
+  // Pasar a bloqueo: por horario o todo el día (uno o varios días).
+  document.querySelectorAll(".form-bloqueo").forEach((f) => {
+    const mostrar = () => f.classList.toggle("todo-el-dia", Boolean(f.querySelector('input[name="todo_el_dia"]:checked')?.value));
+    f.addEventListener("change", mostrar);
+    f.addEventListener("focusout", (ev) => {
+      if (!ev.target.classList.contains("hora")) return;
+      const hora = ordenarHora(ev.target.value || "");
+      if (hora) ev.target.value = verHora(hora);
+    });
+    mostrar();
+  });
   document.querySelectorAll(".verif-panel").forEach((f) => f.addEventListener("submit", () => {
     const p = parametrosSeleccion();
     p.set("fecha", datos.fecha);

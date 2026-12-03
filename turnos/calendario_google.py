@@ -105,6 +105,8 @@ class EventoCalendar:
     actualizado: datetime | None = None
     # extendedProperties.private: datos que deja el sistema al crear el evento (no los ven las empleadas).
     propiedades: Mapping[str, str] = field(default_factory=dict, compare=False, hash=False)
+    # Tiene notificaciones (las de siempre del calendario, como mail y celular 30 min antes, u otras).
+    con_avisos: bool = field(default=False, compare=False)
 
     @property
     def es_de_serie(self) -> bool:
@@ -220,7 +222,20 @@ def evento_desde_api(item: Mapping[str, Any], tz: ZoneInfo) -> EventoCalendar:
             str(k): str(v)
             for k, v in ((item.get("extendedProperties") or {}).get("private") or {}).items()
         },
+        con_avisos=_tiene_avisos(item.get("reminders")),
     )
+
+
+# Los eventos que crea el sistema van sin notificaciones: ni las del calendario (por ejemplo, mail y
+# celular 30 min antes) ni otras.
+SIN_AVISOS: dict[str, Any] = {"useDefault": False, "overrides": []}
+
+
+def _tiene_avisos(recordatorios: Any) -> bool:
+    """Si Google no informa las notificaciones, se toma como que no tiene (no se toca)."""
+    if not isinstance(recordatorios, Mapping):
+        return False
+    return bool(recordatorios.get("useDefault")) or bool(recordatorios.get("overrides"))
 
 
 def _a_texto_api(dt: datetime, tz: ZoneInfo) -> str:
@@ -572,7 +587,7 @@ class ClienteCalendar:
     ) -> EventoCalendar:
         eid = evento_id or nuevo_id_evento()
         validar_id_evento(eid)
-        cuerpo = {**cuerpo, "id": eid}
+        cuerpo = {**cuerpo, "id": eid, "reminders": dict(SIN_AVISOS)}
         parametros: dict[str, int] = {}
         if color_id:
             campos, parametros = _campos_color(str(color_id))
@@ -605,9 +620,12 @@ class ClienteCalendar:
         fin: datetime | None = None,
         color_id: str | None = None,
         descripcion: str | None = None,
+        sin_avisos: bool = False,
         etag_esperado: str | None = None,
     ) -> EventoCalendar:
         """Cambia solo los campos indicados (los demás quedan como están).
+
+        ``sin_avisos`` le saca las notificaciones (las del calendario y cualquier otra).
 
         ``color_id`` puede ser un colorId clásico o el ID de una etiqueta. Si no se cambia el
         color, no se manda ``eventLabelVersion`` y Google conserva la etiqueta que tenga.
@@ -633,6 +651,8 @@ class ClienteCalendar:
             cambios.update(campos)
         if descripcion is not None:
             cambios["description"] = descripcion
+        if sin_avisos:
+            cambios["reminders"] = dict(SIN_AVISOS)
         if not cambios:
             raise ValueError("No se indicó ningún cambio para el evento.")
 
@@ -645,7 +665,8 @@ class ClienteCalendar:
             item = self._ejecutar(solicitud, "actualizar el evento", evento_id=evento_id)
         except EventoCambiadoError:
             actual = self.obtener_evento(evento_id)
-            if _ya_tiene_los_cambios(actual, titulo, inicio, fin, color_id, descripcion):
+            if _ya_tiene_los_cambios(actual, titulo, inicio, fin, color_id, descripcion) and \
+                    not (sin_avisos and actual.con_avisos):
                 # El cambio ya estaba aplicado (ej. reintento tras una respuesta perdida).
                 return actual
             raise EventoCambiadoError(MENSAJE_EVENTO_CAMBIADO, evento_actual=actual) from None

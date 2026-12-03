@@ -352,6 +352,8 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .ultimo-turno-campo { display: flex; align-items: center; gap: 0.6rem; }
 .ultimo-turno-campo label { font-weight: 600; }
 
+.dar-turno { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin: 0 0 1rem; }
+
 /* Agenda */
 .contenido.ancho { max-width: 1240px; }
 .chico { padding: 0.35rem 0.85rem; font-size: 0.85rem; }
@@ -370,8 +372,12 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .fecha-texto input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
 .ir-hoy { font-size: 0.85rem; justify-self: start; }
 .clienta { position: relative; }
-.clienta > input { width: 100%; font: inherit; padding: 0.6rem 0.8rem; border: 1px solid var(--borde); border-radius: 10px; background: var(--superficie); min-height: 44px; }
-.clienta > input.elegida { border-color: var(--acento); background: var(--acento-suave); font-weight: 600; }
+.clienta-campo { display: flex; gap: 6px; }
+.clienta-campo > input { flex: 1; min-width: 0; }
+.mas-clienta { flex: none; width: 44px; min-height: 44px; border-radius: 10px; border: 1px solid var(--acento); background: var(--acento-suave); color: var(--acento-oscuro); font-size: 1.4rem; line-height: 1; cursor: pointer; }
+.mas-clienta:hover { background: var(--acento); color: #fff; }
+.clienta > input, .clienta-campo > input { width: 100%; font: inherit; padding: 0.6rem 0.8rem; border: 1px solid var(--borde); border-radius: 10px; background: var(--superficie); min-height: 44px; }
+.clienta-campo > input.elegida { border-color: var(--acento); background: var(--acento-suave); font-weight: 600; }
 .clienta > input.servicio { margin-top: 6px; font-size: 0.92rem; min-height: 38px; padding: 0.45rem 0.8rem; }
 .sugerencias { position: absolute; z-index: 30; left: 0; right: 0; top: 68px; background: var(--superficie); border: 1px solid var(--borde); border-radius: 10px; box-shadow: 0 10px 28px rgba(31, 29, 38, 0.14); list-style: none; margin: 0; padding: 4px; }
 .sugerencias li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
@@ -513,8 +519,13 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .verif-campos { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 .verif-campos label { display: grid; gap: 3px; font-size: 0.82rem; font-weight: 600; }
 .verif-campos label.ancho { grid-column: 1 / -1; }
-.verif-campos input, .buscar-clienta { font: inherit; font-weight: 400; width: 100%; padding: 0.45rem 0.6rem; border: 1px solid var(--borde); border-radius: 8px; background: var(--superficie); min-height: 38px; }
+.verif-campos input:not([type="radio"]), .buscar-clienta { font: inherit; font-weight: 400; width: 100%; padding: 0.45rem 0.6rem; border: 1px solid var(--borde); border-radius: 8px; background: var(--superficie); min-height: 38px; }
 .verif-campos input[aria-invalid="true"] { border-color: var(--error); }
+.verif-campos select { font: inherit; font-weight: 400; width: 100%; padding: 0.4rem 0.5rem; border: 1px solid var(--borde); border-radius: 8px; background: var(--superficie); min-height: 38px; }
+.opciones-bloqueo { display: flex; gap: 14px; flex-wrap: wrap; font-weight: 500; }
+.opciones-bloqueo label { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: 0.88rem; white-space: nowrap; }
+.opciones-bloqueo input[type="radio"] { width: 16px; height: 16px; margin: 0; accent-color: var(--acento); }
+.form-bloqueo.todo-el-dia .solo-horario, .form-bloqueo:not(.todo-el-dia) .solo-dia { display: none; }
 .verif-botones { display: flex; flex-wrap: wrap; gap: 6px; }
 .lista-opciones { display: grid; gap: 4px; }
 .lista-opciones:empty { display: none; }

@@ -125,6 +125,7 @@ class ResultadoSync:
     libres_corregidos: int = 0
     titulos_normalizados: int = 0
     clientas_vinculadas: int = 0
+    avisos_quitados: int = 0  # notificaciones sacadas de LIBRE y turnos del sistema
     acciones: list[str] = field(default_factory=list)
     para_verificar: list[str] = field(default_factory=list)
     sin_escribir: dict[str, list[str]] = field(default_factory=dict)  # lo que no se escribió y por qué
@@ -133,7 +134,8 @@ class ResultadoSync:
 
     @property
     def escrituras(self) -> int:
-        return self.libres_creados + self.libres_borrados + self.libres_corregidos + self.titulos_normalizados
+        return (self.libres_creados + self.libres_borrados + self.libres_corregidos + self.titulos_normalizados
+                + self.avisos_quitados)
 
     def pendiente(self, tipo: str, detalle: str) -> None:
         self.sin_escribir.setdefault(tipo, []).append(detalle)
@@ -177,6 +179,7 @@ class Sincronizador:
         self._escrituras = 0
         self._fechas_revisar: set[date] = set()
         self._a_normalizar: dict[int, ResultadoInterpretacion] = {}
+        self._a_silenciar: list[EventoCalendar] = []
         self._serie_libre = False
         try:
             self.repo.sincronizar_empleadas(self.empleadas)
@@ -198,6 +201,9 @@ class Sincronizador:
                     self._serie_libre = True  # LIBRE repetido sin migrar (RF8): no se toca
                     continue
                 self._procesar(ev, interp)
+                if ev.con_avisos and (interp.tipo == TipoEventoCalendar.LIBRE
+                                      or ev.propiedades.get(PROP_ORIGEN) == ORIGEN_SISTEMA):
+                    self._a_silenciar.append(ev)
             self._revisar_desaparecidos(vistos)
             self._commit()
 
@@ -223,6 +229,7 @@ class Sincronizador:
                 self._recalcular_libres()
             if not de_ejemplo:
                 self._normalizar_turnos()
+            self._quitar_avisos()
             self.repo.guardar_estado("ultima_sync", a_texto(ahora))
             self._commit()
         finally:
@@ -766,6 +773,31 @@ class Sincronizador:
         if telefono and (interp.clienta_exacta is None or interp.clienta_exacta.telefono != telefono):
             return  # el teléfono queda en el título hasta que alguien confirme la ficha (RF15/RF16)
         self._a_normalizar[g.turno.id] = interp
+
+    def _quitar_avisos(self) -> None:
+        """Los LIBRE y los turnos que agenda el sistema van sin notificaciones (ni mail ni celular).
+
+        Los que se crearon antes con las notificaciones del calendario se las sacan de a poco.
+        Los turnos que cargan las chicas a mano no se tocan.
+        """
+        if not self._a_silenciar:
+            return
+        if not self.escribe_en_calendar:
+            for ev in self._a_silenciar:
+                self._r.pendiente("Quitar notificaciones", describir(ev.titulo, ev.inicio, ev.fin, ev.todo_el_dia))
+            return
+        libres, turnos = self.repo.libres_con_evento(), self.repo.turnos_con_evento()
+        for ev in self._a_silenciar:
+            if ev.id not in libres and ev.id not in turnos:
+                continue  # se borró en esta pasada
+            if self._limite_alcanzado():
+                return
+            try:
+                self.cliente.actualizar_evento(ev.id, sin_avisos=True, etag_esperado=ev.etag)
+            except (EventoCambiadoError, EventoNoEncontradoError):
+                continue  # cambió desde que se leyó: lo toma la pasada siguiente
+            self._escrituras += 1
+            self._r.avisos_quitados += 1
 
     def _normalizar_turnos(self) -> None:
         for turno_id, interp in self._a_normalizar.items():
