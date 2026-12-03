@@ -85,11 +85,11 @@ def rango_de_la_vista(config: ConfigSistema, fecha: date) -> tuple[time, time]:
 
 
 def avisos_del_local(config: ConfigSistema, fecha: date, inicio: datetime, fin: datetime, tz: ZoneInfo, *,
-                     controlar_inicio: bool = True, fuera_de_franja: bool = False) -> list[str]:
+                     controlar_inicio: bool = True) -> list[str]:
     """Avisos de sobreturno por el horario del local, para confirmar antes de agendar (RF5).
 
+    Sobreturno es solo esto: el horario de cada empleada no cuenta (se avisa aparte, sin ser sobreturno).
     ``controlar_inicio``: en Dos juntos, el inicio se controla solo en el 1° turno.
-    ``fuera_de_franja``: si ya se avisa que termina fuera del horario de la empleada, no se repite el cierre.
     """
     motivo = motivo_cerrado(config, fecha)
     if motivo is not None:
@@ -102,9 +102,15 @@ def avisos_del_local(config: ConfigSistema, fecha: date, inicio: datetime, fin: 
     ultimo = ultimo_inicio_del_dia(config, fecha)
     if controlar_inicio and empieza > ultimo:
         avisos.append(f"Es sobreturno: el último turno se da a las {_hora(ultimo)}.")
-    if h is not None and not fuera_de_franja and fin > datetime.combine(fecha, h.cierra, tzinfo=tz):
+    if h is not None and fin > datetime.combine(fecha, h.cierra, tzinfo=tz):
         avisos.append(f"Es sobreturno: el local cierra a las {_hora(h.cierra)}.")
     return avisos
+
+
+def es_sobreturno(config: ConfigSistema, inicio: datetime, fin: datetime) -> bool:
+    """El turno queda fuera del horario del local (antes de abrir, después del último turno o del cierre)."""
+    tz = config.zona_horaria
+    return bool(avisos_del_local(config, inicio.astimezone(tz).date(), inicio, fin, tz))
 
 
 def horario_sugerido(config: ConfigSistema) -> dict[int, HorarioLocal | None]:

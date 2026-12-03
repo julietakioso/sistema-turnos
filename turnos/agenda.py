@@ -356,7 +356,7 @@ def verificar_choque_empleada(
     bloqueos: Sequence[Bloqueo],
     excluir_turno_id: int | None = None,
 ) -> ResultadoChoque:
-    """Detecta choques con otros turnos activos (sobreturno, RF5) o bloqueos (RF7)."""
+    """Detecta choques con otros turnos activos (turno encima de otro, RF5) o bloqueos (RF7)."""
     buscado = Intervalo(inicio, fin)
     turnos_conflicto: list[Turno] = []
     for turno in turnos:

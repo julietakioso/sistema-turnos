@@ -33,6 +33,7 @@ from turnos.agendar import (
     cancelar_turno,
     cliente_de,
     franjas_del_dia,
+    horario_en_palabras,
     opciones_de_horario,
     opciones_seguidas,
     texto_duracion,
@@ -439,7 +440,8 @@ def crear_app(
             })
         empleadas = [{
             "id": e.id, "nombre": e.nombre, "color": fondos.get(e.color_id, COLOR_DESCONOCIDO),
-            "franjas": franjas_del_dia(e, fecha) or "No atiende", "bloque": e.bloque_habitual_min,
+            "franjas": franjas_del_dia(e, fecha) or "No atiende", "horario": horario_en_palabras(e, fecha),
+            "bloque": e.bloque_habitual_min,
         } for e in cfg.empleadas]
         nombres = {e.id: e.nombre for e in cfg.empleadas}
         pendientes = []
