@@ -280,17 +280,88 @@ def test_muestra_el_color_que_usan_sus_turnos_del_calendar(navegador, tmp_path):
     assert "revisá su color" not in _texto(navegador.get("/nosotras"))
 
 
-# --- Último turno del día ------------------------------------------------------------------
+# --- Horario del local y feriados -----------------------------------------------------------
 
 
-def test_ultimo_turno_se_ve_y_se_cambia(navegador, ruta_config, tmp_path):
+def _horario(navegador, **por_dia):
+    """Lunes a sábado de 9 a 19:30 con último turno 18:30, domingo no abre; ``por_dia`` cambia algún día."""
+    datos = {"csrf": _csrf(navegador)}
+    for i in range(7):
+        abre, cierra, ultimo = por_dia.get(f"d{i}", ("9:00", "19:30", "18:30"))
+        if i == 6 and f"d{i}" not in por_dia:
+            datos[f"no_abre_{i}"] = "1"
+            continue
+        datos.update({f"abre_{i}": abre, f"cierra_{i}": cierra, f"ultimo_{i}": ultimo})
+    return navegador.post("/nosotras/horario", data=datos)
+
+
+def test_horario_del_local_se_propone_y_se_guarda(navegador, ruta_config, tmp_path):
     texto = _texto(navegador.get("/nosotras"))
-    assert "Último turno del día" in texto and 'value="18:30"' in texto
-    respuesta = navegador.post("/nosotras/ultimo-turno", data={"ultimo_turno": "1800", "csrf": _csrf(navegador)})
-    assert respuesta.status_code == 302 and respuesta.headers["Location"].endswith("/nosotras#ultimo-turno")
-    assert cargar_config(ruta_config).ultimo_turno == time(18, 0)
-    assert "el último turno del día es a las 18:00" in _texto(navegador.get("/nosotras"))
+    assert "Horario del local" in texto and "Todavía no está guardado" in texto
+    # Propuesto según los horarios de cada una: el lunes Nati de 9 a 19, el miércoles Lara de 15 a 19:30.
+    assert 'name="abre_0" value="9:00"' in texto and 'name="cierra_0" value="19:00"' in texto
+    assert 'name="ultimo_0" value="18:00"' in texto and 'name="ultimo_2" value="18:30"' in texto
+    assert 'name="no_abre_1" value="1" checked' in texto  # el martes no atiende nadie
+
+    respuesta = _horario(navegador, d5=("9:00", "14:00", "13:00"))
+    assert respuesta.status_code == 302 and respuesta.headers["Location"].endswith("/nosotras#horario-local")
+    cfg = cargar_config(ruta_config)
+    assert cfg.horario_local[5].cierra == time(14) and cfg.horario_local[6] is None
     assert _repo(tmp_path).leer_estado(CLAVE_PEDIDO)  # los LIBRE se acomodan enseguida
-    navegador.post("/nosotras/ultimo-turno", data={"ultimo_turno": "tarde", "csrf": _csrf(navegador)})
-    assert "Escribí una hora" in _texto(navegador.get("/nosotras"))
-    assert cargar_config(ruta_config).ultimo_turno == time(18, 0)
+    texto = _texto(navegador.get("/nosotras"))
+    assert "quedó guardado el horario del local" in texto and "Todavía no está guardado" not in texto
+
+    respuesta = _horario(navegador, d0=("19:00", "18:00", "18:30"))
+    texto = _texto(respuesta)
+    assert respuesta.status_code == 422 and "Lunes: El local tiene que cerrar después de abrir." in texto
+    assert 'name="abre_0" value="19:00"' in texto  # vuelve con lo escrito
+    assert cargar_config(ruta_config).horario_local[0].abre == time(9)
+
+
+@pytest.fixture
+def navegador_google(tmp_path, ruta_config, lector, servicio_falso):
+    from turnos.calendario_google import ClienteCalendar
+    cliente_cal = ClienteCalendar(servicio_falso, "cal-prueba", TZ, solo_lectura=False)
+    aplicacion = crear_app(cargar_config(ruta_config), tmp_path / "turnos.db", clave_secreta="pruebas",
+                           ruta_config=ruta_config, leer_colores=lector, fabrica_cliente=lambda: cliente_cal)
+    aplicacion.config["TESTING"] = True
+    cliente = aplicacion.test_client()
+    cliente.get("/ingresar")
+    cliente.post("/ingresar", data={"password": CONTRASENA, "csrf": _csrf(cliente)})
+    return cliente
+
+
+def test_feriados_y_dias_sin_trabajar(navegador_google, ruta_config, servicio_falso, tmp_path):
+    navegador = navegador_google
+    hoy = datetime.now(TZ).date()
+    dia = hoy + timedelta(days=10)
+    repo = _repo(tmp_path)
+    repo.sincronizar_empleadas(cargar_config(ruta_config).empleadas)
+    inicio = datetime.combine(dia, time(16), tzinfo=TZ)
+    repo.insertar_turno(Turno(inicio, inicio + timedelta(hours=1), empleada_id=1, evento_google_id="t1"),
+                        "Ana Ruiz - Lara", "4", ORIGEN_CALENDAR)
+    repo.commit()
+    respuesta = navegador.post("/nosotras/cerrados", data={
+        "desde": dia.isoformat(), "hasta": "", "motivo": "navidad", "tipo": "feriado", "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302
+    [evento] = servicio_falso.eventos_activos()
+    assert evento["summary"] == "FERIADO - Navidad" and evento["start"] == {"date": dia.isoformat()}
+    assert evento["reminders"] == {"useDefault": False, "overrides": []}
+    [d] = cargar_config(ruta_config).dias_cerrados
+    assert (d.desde, d.hasta, d.motivo, d.evento_google_id) == (dia, dia, "Navidad", evento["id"])
+    texto = _texto(navegador.get("/nosotras"))
+    assert "el local no trabaja" in texto and "ya hay 1 turno" in texto and "· Navidad" in texto
+
+    respuesta = navegador.post("/nosotras/cerrados", data={
+        "desde": (dia - timedelta(days=1)).isoformat(), "hasta": (dia + timedelta(days=2)).isoformat(),
+        "motivo": "Vacaciones", "tipo": "cerrado", "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 422 and "Ya está cargado" in _texto(respuesta)
+    respuesta = navegador.post("/nosotras/cerrados", data={
+        "desde": (hoy - timedelta(days=3)).isoformat(), "hasta": "", "motivo": "", "tipo": "cerrado",
+        "csrf": _csrf(navegador)})
+    assert "Esos días ya pasaron." in _texto(respuesta)
+
+    respuesta = navegador.post(f"/nosotras/cerrados/{d.id}/quitar", data={"csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302 and servicio_falso.eventos_activos() == []
+    assert cargar_config(ruta_config).dias_cerrados == ()
+    assert "Esos días vuelven a tener turnos." in _texto(navegador.get("/nosotras"))

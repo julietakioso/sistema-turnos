@@ -345,18 +345,6 @@ def borrar_empleada(ruta_config: str | Path, repo: Repositorio, empleada_id: int
     return turnos
 
 
-def guardar_ultimo_turno(ruta_config: str | Path, texto: str | None) -> time:
-    """Guarda la hora del último turno del día (más tarde es sobreturno). Devuelve la hora guardada."""
-    hora = leer_hora(texto)
-    if hora is None:
-        raise DatosEmpleadaInvalidosError({"ultimo_turno": "Escribí una hora, por ejemplo 18:30."})
-    try:
-        guardar_config(replace(cargar_config(ruta_config), ultimo_turno=hora), ruta_config)
-    except ConfigError as exc:
-        raise DatosEmpleadaInvalidosError({"ultimo_turno": f"No se pudo guardar: {exc}"}) from exc
-    return hora
-
-
 def _guardar(config: ConfigSistema, ruta_config: str | Path, repo: Repositorio) -> None:
     try:
         guardar_config(config, ruta_config)

@@ -40,6 +40,7 @@ from turnos.calendario_google import (
     nuevo_id_evento,
 )
 from turnos.config import ConfigSistema, empleadas_de_ejemplo
+from turnos.local import cierres_del_local, ultimo_inicio_del_dia
 from turnos.modelos import BloqueLibre, Bloqueo, Empleada, EstadoTurno, EstadoVerificacion, Intervalo, MotivoVerificacion, Turno
 from turnos.repositorio import (
     ORIGEN_CALENDAR,
@@ -667,12 +668,15 @@ class Sincronizador:
         while self._medianoche(fecha) < self._hasta:
             ini, fin = self._limites_dia(fecha)
             turnos_dia = [t for t in turnos if t.inicio < fin and t.fin > ini]
-            bloqueos_dia = [b for b in bloqueos if b.inicio < fin and b.fin > ini]
+            # Fuera del horario del local, los feriados y los días que no abre: no hay LIBRE.
+            bloqueos_dia = [b for b in bloqueos if b.inicio < fin and b.fin > ini] + \
+                cierres_del_local(self.config, fecha, self.tz)
+            ultimo = ultimo_inicio_del_dia(self.config, fecha)
             for emp in self.empleadas:
                 esperados = calcular_bloques_libre_dia(emp, fecha, turnos_dia, bloqueos_dia, self.tz,
                                                        ahora=self._ahora,
                                                        fecha_implementacion=self.config.fecha_implementacion,
-                                                       ultimo_inicio=self.config.ultimo_turno)
+                                                       ultimo_inicio=ultimo)
                 guardados = libres[(emp.id, fecha)]
                 por_id = {g.bloque.id: g for g in guardados}
                 diff = diff_bloques_libre([g.bloque for g in guardados], esperados, self._ahora)

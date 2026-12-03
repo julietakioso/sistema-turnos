@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from enum import Enum
@@ -250,6 +250,44 @@ class Verificacion:
 
 
 @dataclass(frozen=True)
+class HorarioLocal:
+    """Horario del local un día de la semana: abre, cierra y hasta qué hora empiezan los turnos.
+
+    Lo que empieza antes de abrir o después del último turno es sobreturno. ``cierra`` puede ser más
+    tarde que el último turno, por si el último se alarga.
+    """
+
+    abre: time
+    cierra: time
+    ultimo_turno: time
+
+    def __post_init__(self) -> None:
+        if self.abre >= self.cierra:
+            raise ValueError("El local tiene que cerrar después de abrir.")
+        if not (self.abre <= self.ultimo_turno < self.cierra):
+            raise ValueError("El último turno tiene que ser entre que abre y antes de que cierre.")
+
+
+@dataclass(frozen=True)
+class DiaCerrado:
+    """Feriado o día que no se trabaja (uno o varios días seguidos)."""
+
+    id: str
+    desde: date
+    hasta: date  # inclusive
+    motivo: str = ""
+    feriado: bool = True  # en el Calendar: «FERIADO - motivo»; si no, «CERRADO - motivo»
+    evento_google_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.hasta < self.desde:
+            raise ValueError("El último día no puede ser antes del primero.")
+
+    def incluye(self, fecha: date) -> bool:
+        return self.desde <= fecha <= self.hasta
+
+
+@dataclass(frozen=True)
 class ConfigSistema:
     zona_horaria: ZoneInfo
     fecha_implementacion: date
@@ -264,3 +302,7 @@ class ConfigSistema:
     # Último horario de inicio para dar turnos: más tarde es sobreturno. El horario de cada empleada
     # puede terminar después (por ejemplo 19:30), por si el último turno se alarga.
     ultimo_turno: time = time(18, 30)
+    # Horario del local por día de la semana (0 = lunes); None ese día = no abre. Sin cargar (None),
+    # rige solo ``ultimo_turno`` para todos los días.
+    horario_local: Mapping[int, HorarioLocal | None] | None = None
+    dias_cerrados: tuple[DiaCerrado, ...] = ()  # feriados y días sin trabajar

@@ -144,6 +144,7 @@
       </div>
       <button type="button" class="boton-secundario chico" id="ampliar">Ampliar</button>
     </div>
+    {% if cerrado %}<p class="aviso-dia-cerrado">{{ cerrado[:1] | upper }}{{ cerrado[1:] }}. Si hace falta, se agenda como sobreturno.</p>{% endif %}
     <div class="dia-scroll" id="dia-scroll">
     <div class="linea-tiempo" id="linea-tiempo" data-desde="{{ minutos_desde }}" data-total="{{ alto_total }}" style="height: calc(var(--h) * {{ alto_total }} / 60)">
       {% for h in horas %}
@@ -181,7 +182,7 @@
           </div>
         </form>
       </div>
-      {% if not bloques %}<p class="dia-vacio">{{ 'Nadie atiende este día.' if empleadas else 'Cargá las empleadas en Nosotras.' }}</p>{% endif %}
+      {% if not bloques and not cerrado %}<p class="dia-vacio">{{ 'Nadie atiende este día.' if empleadas else 'Cargá las empleadas en Nosotras.' }}</p>{% endif %}
     </div>
     </div>
   </section>
@@ -308,6 +309,6 @@
     {% endfor %}
   </aside>
 </div>
-<script id="datos-agenda" type="application/json">{{ {"clientas": clientas, "empleadas": empleadas, "seleccion": seleccion, "fecha": fecha.isoformat(), "hoy": hoy, "solo_lectura": solo_lectura, "turnos": turnos_info, "ultimo_turno": ultimo_turno, "url_agenda": url_for('agenda')}|tojson }}</script>
+<script id="datos-agenda" type="application/json">{{ {"clientas": clientas, "empleadas": empleadas, "seleccion": seleccion, "fecha": fecha.isoformat(), "hoy": hoy, "solo_lectura": solo_lectura, "turnos": turnos_info, "ultimo_turno": ultimo_turno, "url_agenda": url_for('agenda'), "cerrado": cerrado}|tojson }}</script>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='agenda.js') }}"></script>{% endblock %}

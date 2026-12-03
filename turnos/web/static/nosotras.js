@@ -67,3 +67,34 @@
     form.querySelectorAll(".dia").forEach(actualizarDia);
   });
 })();
+
+// Horario del local: «No abre» apaga ese día; las horas se ordenan al salir del campo.
+(function () {
+  "use strict";
+  var form = document.getElementById("form-horario-local");
+  if (!form) return;
+  function ordenarHora(texto) {
+    var limpio = texto.trim().replace(".", ":");
+    var partes = limpio.indexOf(":") >= 0 ? limpio.split(":") :
+      (limpio.length > 2 ? [limpio.slice(0, -2), limpio.slice(-2)] : [limpio, "00"]);
+    var horas = parseInt(partes[0], 10), minutos = parseInt(partes[1] || "0", 10);
+    if (!/^\d{1,2}$/.test(partes[0]) || !/^\d{2}$/.test(partes[1] || "") || horas > 23 || minutos > 59) return texto;
+    return horas + ":" + (minutos < 10 ? "0" : "") + minutos;
+  }
+  form.addEventListener("focusout", function (evento) {
+    var input = evento.target;
+    if (input.classList && input.classList.contains("hora") && input.value.trim()) input.value = ordenarHora(input.value);
+  });
+  form.querySelectorAll("tbody tr:not(.fila-error)").forEach(function (fila) {
+    var casilla = fila.querySelector('input[type="checkbox"]');
+    if (!casilla) return;
+    casilla.addEventListener("change", function () {
+      fila.classList.toggle("no-abre", casilla.checked);
+      fila.querySelectorAll("input.hora").forEach(function (input) { input.disabled = casilla.checked; });
+      if (!casilla.checked) {
+        var primera = fila.querySelector("input.hora");
+        if (primera && !primera.value) primera.focus();
+      }
+    });
+  });
+})();
