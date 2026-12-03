@@ -38,7 +38,14 @@ from turnos.calendario_google import (
 )
 from turnos.clientas import ClientaNoEncontradaError, limpiar_nombre, obtener_clienta
 from turnos.empleadas import DIAS, texto_hora
-from turnos.local import avisos_del_local, cierres_del_local, motivo_cerrado, rango_de_la_vista, ultimo_inicio_del_dia
+from turnos.local import (
+    avisos_del_local,
+    cierres_del_local,
+    es_sobreturno,
+    motivo_cerrado,
+    rango_de_la_vista,
+    ultimo_inicio_del_dia,
+)
 from turnos.modelos import Clienta, ConfigSistema, Empleada, EstadoTurno, EstadoVerificacion, MotivoVerificacion, Turno
 from turnos.proceso_sync import pedir_sincronizacion
 from turnos.repositorio import (
@@ -79,6 +86,35 @@ def texto_duracion(minutos: int) -> str:
 def franjas_del_dia(empleada: Empleada, fecha: date) -> str:
     franjas = empleada.horarios_por_dia.get(fecha.weekday(), ())
     return " y ".join(f"{texto_hora(f.inicio)}–{texto_hora(f.fin)}" for f in franjas)
+
+
+def horario_en_palabras(empleada: Empleada, fecha: date) -> str:
+    """«de 10:00 a 15:00», o «de 11:30 a 13:00 y de 13:30 a 19:30» con horario cortado."""
+    franjas = empleada.horarios_por_dia.get(fecha.weekday(), ())
+    return " y ".join(f"de {texto_hora(f.inicio)} a {texto_hora(f.fin)}" for f in franjas)
+
+
+def aviso_de_su_horario(empleada: Empleada, inicio: datetime, fin: datetime, tz, *,  # noqa: ANN001
+                        en_sobreturno: bool = False) -> str | None:
+    """Aviso si la empleada no trabaja a esa hora. Se confirma, pero no es sobreturno (RF5).
+
+    Sobreturno es solo lo que queda fuera del horario del local. Si la clienta llega cuando la
+    empleada no está, se avisa siempre. Si llega en su horario y el turno termina después de que
+    se va, se avisa solo cuando no es sobreturno: en un sobreturno ya se sabe que se queda.
+    """
+    if not verificar_fuera_de_franja(empleada, inicio, fin, tz):
+        return None
+    llega = inicio.astimezone(tz)
+    dia = llega.date()
+    franjas = empleada.franjas_para_fecha(dia, tz)
+    if not franjas:
+        return f"{empleada.nombre} no trabaja los {_DIAS_MIN[dia.weekday()]}."
+    horario = f"el {DIAS[dia.weekday()].lower()} está {horario_en_palabras(empleada, dia)}"
+    if not any(f.inicio <= llega < f.fin for f in franjas):
+        return f"{empleada.nombre} no trabaja a esa hora: {horario}."
+    if en_sobreturno:
+        return None
+    return f"{empleada.nombre} se va antes de que termine el turno: {horario}."
 
 
 def _medianoche(fecha: date, config: ConfigSistema) -> datetime:
@@ -289,11 +325,16 @@ def _pedir_que_se_cargue(repo: Repositorio, config: ConfigSistema, g: TurnoGuard
 
 # ==================================================================== agendar
 def revisar_turno(repo: Repositorio, config: ConfigSistema, *, clienta_id: int | None, empleada_id: int,
-                  inicio: datetime, fin: datetime, controlar_ultimo: bool = True) -> list[str]:
+                  inicio: datetime, fin: datetime, controlar_ultimo: bool = True,
+                  en_sobreturno: bool = False) -> list[str]:
     """Avisos que hay que confirmar antes de agendar (RF5, RF6). Si no se puede, NoSePuedeAgendar.
+
+    Sobreturno es solo lo que queda fuera del horario del local. Que la empleada no trabaje a esa
+    hora se avisa aparte y no es sobreturno.
 
     ``controlar_ultimo``: avisar si arranca fuera del horario del local o después del último turno
     del día (sobreturno). En dos turnos seguidos solo se controla el 1°, que es cuando llega la clienta.
+    ``en_sobreturno``: el 2° de dos turnos seguidos cuando el 1° ya es sobreturno.
     """
     emp = _empleada(config, empleada_id)
     tz = config.zona_horaria
@@ -305,16 +346,13 @@ def revisar_turno(repo: Repositorio, config: ConfigSistema, *, clienta_id: int |
     bloqueos_g = repo.bloqueos_entre(desde, hasta)
     avisos: list[str] = []
 
-    fuera_de_franja = verificar_fuera_de_franja(emp, inicio, fin, tz)
-    avisos += avisos_del_local(config, dia, inicio, fin, tz, controlar_inicio=controlar_ultimo,
-                               fuera_de_franja=fuera_de_franja)
+    del_local = avisos_del_local(config, dia, inicio, fin, tz, controlar_inicio=controlar_ultimo)
+    avisos += del_local
     cerrado = motivo_cerrado(config, dia) is not None
-    if fuera_de_franja and not cerrado:
-        franjas = franjas_del_dia(emp, dia)
-        if franjas:
-            avisos.append(f"Es fuera del horario de {emp.nombre}: el {DIAS[dia.weekday()].lower()} atiende de {franjas}.")
-        else:
-            avisos.append(f"{emp.nombre} no atiende los {_DIAS_MIN[dia.weekday()]}.")
+    if not cerrado:  # con el local cerrado todo es sobreturno: el horario de cada una no suma nada
+        aviso = aviso_de_su_horario(emp, inicio, fin, tz, en_sobreturno=en_sobreturno or bool(del_local))
+        if aviso:
+            avisos.append(aviso)
     choque = verificar_choque_empleada(emp.id, inicio, fin, turnos, [b.bloqueo for b in bloqueos_g])
     for t in choque.turnos_en_conflicto:
         avisos.append(f"Se pisa con «{titulos.get(t.id, 'otro turno')}» de {emp.nombre} "
@@ -518,7 +556,7 @@ def agendar_turnos_seguidos(
         raise NoSePuedeAgendar("Ese horario ya pasó.")
     avisos = revisar_turno(repo, config, clienta_id=para.clienta_id, empleada_id=emp_a.id, inicio=inicio_a, fin=fin_a)
     avisos += revisar_turno(repo, config, clienta_id=para.clienta_id, empleada_id=emp_b.id, inicio=inicio_b, fin=fin_b,
-                            controlar_ultimo=False)
+                            controlar_ultimo=False, en_sobreturno=es_sobreturno(config, inicio_a, fin_a))
     if avisos and not confirmado:
         raise AvisosAlAgendar(avisos)
     repo.sincronizar_empleadas(config.empleadas)

@@ -103,14 +103,16 @@ def test_despues_la_sincronizacion_acomoda_los_libre_y_no_pide_revisar(entorno):
 @pytest.mark.parametrize(
     ("inicio", "dur", "empleada", "texto"),
     [
-        ("10:00", 60, 1, "Es fuera del horario de Lara: el miércoles atiende de 15:00–19:30."),
-        ("13:00", 60, 2, "Es fuera del horario de Nati"),
+        ("10:00", 60, 1, "Lara no trabaja a esa hora: el miércoles está de 15:00 a 19:30."),
+        ("13:00", 60, 2, "Nati no trabaja a esa hora: el miércoles está de 9:00 a 13:00 y de 14:00 a 19:00."),
+        ("12:30", 60, 2, "Nati se va antes de que termine el turno: el miércoles está de 9:00 a 13:00 y de 14:00 a 19:00."),
     ],
 )
-def test_fuera_de_horario_pide_confirmar(entorno, inicio, dur, empleada, texto):
+def test_fuera_de_su_horario_avisa_sin_ser_sobreturno(entorno, inicio, dur, empleada, texto):
+    # Sobreturno es solo lo que queda fuera del horario del local: esto se avisa y se confirma, nada más.
     with pytest.raises(AvisosAlAgendar) as exc:
         _agendar(entorno, h(inicio), dur=dur, empleada=empleada)
-    assert any(a.startswith(texto) for a in exc.value.avisos)
+    assert exc.value.avisos == [texto]
     assert entorno["servicio"].eventos_activos() == []
     assert _agendar(entorno, h(inicio), dur=dur, empleada=empleada, confirmado=True).turno.inicio == h(inicio)
 
@@ -118,7 +120,33 @@ def test_fuera_de_horario_pide_confirmar(entorno, inicio, dur, empleada, texto):
 def test_dia_que_no_atiende(entorno):
     with pytest.raises(AvisosAlAgendar) as exc:
         _agendar(entorno, h("16:00", date(2026, 12, 3)), dur=60)
-    assert exc.value.avisos == ["Lara no atiende los jueves."]
+    assert exc.value.avisos == ["Lara no trabaja los jueves."]
+
+
+def test_en_un_sobreturno_no_avisa_que_la_empleada_se_va(entorno):
+    # Arranca después del último turno (18:30): es sobreturno y ya se sabe que se queda.
+    with pytest.raises(AvisosAlAgendar) as exc:
+        _agendar(entorno, h("18:45"), dur=60, empleada=2)  # Nati está hasta las 19:00
+    assert exc.value.avisos == ["Es sobreturno: el último turno se da a las 18:30."]
+    # Si la clienta llega cuando la empleada ya no está, eso sí se avisa (además del sobreturno).
+    with pytest.raises(AvisosAlAgendar) as exc:
+        _agendar(entorno, h("19:00"), dur=60, empleada=2)
+    assert exc.value.avisos == ["Es sobreturno: el último turno se da a las 18:30.",
+                                "Nati no trabaja a esa hora: el miércoles está de 9:00 a 13:00 y de 14:00 a 19:00."]
+
+
+def test_dos_juntos_en_sobreturno_no_avisa_que_la_2da_se_va(entorno):
+    def avisos(inicio_a: str, duracion_a: int) -> list[str]:
+        with pytest.raises(AvisosAlAgendar) as exc:
+            agendar_turnos_seguidos(entorno["repo"], entorno["cliente"], entorno["config"], clienta_id=entorno["ana"].id,
+                                    empleada_a=2, duracion_a=duracion_a, empleada_b=1, duracion_b=60,
+                                    inicio_a=h(inicio_a), ahora=AHORA)
+        return exc.value.avisos
+
+    # El 2° turno (Lara, de 19:00 a 20:00) termina después de que ella se va (19:30).
+    assert avisos("18:30", 30) == ["Lara se va antes de que termine el turno: el miércoles está de 15:00 a 19:30."]
+    # Si el 1° ya es sobreturno, el grupo entero lo es: no se agrega lo de Lara.
+    assert avisos("18:45", 15) == ["Es sobreturno: el último turno se da a las 18:30."]
 
 
 def test_sobreturno_avisa_cuanto_se_pisan(entorno):
@@ -322,7 +350,7 @@ def test_turnos_seguidos_con_avisos(entorno):
         agendar_turnos_seguidos(entorno["repo"], entorno["cliente"], entorno["config"], clienta_id=entorno["ana"].id,
                                 empleada_a=1, duracion_a=60, empleada_b=2, duracion_b=60, inicio_a=h("14:00"),
                                 ahora=AHORA)
-    assert any("fuera del horario de Lara" in a for a in exc.value.avisos)
+    assert any(a.startswith("Lara no trabaja a esa hora") for a in exc.value.avisos)
     assert any("Se pisa con «Ana Ruiz - Nati»" in a for a in exc.value.avisos)
     assert len(entorno["servicio"].eventos_activos()) == 1
 

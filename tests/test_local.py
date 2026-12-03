@@ -82,10 +82,27 @@ def test_avisos_de_sobreturno_por_el_horario_del_local(repo):
     assert avisos(h("09:00"), 60) == ["Es sobreturno: el local abre a las 10:00."]
     assert avisos(h("19:00"), 60) == ["Es sobreturno: el último turno se da a las 18:30.",
                                       "Es sobreturno: el local cierra a las 19:30."]
-    # Lara termina su horario a las 19:30: alcanza con ese aviso, no se repite el cierre.
-    assert avisos(h("18:30"), 90, empleada=1) == ["Es fuera del horario de Lara: el miércoles atiende de 15:00–19:30."]
+    # Termina después del cierre: es sobreturno aunque Lara también se vaya a las 19:30 (eso no suma aviso).
+    assert avisos(h("18:30"), 90, empleada=1) == ["Es sobreturno: el local cierra a las 19:30."]
     assert avisos(h("10:00", DOM), 60) == ["Es sobreturno: el local no abre los domingos."]
     assert avisos(h("11:00"), 60) == []
+
+
+def test_el_horario_de_la_empleada_no_es_sobreturno(repo):
+    cfg = _config()
+
+    def avisos(inicio: datetime, minutos: int, empleada: int = 1) -> list[str]:
+        return revisar_turno(repo, cfg, clienta_id=None, empleada_id=empleada, inicio=inicio,
+                             fin=inicio + timedelta(minutes=minutos))
+
+    # Con el local abierto, que Lara no trabaje a esa hora se avisa sin decir sobreturno.
+    assert avisos(h("11:00"), 60) == ["Lara no trabaja a esa hora: el miércoles está de 15:00 a 19:30."]
+    assert avisos(h("11:00", date(2026, 12, 3)), 60) == ["Lara no trabaja los jueves."]
+    # Fuera del horario del local es sobreturno, y si Lara no está cuando llega la clienta también se avisa.
+    assert avisos(h("09:00"), 60) == ["Es sobreturno: el local abre a las 10:00.",
+                                      "Lara no trabaja a esa hora: el miércoles está de 15:00 a 19:30."]
+    # Un día que el local no abre todo es sobreturno: el horario de cada una no suma nada.
+    assert avisos(h("11:00", DOM), 60) == ["Es sobreturno: el local no abre los domingos."]
 
 
 def test_un_feriado_cierra_el_dia(repo):

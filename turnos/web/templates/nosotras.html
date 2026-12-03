@@ -37,7 +37,7 @@
 
 <section class="tarjeta horario-local" id="horario-local">
   <h2>Horario del local</h2>
-  <p class="texto-suave">Fuera de este horario, los días que no abre y los feriados no se ofrecen turnos ni LIBRE. Si hace falta, se agenda igual como <strong>sobreturno</strong> (pide confirmar). El último turno es la hora más tarde en que empieza un turno; el local puede cerrar después, por si se alarga.</p>
+  <p class="texto-suave">Fuera de este horario, los días que no abre y los feriados no se ofrecen turnos ni LIBRE. Si hace falta, se agenda igual como <strong>sobreturno</strong> (pide confirmar). El último turno es la hora más tarde en que empieza un turno; el local puede cerrar después, por si se alarga. El horario de cada empleada no cuenta para el sobreturno: si no trabaja a esa hora, solo avisa y pide confirmar.</p>
   {% if horario_sin_cargar %}<p class="aviso-chico">Todavía no está guardado: te lo propongo según los horarios de cada una. Revisalo y guardalo.</p>{% endif %}
   {% if errores_horario.general %}<p class="error-campo">{{ errores_horario.general }}</p>{% endif %}
   <form method="post" action="{{ url_for('guardar_horario_local') }}" id="form-horario-local">
@@ -48,7 +48,7 @@
         {% for d in horario %}
         {% set error = errores_horario.get('dia' ~ d.i) %}
         <tr class="{% if d.no_abre %}no-abre{% endif %}{% if error %} con-error{% endif %}">
-          <th scope="row">{{ d.nombre }}</th>
+          <th scope="row"><span class="dia-largo">{{ d.nombre }}</span><span class="dia-corto" aria-hidden="true">{{ d.corto }}</span></th>
           <td><input class="hora" name="abre_{{ d.i }}" value="{{ d.abre }}" inputmode="decimal" maxlength="5" placeholder="9:00" autocomplete="off" aria-label="{{ d.nombre }}: abre"{% if d.no_abre %} disabled{% endif %}></td>
           <td><input class="hora" name="cierra_{{ d.i }}" value="{{ d.cierra }}" inputmode="decimal" maxlength="5" placeholder="19:30" autocomplete="off" aria-label="{{ d.nombre }}: cierra"{% if d.no_abre %} disabled{% endif %}></td>
           <td><input class="hora" name="ultimo_{{ d.i }}" value="{{ d.ultimo }}" inputmode="decimal" maxlength="5" placeholder="18:30" autocomplete="off" aria-label="{{ d.nombre }}: último turno"{% if d.no_abre %} disabled{% endif %}></td>

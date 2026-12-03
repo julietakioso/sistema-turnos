@@ -33,6 +33,7 @@ from turnos.agendar import (
     cancelar_turno,
     cliente_de,
     franjas_del_dia,
+    horario_en_palabras,
     opciones_de_horario,
     opciones_seguidas,
     texto_duracion,
@@ -52,6 +53,7 @@ from turnos.config import ConfigError, cargar_config, empleadas_de_ejemplo, guar
 from turnos.empleadas import (
     BLOQUES,
     DIAS,
+    DIAS_CORTOS,
     HEX_CLASICOS,
     leer_hora,
     BajaNoPermitidaError,
@@ -439,7 +441,8 @@ def crear_app(
             })
         empleadas = [{
             "id": e.id, "nombre": e.nombre, "color": fondos.get(e.color_id, COLOR_DESCONOCIDO),
-            "franjas": franjas_del_dia(e, fecha) or "No atiende", "bloque": e.bloque_habitual_min,
+            "franjas": franjas_del_dia(e, fecha) or "No atiende", "horario": horario_en_palabras(e, fecha),
+            "bloque": e.bloque_habitual_min,
         } for e in cfg.empleadas]
         nombres = {e.id: e.nombre for e in cfg.empleadas}
         pendientes = []
@@ -785,8 +788,8 @@ def crear_app(
             else:
                 abre, cierra, ultimo = (texto_hora(h.abre), texto_hora(h.cierra), texto_hora(h.ultimo_turno)) if h else ("", "", "")
                 no_abre = h is None
-            filas.append({"i": i, "nombre": nombre, "abre": abre or "", "cierra": cierra or "", "ultimo": ultimo or "",
-                          "no_abre": no_abre})
+            filas.append({"i": i, "nombre": nombre, "corto": DIAS_CORTOS[i], "abre": abre or "", "cierra": cierra or "",
+                          "ultimo": ultimo or "", "no_abre": no_abre})
         return filas, sin_cargar
 
     def mostrar_nosotras(*, escrito: dict | None = None, errores: dict | None = None,

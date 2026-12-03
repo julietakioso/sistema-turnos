@@ -1,5 +1,5 @@
 // Agenda: fecha con calendario del mes, clienta con sugerencias y alta rápida, turno Simple o Dos juntos,
-// horarios (sugeridos, otros c/15 min, fuera de horario y sobreturno), la vista del día (alto fijo, con zoom),
+// horarios (sugeridos, otros c/15 min, fuera de su horario y sobreturno), la vista del día (alto fijo, con zoom),
 // tocar un LIBRE para precargarlo, tocar un turno para cancelarlo (RF1-RF7) y el panel de Verificación (RF16).
 (function () {
   "use strict";
@@ -23,9 +23,14 @@
   const aHora = (min) => `${dos(Math.floor(min / 60) % 24)}:${dos(min % 60)}`;
   const verHora = (t) => t.replace(/^0(?=\d:)/, ""); // "09:30" → "9:30"
   const grupoDos = (k) => document.querySelector(`#bloque-dos [data-campo="${k}"]`);
-  const AYUDA_FUERA = "Antes o después de su horario, o un día que no atiende. Al agendar te pide confirmar.";
-  const AYUDA_SOBRETURNO = `Encima de otro turno, fuera del horario del local o después de las ${datos.ultimo_turno} ` +
-    "(el último turno). Al agendar te avisa y te pide confirmar.";
+  const horarioEmp = Object.fromEntries(datos.empleadas.map((e) => [e.id, e.horario]));
+  // Sobreturno es solo lo que queda fuera del horario del local. Que la empleada no trabaje a esa hora no es
+  // sobreturno: al agendar se avisa aparte y se confirma igual.
+  const ayudaFuera = (id) => (horarioEmp[id]
+    ? `Una hora en que ${nombreEmp[id]} no trabaja (ese día está ${horarioEmp[id]})` : `${nombreEmp[id]} no trabaja este día`) +
+    ", con el local abierto. No es sobreturno: al agendar te avisa y te pide confirmar.";
+  const AYUDA_SOBRETURNO = `Fuera del horario del local: antes de que abra, después del último turno (${datos.ultimo_turno}) ` +
+    "o un día que no abre. También sirve para dar un turno encima de otro. Al agendar te avisa y te pide confirmar.";
 
   // ---------------------------------------------------------------- lo elegido viaja al cambiar de día
   function parametrosSeleccion() {
@@ -380,7 +385,7 @@
       otros.hidden = !otros.hidden;
       b.classList.toggle("abierto", !otros.hidden);
     }) : null;
-    chipExtra(cont, "Fuera de horario", () => abrirManual(AYUDA_FUERA));
+    if (!datos.cerrado) chipExtra(cont, "Fuera de su horario", () => abrirManual(ayudaFuera(estado.empleada)));
     chipExtra(cont, "Sobreturno", () => abrirManual(AYUDA_SOBRETURNO));
     volverALaHora();
   }
