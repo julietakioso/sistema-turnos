@@ -29,9 +29,13 @@
     </div>
     <div class="grupo clienta">
       <label class="rotulo" for="clienta">Clienta</label>
-      <input id="clienta" placeholder="Nombre, apellido o teléfono" value="{{ seleccion.clienta_nombre or '' }}"
-             class="{% if seleccion.clienta_id %}elegida{% endif %}" role="combobox" aria-expanded="false" aria-controls="sugerencias">
+      <div class="clienta-campo">
+        <input id="clienta" placeholder="Nombre de la clienta (o buscala por apellido o teléfono)" value="{{ seleccion.clienta_nombre or '' }}"
+               class="{% if seleccion.clienta_id %}elegida{% endif %}" role="combobox" aria-expanded="false" aria-controls="sugerencias">
+        <button type="button" class="mas-clienta" id="mas-clienta" title="Agregar una clienta nueva a la lista" aria-label="Agregar una clienta nueva">+</button>
+      </div>
       <ul class="sugerencias" id="sugerencias" role="listbox" hidden></ul>
+      <p class="clienta-libre" id="clienta-libre" hidden><span id="clienta-libre-texto"></span> <button type="button" class="boton-texto chico" id="cargar-ahora">Cargarla ahora</button></p>
       <input id="servicio" name="servicio" class="servicio" placeholder="Servicio (opcional): va en el título, por ejemplo «Uñas»" maxlength="40" value="{{ seleccion.servicio or '' }}">
       <div class="nueva-clienta" id="nueva-clienta" hidden>
         <div class="nueva-fila">
@@ -188,7 +192,9 @@
       <div class="mensaje {{ 'error' if categoria == 'verif-error' else 'exito' }}" role="status">{{ mensaje }}</div>
     {% endfor %}
     {% for p in pendientes %}
-      {% set err = error_verif if error_verif and error_verif.id == p.id else none %}
+      {% set err_v = error_verif if error_verif and error_verif.id == p.id else none %}
+      {% set err = err_v if err_v and err_v.panel == 'nueva' else none %}
+      {% set err_b = err_v if err_v and err_v.panel == 'bloqueo' else none %}
       <div class="verif" id="verif-{{ p.id }}">
         <span class="motivo">{{ p.motivo }}</span>
         <b>{{ p.titulo }}</b>
@@ -200,7 +206,9 @@
           <div class="verif-acciones">
             <button type="button" class="boton chico" data-abrir="nueva" aria-expanded="{{ 'true' if err else 'false' }}">Agregar clienta</button>
             <button type="button" class="boton-secundario chico" data-abrir="otra" aria-expanded="false">Es otra clienta</button>
-            <button type="button" class="boton-texto chico" data-abrir="ignorar" aria-expanded="false">Ignorar</button>
+            <button type="button" class="boton-secundario chico" data-abrir="dejar" aria-expanded="false" title="Es una clienta que no vamos a cargar">Dejar así</button>
+            {% if p.bloqueo %}<button type="button" class="boton-secundario chico" data-abrir="bloqueo" aria-expanded="{{ 'true' if err_b else 'false' }}" title="No es una clienta: alguien no está">Es un bloqueo</button>{% endif %}
+            <button type="button" class="boton-texto chico" data-abrir="ignorar" aria-expanded="false" title="No ocupa a nadie (por ejemplo, un cumpleaños)">Ignorar</button>
           </div>
 
           <form class="verif-panel" data-panel="nueva" method="post" action="{{ url_for('verificacion_clienta_nueva', verificacion_id=p.id) }}"{% if not err %} hidden{% endif %}>
@@ -242,10 +250,52 @@
             <div class="verif-botones"><button type="button" class="boton-secundario chico" data-cerrar>Cancelar</button></div>
           </form>
 
+          <form class="verif-panel" data-panel="dejar" method="post" action="{{ url_for('verificacion_dejar', verificacion_id=p.id) }}" hidden>
+            <input type="hidden" name="csrf" value="{{ token_csrf }}">
+            <input type="hidden" name="volver" value="">
+            <p>Es una clienta que no vamos a cargar (por ejemplo «señora de la calle»): el turno queda como está, sigue ocupando el horario y sale de Verificación.</p>
+            <div class="verif-botones">
+              <button type="submit" class="boton chico">Sí, dejar así</button>
+              <button type="button" class="boton-secundario chico" data-cerrar>No</button>
+            </div>
+          </form>
+
+          {% if p.bloqueo %}
+          {% set b = err_b.datos if err_b else p.bloqueo %}
+          <form class="verif-panel form-bloqueo" data-panel="bloqueo" method="post" action="{{ url_for('verificacion_bloqueo', verificacion_id=p.id) }}"{% if not err_b %} hidden{% endif %}>
+            <input type="hidden" name="csrf" value="{{ token_csrf }}">
+            <input type="hidden" name="volver" value="">
+            <p>No es una clienta: alguien no está (por ejemplo «tengo médico» o «no estoy»). Queda como bloqueo en el Calendar y el turno se saca.</p>
+            <div class="verif-campos">
+              <label class="ancho">Quién no está
+                <select name="empleada">
+                  {% for e in empleadas %}<option value="{{ e.id }}"{% if b.empleada == e.id|string %} selected{% endif %}>{{ e.nombre }}</option>{% endfor %}
+                  <option value="local"{% if b.empleada == 'local' %} selected{% endif %}>Todo el local (cerrado)</option>
+                </select>
+              </label>
+              <div class="ancho opciones-bloqueo" role="radiogroup" aria-label="Por horario o todo el día">
+                <label><input type="radio" name="todo_el_dia" value=""{% if not b.todo_el_dia %} checked{% endif %}> Por horario</label>
+                <label><input type="radio" name="todo_el_dia" value="1"{% if b.todo_el_dia %} checked{% endif %}> Todo el día</label>
+              </div>
+              <label class="ancho">Día<input type="date" name="fecha" value="{{ b.fecha }}"{% if err_b and err_b.errores.fecha %} aria-invalid="true"{% endif %}></label>
+              <label class="solo-horario">Desde<input name="desde" class="hora" value="{{ b.desde }}" inputmode="decimal" maxlength="5" placeholder="15:00" autocomplete="off"{% if err_b and err_b.errores.horario %} aria-invalid="true"{% endif %}></label>
+              <label class="solo-horario">Hasta<input name="hasta" class="hora" value="{{ b.hasta }}" inputmode="decimal" maxlength="5" placeholder="16:30" autocomplete="off"{% if err_b and err_b.errores.horario %} aria-invalid="true"{% endif %}></label>
+              <label class="ancho solo-dia">Hasta el día (si son varios)<input type="date" name="fecha_hasta" value="{{ b.fecha_hasta }}"{% if err_b and err_b.errores.fecha_hasta %} aria-invalid="true"{% endif %}></label>
+              <label class="ancho">Motivo <span class="opcional">(opcional)</span><input name="motivo" value="{{ b.motivo }}" maxlength="60" autocomplete="off"{% if err_b and err_b.errores.motivo %} aria-invalid="true"{% endif %}></label>
+            </div>
+            {% if err_b %}{% for texto in err_b.errores.values() %}<p class="error-campo">{{ texto }}</p>{% endfor %}{% endif %}
+            <p class="ayuda">Si en ese rato hay turnos de clientas, no se borran: quedan en Verificación.</p>
+            <div class="verif-botones">
+              <button type="submit" class="boton chico">Guardar bloqueo</button>
+              <button type="button" class="boton-secundario chico" data-cerrar>Cancelar</button>
+            </div>
+          </form>
+          {% endif %}
+
           <form class="verif-panel" data-panel="ignorar" method="post" action="{{ url_for('verificacion_ignorar', verificacion_id=p.id) }}" hidden>
             <input type="hidden" name="csrf" value="{{ token_csrf }}">
             <input type="hidden" name="volver" value="">
-            <p>Si no es el turno de una clienta (por ejemplo, una nota), se ignora: deja de ocupar el horario y no lleva recordatorio. En el Calendar queda como está.</p>
+            <p>Para lo que no ocupa a nadie (por ejemplo «cumple» o una nota): deja de ocupar el horario y no lleva recordatorio. En el Calendar queda como está.</p>
             <div class="verif-botones">
               <button type="submit" class="boton chico boton-peligro">Sí, ignorar</button>
               <button type="button" class="boton-secundario chico" data-cerrar>No</button>

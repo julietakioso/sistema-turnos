@@ -144,7 +144,28 @@
     campo.setAttribute("aria-expanded", "true");
   }
   function marcarActiva() { [...lista.children].forEach((li, i) => li.classList.toggle("activa", i === activa)); }
-  function cerrarSugerencias() { lista.hidden = true; campo.setAttribute("aria-expanded", "false"); }
+  function cerrarSugerencias() { lista.hidden = true; campo.setAttribute("aria-expanded", "false"); avisoLibre(); }
+
+  // Si no está en la lista, se agenda igual con el nombre escrito y queda en Verificación para cargarla.
+  const claveNombre = (t) => norm(t).split(/\s+/).filter(Boolean).join(" ");
+  const mismoNombre = (texto) => {
+    const clave = claveNombre(texto);
+    return clave ? datos.clientas.filter((c) => claveNombre(c.nombre) === clave) : [];
+  };
+  function avisoLibre() {
+    const texto = campo.value.trim();
+    const libre = Boolean(texto) && !$("clienta_id").value && lista.hidden && $("nueva-clienta").hidden;
+    $("clienta-libre").hidden = !libre;
+    if (!libre) return;
+    const iguales = mismoNombre(texto);
+    $("clienta-libre-texto").textContent = iguales.length > 1 ?
+      `Hay ${iguales.length} clientas que se llaman así: elegí la que es de la lista.` :
+      "No está en la lista: se agenda con este nombre y queda en Verificación para cargarla después.";
+    $("cargar-ahora").hidden = iguales.length > 1;
+  }
+  $("cargar-ahora").addEventListener("click", () => abrirNueva(campo.value.trim()));
+  // «+» al lado del campo: cargar una clienta nueva; al guardarla queda elegida para el turno.
+  $("mas-clienta").addEventListener("click", () => abrirNueva($("clienta_id").value ? "" : campo.value.trim()));
 
   campo.addEventListener("input", () => {
     $("clienta_id").value = "";
@@ -161,15 +182,20 @@
     else if (ev.key === "Enter") { ev.preventDefault(); lista.children[activa].dispatchEvent(new MouseEvent("mousedown")); }
     else if (ev.key === "Escape") cerrarSugerencias();
   });
-  campo.addEventListener("blur", () => setTimeout(cerrarSugerencias, 150));
+  campo.addEventListener("blur", () => setTimeout(() => {
+    // Escrito justo como está en la lista (y hay una sola): es ella.
+    const iguales = $("clienta_id").value ? [] : mismoNombre(campo.value);
+    if (iguales.length === 1 && $("nueva-clienta").hidden) elegirClienta(iguales[0]);
+    cerrarSugerencias();
+  }, 150));
 
   function elegirClienta(c, pedir = true) {
     campo.value = c.nombre;
     $("clienta_id").value = c.id;
     $("clienta_nombre").value = c.nombre;
     campo.classList.add("elegida");
-    cerrarSugerencias();
     $("nueva-clienta").hidden = true;
+    cerrarSugerencias();
     redibujarPrevia(false);
     if (pedir && estado.modo === "dos" && estado.a && estado.b) pedirSeguidos(); // el aviso depende de la clienta
     actualizar();
@@ -177,6 +203,7 @@
 
   // Alta rápida: "+ Nueva clienta" sin perder la fecha, la empleada ni el horario (RF1).
   function abrirNueva(texto) {
+    $("nueva-clienta").hidden = false;
     cerrarSugerencias();
     const digitos = texto.replace(/[^\d\s-]/g, "").trim();
     const palabras = texto.replace(/[\d+()-]/g, " ").trim().split(/\s+/).filter(Boolean);
@@ -187,7 +214,7 @@
     $("nueva-clienta").hidden = false;
     $(palabras.length > 1 ? "nc-apellido" : "nc-nombre").focus();
   }
-  $("nc-cancelar").addEventListener("click", () => { $("nueva-clienta").hidden = true; campo.focus(); });
+  $("nc-cancelar").addEventListener("click", () => { $("nueva-clienta").hidden = true; avisoLibre(); campo.focus(); });
   $("nc-guardar").addEventListener("click", async () => {
     const cuerpo = new FormData();
     cuerpo.set("csrf", csrf);
@@ -492,7 +519,7 @@
   // ---------------------------------------------------------------- dónde cae en el día (RF7)
   function redibujarPrevia(desplazar) {
     limpiarPrevia();
-    const quien = $("clienta_id").value ? campo.value : "Turno nuevo";
+    const quien = campo.value.trim() || "Turno nuevo";
     if (estado.modo === "uno" && estado.inicio && estado.empleada) {
       previa(estado.empleada, estado.inicio, estado.fin,
         `${quien} · ${nombreEmp[estado.empleada]} · ${verHora(estado.inicio)}–${verHora(estado.fin)}`, desplazar);
@@ -536,7 +563,10 @@
   // ---------------------------------------------------------------- botón Agendar
   function actualizar() {
     const boton = $("boton-agendar");
-    const hayClienta = Boolean($("clienta_id").value);
+    // Elegida de la lista, o escrita (si no está, se agenda igual con ese nombre).
+    const escrita = $("clienta_id").value ? "" : campo.value.trim();
+    if (!$("clienta_id").value) $("clienta_nombre").value = escrita;
+    const hayClienta = Boolean($("clienta_id").value) || (Boolean(escrita) && mismoNombre(escrita).length < 2);
     $("f-modo").value = estado.modo;
     $("f-empleada").value = estado.empleada || "";
     $("f-dur").value = estado.dur || "";
@@ -556,7 +586,7 @@
     listo = listo && !datos.solo_lectura;
     boton.textContent = texto;
     boton.disabled = !listo;
-    boton.title = listo ? "" : (datos.solo_lectura ? "Modo solo lectura" : "Elegí clienta, empleada, duración y horario");
+    boton.title = listo ? "" : (datos.solo_lectura ? "Modo solo lectura" : "Escribí la clienta y elegí empleada, duración y horario");
   }
 
   // Un solo envío: un doble clic no puede agendar el mismo turno dos veces.
@@ -764,6 +794,17 @@
     buscador.addEventListener("keydown", (ev) => { if (ev.key === "Enter") ev.preventDefault(); });
   });
   // Al resolver un pendiente se vuelve a la Agenda como estaba: mismo día y lo elegido arriba.
+  // Pasar a bloqueo: por horario o todo el día (uno o varios días).
+  document.querySelectorAll(".form-bloqueo").forEach((f) => {
+    const mostrar = () => f.classList.toggle("todo-el-dia", Boolean(f.querySelector('input[name="todo_el_dia"]:checked')?.value));
+    f.addEventListener("change", mostrar);
+    f.addEventListener("focusout", (ev) => {
+      if (!ev.target.classList.contains("hora")) return;
+      const hora = ordenarHora(ev.target.value || "");
+      if (hora) ev.target.value = verHora(hora);
+    });
+    mostrar();
+  });
   document.querySelectorAll(".verif-panel").forEach((f) => f.addEventListener("submit", () => {
     const p = parametrosSeleccion();
     p.set("fecha", datos.fecha);
@@ -779,6 +820,7 @@
       const c = datos.clientas.find((x) => String(x.id) === String(sel.clienta_id));
       if (c) elegirClienta(c, false);
     }
+    avisoLibre(); // si viene con un nombre escrito que no está en la lista
     ["empleada", "dur", "a", "da", "b", "db"].forEach((k) => {
       if (sel[k] && Number(sel[k]) > 0) estado[k] = Number(sel[k]);
     });

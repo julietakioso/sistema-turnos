@@ -132,6 +132,34 @@ def test_no_crea_libre_que_arranquen_despues_del_ultimo_turno(entorno):
     assert [f[1] for f in entorno.activos("LIBRE")] == ["16:00", "17:00", "18:00"]
 
 
+# --- Notificaciones -----------------------------------------------------------------------
+
+CON_AVISOS = {"useDefault": True}  # las del calendario: mail y celular 30 min antes
+
+
+def test_lo_que_crea_el_sistema_va_sin_notificaciones(entorno):
+    entorno.sync()
+    libres = [e for e in entorno.servicio.eventos_activos() if e["summary"] == "LIBRE"]
+    assert libres and all(e["reminders"] == {"useDefault": False, "overrides": []} for e in libres)
+
+
+def test_saca_las_notificaciones_de_libre_y_turnos_del_sistema(entorno):
+    libre = entorno.evento("LIBRE", h("15:00"), h("16:30"), LARA, reminders=CON_AVISOS)
+    del_sistema = entorno.evento("Ana Ruiz - Lara", h("16:30"), h("18:00"), LARA, reminders=CON_AVISOS,
+                                 extendedProperties={"private": {"origen": "sistema"}})
+    a_mano = entorno.evento("Bea Sosa - Nati", h("15:00"), h("16:00"), NATI,
+                            reminders={"useDefault": False, "overrides": [{"method": "popup", "minutes": 10}]})
+    simulado = entorno.sync(simular=True)
+    assert len(simulado.sin_escribir["Quitar notificaciones"]) == 2
+    assert entorno.servicio.eventos[libre]["reminders"] == CON_AVISOS
+    r = entorno.sync()
+    assert r.avisos_quitados == 2
+    for evento in (libre, del_sistema):
+        assert entorno.servicio.eventos[evento]["reminders"] == {"useDefault": False, "overrides": []}
+    assert entorno.servicio.eventos[a_mano]["reminders"]["overrides"]  # los que cargan a mano no se tocan
+    assert entorno.sync(AHORA + timedelta(seconds=15)).avisos_quitados == 0
+
+
 def test_simular_no_escribe_en_el_calendar_ni_en_la_base(entorno):
     entorno.evento("Ana Ruiz - Lara", h("16:30"), h("18:00"), LARA)
     r = entorno.sync(simular=True)

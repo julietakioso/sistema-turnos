@@ -67,8 +67,8 @@ class Entorno:
     def sync(self, ahora: datetime = AHORA):  # noqa: ANN201
         return Sincronizador(self.repo, self.cliente, CONFIG).sincronizar(ahora)
 
-    def pendiente(self, motivo: MotivoVerificacion = MotivoVerificacion.NOMBRE_DESCONOCIDO):  # noqa: ANN201
-        [v] = self.repo.verificaciones(motivo=motivo)
+    def pendiente(self, motivo: MotivoVerificacion | None = MotivoVerificacion.NOMBRE_DESCONOCIDO):  # noqa: ANN201
+        [v] = self.repo.verificaciones(motivo=motivo) if motivo else self.repo.verificaciones()
         return v
 
     def titulo(self, evento_id: str) -> str:
@@ -224,3 +224,113 @@ def test_un_pendiente_resuelto_no_se_resuelve_dos_veces(e):
         e.vincular(v, ana.id)
     with pytest.raises(NoSePuedeResolver, match="ya se resolvió"):
         ignorar_turno(e.repo, verificacion_id=v.id, ahora=AHORA)
+
+
+# --- Turnos agendados en la Agenda sin cargar a la clienta (RF1) ---------------------------
+
+
+def test_agendado_sin_cargar_a_la_clienta_queda_un_pendiente(e):
+    from turnos.agendar import agendar_turno
+    g = agendar_turno(e.repo, e.cliente, CONFIG, nombre_clienta="micaela paz", empleada_id=1, inicio=h("15:00"),
+                      duracion_min=90, ahora=AHORA)
+    assert e.titulo(g.turno.evento_google_id) == "Micaela Paz - Lara" and g.turno.clienta_id is None
+    e.sync(AHORA + timedelta(seconds=15))  # la sincronización no agrega otro
+    [v] = e.repo.verificaciones()
+    assert v.motivo == MotivoVerificacion.NOMBRE_DESCONOCIDO and v.turno_ids == (g.turno.id,)
+    r = e.agregar(v, nombre="Micaela", apellido="Paz", telefono="11 5566 7788")
+    assert r.turno.turno.clienta_id == r.clienta.id and not r.titulo_cambiado and e.repo.verificaciones() == []
+
+
+def test_dos_juntos_sin_cargar_a_la_clienta_se_resuelve_una_vez_para_los_dos(e):
+    from turnos.agendar import agendar_turnos_seguidos
+    primero, segundo = agendar_turnos_seguidos(
+        e.repo, e.cliente, CONFIG, nombre_clienta="mica", empleada_a=2, duracion_a=60, empleada_b=1, duracion_b=90,
+        inicio_a=h("15:00"), ahora=AHORA)
+    e.sync(AHORA + timedelta(seconds=15))
+    [v] = e.repo.verificaciones()
+    assert v.turno_ids == (primero.turno.id,)
+    r = e.agregar(v, nombre="Micaela", apellido="Paz")
+    assert r.seguidos == 1
+    assert e.titulo(primero.turno.evento_google_id) == "Micaela Paz - Nati"
+    assert e.titulo(segundo.turno.evento_google_id) == "Micaela Paz - Lara"
+    assert {e.repo.obtener_turno(x.turno.id).turno.clienta_id for x in (primero, segundo)} == {r.clienta.id}
+    assert e.repo.verificaciones() == []
+
+
+def test_si_la_sincronizacion_lo_ve_primero_no_pide_revisarlo(e):
+    e.servicio.agregar_evento(summary="Mica - Lara", colorId=LARA, start={"dateTime": h("15:00").isoformat()},
+                              end={"dateTime": h("16:30").isoformat()},
+                              extendedProperties={"private": {"origen": "sistema"}})
+    e.sync()
+    [g] = e.repo.turnos_con_evento().values()
+    assert g.turno.clienta_id is None and e.repo.verificaciones() == []  # el pendiente lo pone quien agenda
+
+
+# --- Dejar así y pasar a bloqueo -----------------------------------------------------------
+
+
+def test_dejar_asi_una_clienta_que_no_se_carga(e):
+    e.evento("Señora de la calle - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    from turnos.verificacion import dejar_asi
+    g = dejar_asi(e.repo, verificacion_id=e.pendiente(None).id, ahora=AHORA)  # «nombre compuesto»
+    assert g.turno.estado == EstadoTurno.ACTIVO and e.repo.verificaciones() == []
+    e.sync(AHORA + timedelta(seconds=15))
+    assert e.repo.verificaciones() == [] and len(e.repo.turnos_entre(h("00:00"), h("23:59"))) == 1  # sigue ocupando
+
+
+def _bloqueo(e, v, **datos):
+    from turnos.verificacion import pasar_a_bloqueo
+    campos = {"empleada": "1", "todo_el_dia": False, "fecha": MIE, "fecha_hasta": None, "desde": time(15),
+              "hasta": time(16, 30), "motivo": "Tengo médico", **datos}
+    return pasar_a_bloqueo(e.repo, e.cliente, CONFIG, verificacion_id=v.id, ahora=AHORA, **campos)
+
+
+def test_pasar_a_bloqueo_con_otro_horario(e):
+    from turnos.verificacion import bloqueo_del_pendiente
+    original = e.evento("tengo médico - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    v = e.pendiente()
+    propuesto = bloqueo_del_pendiente(e.repo, CONFIG, v)
+    assert (propuesto.empleada_id, propuesto.fecha, propuesto.desde, propuesto.motivo) == (1, MIE, time(15), "Tengo médico")
+    r = _bloqueo(e, v, hasta=time(18))
+    assert r.titulo == "NO DISPONIBLE - Tengo médico - Lara" and r.descripcion == "Lara, mié 2/12 de 15:00 a 18:00"
+    assert e.servicio.eventos[original]["status"] == "cancelled"
+    assert e.repo.verificaciones() == [] and e.repo.turnos_entre(h("00:00"), h("23:59")) == []
+    e.sync(AHORA + timedelta(seconds=15))  # la sincronización lo registra como bloqueo y saca los LIBRE
+    [b] = e.repo.bloqueos_entre(h("00:00"), h("23:59"))
+    assert (b.bloqueo.empleada_id, b.bloqueo.inicio, b.bloqueo.fin) == (1, h("15:00"), h("18:00"))
+    libres = [x.bloque.inicio for x in e.repo.libres_entre(h("00:00"), h("23:59")) if x.bloque.empleada_id == 1]
+    assert libres == [h("18:00")]
+    assert e.repo.verificaciones() == []
+
+
+def test_bloqueo_de_todo_el_dia_y_turnos_que_quedan_abajo(e):
+    e.evento("Ana Ruiz - Lara", h("17:00"), h("18:00"))
+    guardar_clienta(e.repo.conexion, nombre="Ana", apellido="Ruiz", telefono=None)
+    e.evento("no estoy - Lara", h("15:00"), h("16:00"))
+    e.sync()
+    r = _bloqueo(e, e.pendiente(), todo_el_dia=True, fecha_hasta=MIE + timedelta(days=1), motivo="")
+    assert r.titulo == "NO DISPONIBLE - Lara" and r.descripcion == "Lara, del mié 2/12 al jue 3/12"
+    assert r.turnos_debajo == 1  # el de Ana no se borra
+    [nuevo] = [x for x in e.servicio.eventos_activos() if x["summary"] == "NO DISPONIBLE - Lara"]
+    assert nuevo["start"] == {"date": "2026-12-02"} and nuevo["end"] == {"date": "2026-12-04"}
+    e.sync(AHORA + timedelta(seconds=15))
+    assert [v.motivo for v in e.repo.verificaciones()] == [MotivoVerificacion.CONFLICTO_BLOQUEO]
+
+
+def test_bloqueo_de_todo_el_local_y_datos_para_corregir(e):
+    from turnos.verificacion import DatosBloqueoInvalidosError
+    e.evento("cerramos temprano - Lara", h("17:00"), h("18:00"))
+    e.sync()
+    v = e.pendiente()
+    with pytest.raises(DatosBloqueoInvalidosError) as exc:
+        _bloqueo(e, v, desde=time(18), hasta=time(17), motivo="Nati")
+    assert set(exc.value.errores) == {"horario", "motivo"}
+    with pytest.raises(DatosBloqueoInvalidosError, match="ya pasó"):
+        _bloqueo(e, v, fecha=date(2026, 11, 30))
+    r = _bloqueo(e, v, empleada="local", desde=time(17), hasta=time(19, 30), motivo="cerramos - temprano")
+    assert r.titulo == "CERRADO - Cerramos temprano" and r.descripcion.startswith("Todo el local")
+    e.sync(AHORA + timedelta(seconds=15))
+    [b] = e.repo.bloqueos_entre(h("00:00"), h("23:59"))
+    assert b.bloqueo.empleada_id is None

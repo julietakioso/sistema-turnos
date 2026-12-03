@@ -40,6 +40,7 @@ def resumen(r: ResultadoSync, simular: bool, con_pendientes: bool = True) -> lis
         ("LIBRE creados", r.libres_creados), ("LIBRE borrados", r.libres_borrados),
         ("LIBRE corregidos", r.libres_corregidos), ("Títulos normalizados", r.titulos_normalizados),
         ("Turnos vinculados a su clienta", r.clientas_vinculadas),
+        ("Notificaciones quitadas", r.avisos_quitados),
     ]
     lineas += [f"{nombre}: {n}" for nombre, n in conteos if n]
 

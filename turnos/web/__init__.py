@@ -42,6 +42,7 @@ from turnos.clientas import (
     DatosClientaInvalidosError,
     guardar_clienta,
     homonimas,
+    limpiar_nombre,
     listar_clientas,
     obtener_clienta,
 )
@@ -77,11 +78,16 @@ from turnos.telefonos import (
 )
 from turnos.titulos import normalizar_texto_busqueda
 from turnos.verificacion import (
+    BloqueoPropuesto,
     ClientaDelPendiente,
+    DatosBloqueoInvalidosError,
     NoSePuedeResolver,
     agregar_clienta,
+    bloqueo_del_pendiente,
     clienta_del_pendiente,
+    dejar_asi,
     ignorar_turno,
+    pasar_a_bloqueo,
     vincular_clienta,
 )
 
@@ -193,6 +199,15 @@ def _tel(telefono: str | None) -> str:
     return (formatear_telefono_visual(telefono) or "") if telefono else ""
 
 
+def _bloqueo_propuesto(b: BloqueoPropuesto | None) -> dict | None:
+    """Lo que el panel precarga para pasar el evento a bloqueo (lo que dice el evento)."""
+    if b is None:
+        return None
+    return {"empleada": str(b.empleada_id) if b.empleada_id is not None else "local", "todo_el_dia": False,
+            "fecha": b.fecha.isoformat(), "fecha_hasta": b.fecha.isoformat(), "desde": texto_hora(b.desde),
+            "hasta": texto_hora(b.hasta), "motivo": b.motivo}
+
+
 def _opciones_de_clienta(c: ClientaDelPendiente | None) -> dict | None:
     """Lo que muestra el panel para elegir o agregar la clienta de un turno (RF16)."""
     if c is None:
@@ -291,12 +306,20 @@ def crear_app(
     @app.get("/clientas")
     def lista_clientas():  # noqa: ANN202
         busqueda = request.args.get("q", "")
+        resaltar = request.args.get("resaltar", type=int)
+        recien = None  # la que se acaba de cargar o editar: para darle un turno enseguida
+        if resaltar is not None:
+            try:
+                recien = obtener_clienta(conexion(), resaltar)
+            except ClientaNoEncontradaError:
+                recien = None
         return render_template(
             "clientas.html",
             pestana_activa="clientas",
             clientas=listar_clientas(conexion(), busqueda),
             busqueda=busqueda,
-            resaltar=request.args.get("resaltar", type=int),
+            resaltar=resaltar,
+            recien=recien,
         )
 
     def formulario(clienta_id: int | None):  # noqa: ANN202
@@ -418,6 +441,7 @@ def crear_app(
                 "id": v.id,
                 "clave": v.motivo.value,
                 "clienta": _opciones_de_clienta(clienta_del_pendiente(repo, cfg, v)) if turno else None,
+                "bloqueo": _bloqueo_propuesto(bloqueo_del_pendiente(repo, cfg, v)) if turno else None,
                 "motivo": MOTIVOS_TEXTO.get(v.motivo, v.motivo.value),
                 "titulo": v.titulo_original or "Turno",
                 "cuando": _cuando(turno.inicio, turno.fin) if turno else "",
@@ -512,14 +536,30 @@ def crear_app(
         fecha = cancelados[0].turno.inicio.date()
         return redirect(url_for("agenda", fecha=fecha.isoformat(), _anchor="vista-dia"))
 
+    def _clienta_del_formulario(f) -> dict:  # noqa: ANN001
+        """La clienta elegida de la lista o, si no está, el nombre escrito (RF1)."""
+        texto = f.get("clienta_id") or ""
+        return {"clienta_id": int(texto) if texto.isdigit() else None, "nombre_clienta": f.get("clienta_nombre", "")}
+
+    def _quien(t, f) -> tuple[str, str]:  # noqa: ANN001
+        """Nombre para el mensaje y, si no está en Clientas, qué quedó para después."""
+        if t.clienta_id is not None:
+            try:
+                return obtener_clienta(conexion(), t.clienta_id).nombre_completo, ""
+            except ClientaNoEncontradaError:
+                return f.get("clienta_nombre") or "", ""
+        nombre = limpiar_nombre(f.get("clienta_nombre"))
+        return nombre, (f" {nombre} no está en Clientas: quedó en Verificación para cargarla cuando quieras "
+                        "(hace falta para el recordatorio por WhatsApp).")
+
     def _agendar_dos(f, fecha: date) -> tuple:  # noqa: ANN001
         cfg = config_vigente()
         hora = leer_hora(f.get("inicio_a"))
         if hora is None:
             raise NoSePuedeAgendar("Elegí un horario.")
         return agendar_turnos_seguidos(
-            repositorio(), cliente_google(), cfg,
-            clienta_id=int(f["clienta_id"]), empleada_a=int(f.get("a") or 0), duracion_a=int(f.get("da") or 0),
+            repositorio(), cliente_google(), cfg, **_clienta_del_formulario(f),
+            empleada_a=int(f.get("a") or 0), duracion_a=int(f.get("da") or 0),
             empleada_b=int(f.get("b") or 0), duracion_b=int(f.get("db") or 0),
             inicio_a=datetime.combine(fecha, hora, tzinfo=cfg.zona_horaria), ahora=ahora(),
             confirmado=f.get("confirmar") == "1", servicio=" ".join((f.get("servicio") or "").split()) or None,
@@ -533,8 +573,6 @@ def crear_app(
                                                 "servicio", "modo", "a", "da", "b", "db", "inicio_a")}
         if f.get("modo") == "dos":
             try:
-                if not (f.get("clienta_id") or "").isdigit():
-                    raise NoSePuedeAgendar("Elegí una clienta de la lista o agregala como nueva.")
                 primero, segundo = _agendar_dos(f, fecha)
             except AvisosAlAgendar as exc:
                 return mostrar_agenda(fecha, seleccion=seleccion, avisos=exc.avisos), 409
@@ -544,20 +582,19 @@ def crear_app(
             nombres = {e.id: e.nombre for e in config_vigente().empleadas}
             detalle = " y ".join(f"{nombres.get(g.turno.empleada_id, '')} ({texto_hora(g.turno.inicio.time())}–"
                                  f"{texto_hora(g.turno.fin.time())})" for g in (primero, segundo))
-            flash(f"Turnos seguidos agendados: {f.get('clienta_nombre') or primero.titulo} con {detalle}, "
-                  f"{_fecha_larga(fecha, ahora().date()).lower()}.", "exito")
+            nombre, despues = _quien(primero.turno, f)
+            flash(f"Turnos seguidos agendados: {nombre or primero.titulo} con {detalle}, "
+                  f"{_fecha_larga(fecha, ahora().date()).lower()}.{despues}", "exito")
             return redirect(url_for("agenda", fecha=fecha.isoformat(), resaltar=f"{primero.turno.id},{segundo.turno.id}",
                                     _anchor="vista-dia"))
         hora = leer_hora(f.get("inicio"))
         try:
             if hora is None:
                 raise NoSePuedeAgendar("Elegí un horario.")
-            if not (f.get("clienta_id") or "").isdigit():
-                raise NoSePuedeAgendar("Elegí una clienta de la lista o agregala como nueva.")
             cfg = config_vigente()
             guardado = agendar_turno(
-                repositorio(), cliente_google(), cfg,
-                clienta_id=int(f["clienta_id"]), empleada_id=int(f.get("empleada") or 0),
+                repositorio(), cliente_google(), cfg, **_clienta_del_formulario(f),
+                empleada_id=int(f.get("empleada") or 0),
                 inicio=datetime.combine(fecha, hora, tzinfo=cfg.zona_horaria),
                 duracion_min=int(f.get("dur") or 0), ahora=ahora(), confirmado=f.get("confirmar") == "1",
                 servicio=" ".join((f.get("servicio") or "").split()) or None,
@@ -569,9 +606,10 @@ def crear_app(
             return mostrar_agenda(fecha, seleccion=seleccion), 422
         t = guardado.turno
         empleada = next((e.nombre for e in config_vigente().empleadas if e.id == t.empleada_id), "")
-        flash(f"Turno agendado: {f.get('clienta_nombre') or guardado.titulo} con {empleada}, "
-              f"{_fecha_larga(fecha, ahora().date()).lower()} de {texto_hora(t.inicio.time())} a {texto_hora(t.fin.time())}.",
-              "exito")
+        nombre, despues = _quien(t, f)
+        flash(f"Turno agendado: {nombre or guardado.titulo} con {empleada}, "
+              f"{_fecha_larga(fecha, ahora().date()).lower()} de {texto_hora(t.inicio.time())} a {texto_hora(t.fin.time())}."
+              f"{despues}", "exito")
         return redirect(url_for("agenda", fecha=fecha.isoformat(), resaltar=t.id, _anchor="vista-dia"))
 
     # ================================================================ Verificación (RF16)
@@ -589,7 +627,8 @@ def crear_app(
         return f"turno del {_cuando(g.turno.inicio, g.turno.fin)}"
 
     def _extras(r) -> str:  # noqa: ANN001
-        texto = f" En el Calendar ahora dice «{r.turno.titulo}»." if r.titulo_cambiado else ""
+        texto = " El turno seguido también quedó a su nombre." if r.seguidos else ""
+        texto += f" En el Calendar ahora dice «{r.turno.titulo}»." if r.titulo_cambiado else ""
         return texto + (" Se guardó el teléfono del turno en su ficha." if r.telefono_guardado else "")
 
     @app.post("/verificacion/<int:verificacion_id>/clienta")
@@ -616,7 +655,7 @@ def crear_app(
             destino = urlsplit(volver_a_la_agenda())
             args = dict(parse_qsl(destino.query))
             duplicada = exc.clienta_con_mismo_telefono
-            error = {"id": verificacion_id, "datos": {**datos, "pais": pais}, "errores": exc.errores,
+            error = {"id": verificacion_id, "panel": "nueva", "datos": {**datos, "pais": pais}, "errores": exc.errores,
                      "duplicada": {"id": duplicada.id, "nombre": duplicada.nombre_completo} if duplicada else None}
             return mostrar_agenda(fecha_pedida(args.get("fecha")), seleccion=_seleccion(args), error_verif=error), 422
         except NoSePuedeResolver as exc:
@@ -624,6 +663,49 @@ def crear_app(
             return redirect(volver_a_la_agenda())
         flash(f"Se agregó a {r.clienta.nombre_completo} y el {_que_turno(r.turno)} quedó a su nombre.{_extras(r)}",
               "verif-exito")
+        return redirect(volver_a_la_agenda())
+
+    @app.post("/verificacion/<int:verificacion_id>/dejar")
+    def verificacion_dejar(verificacion_id: int):  # noqa: ANN202
+        try:
+            g = dejar_asi(repositorio(), verificacion_id=verificacion_id, ahora=ahora())
+        except NoSePuedeResolver as exc:
+            flash(str(exc), "verif-error")
+            return redirect(volver_a_la_agenda())
+        flash(f"Listo: «{g.titulo}» ({_cuando(g.turno.inicio, g.turno.fin)}) queda como turno, sin cargar a la clienta.",
+              "verif-exito")
+        return redirect(volver_a_la_agenda())
+
+    @app.post("/verificacion/<int:verificacion_id>/bloqueo")
+    def verificacion_bloqueo(verificacion_id: int):  # noqa: ANN202
+        f = request.form
+        datos = {k: f.get(k, "") for k in ("empleada", "fecha", "fecha_hasta", "desde", "hasta", "motivo")}
+        datos["todo_el_dia"] = f.get("todo_el_dia") == "1"
+
+        def dia(texto: str) -> date | None:
+            try:
+                return date.fromisoformat(texto)
+            except ValueError:
+                return None
+
+        try:
+            r = pasar_a_bloqueo(repositorio(), cliente_google(), config_vigente(), verificacion_id=verificacion_id,
+                                empleada=datos["empleada"], todo_el_dia=datos["todo_el_dia"], fecha=dia(datos["fecha"]),
+                                fecha_hasta=dia(datos["fecha_hasta"]), desde=leer_hora(datos["desde"]),
+                                hasta=leer_hora(datos["hasta"]), motivo=datos["motivo"], ahora=ahora())
+        except DatosBloqueoInvalidosError as exc:
+            destino = urlsplit(volver_a_la_agenda())
+            args = dict(parse_qsl(destino.query))
+            error = {"id": verificacion_id, "panel": "bloqueo", "datos": datos, "errores": exc.errores}
+            return mostrar_agenda(fecha_pedida(args.get("fecha")), seleccion=_seleccion(args), error_verif=error), 422
+        except NoSePuedeResolver as exc:
+            flash(str(exc), "verif-error")
+            return redirect(volver_a_la_agenda())
+        texto = f"Listo: quedó el bloqueo «{r.titulo}» ({r.descripcion}) y se sacó el turno."
+        if r.turnos_debajo:
+            texto += (f" Ojo: en ese rato hay {r.turnos_debajo} turno{'s' if r.turnos_debajo > 1 else ''} de clientas: "
+                      "no se borran y quedan en Verificación para pasarlos a otra o cambiarlos.")
+        flash(texto, "verif-exito")
         return redirect(volver_a_la_agenda())
 
     @app.post("/verificacion/<int:verificacion_id>/ignorar")

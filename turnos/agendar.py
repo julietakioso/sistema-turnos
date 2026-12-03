@@ -36,9 +36,9 @@ from turnos.calendario_google import (
     ModoSoloLecturaError,
     nuevo_id_evento,
 )
-from turnos.clientas import ClientaNoEncontradaError, obtener_clienta
+from turnos.clientas import ClientaNoEncontradaError, limpiar_nombre, obtener_clienta
 from turnos.empleadas import DIAS, texto_hora
-from turnos.modelos import ConfigSistema, Empleada, EstadoTurno, EstadoVerificacion, Turno
+from turnos.modelos import Clienta, ConfigSistema, Empleada, EstadoTurno, EstadoVerificacion, MotivoVerificacion, Turno
 from turnos.proceso_sync import pedir_sincronizacion
 from turnos.repositorio import (
     ORIGEN_SISTEMA,
@@ -49,7 +49,7 @@ from turnos.repositorio import (
     TurnoGuardado,
 )
 from turnos.sesion_google import SesionRequeridaError, SinConexionError
-from turnos.titulos import formatear_titulo_estandar
+from turnos.titulos import formatear_titulo_estandar, interpretar_evento_calendar, normalizar_texto_busqueda
 
 DURACIONES = (15, 30, 45, 60, 75, 90, 105, 120)
 HORA_DESDE, HORA_HASTA = time(9), time(19, 30)  # la vista del día se amplía si hace falta (RF7)
@@ -231,8 +231,60 @@ def _superposicion(inicio: datetime, fin: datetime, otro_inicio: datetime, otro_
     return f"se pisan {minutos} min, de {texto_hora(desde.time())} a {texto_hora(hasta.time())}"
 
 
+# ==================================================================== para quién es el turno
+@dataclass(frozen=True)
+class ParaQuien:
+    """La clienta del turno: una de la lista, o solo el nombre si todavía no está cargada."""
+
+    clienta: Clienta | None
+    nombre: str
+
+    @property
+    def clienta_id(self) -> int | None:
+        return self.clienta.id if self.clienta else None
+
+
+def para_quien(repo: Repositorio, clienta_id: int | None, nombre: str | None) -> ParaQuien:
+    """Con ``clienta_id``, esa clienta. Si no, el nombre escrito: si es justo el de una clienta de la
+    lista, es ella; si no está, el turno se agenda igual con ese nombre (RF1)."""
+    if clienta_id:
+        try:
+            clienta = obtener_clienta(repo.conexion, clienta_id)
+        except ClientaNoEncontradaError as exc:
+            raise NoSePuedeAgendar("Esa clienta ya no está en la lista: elegila de nuevo.") from exc
+        return ParaQuien(clienta, clienta.nombre_completo)
+    limpio = limpiar_nombre(nombre)
+    if not limpio:
+        raise NoSePuedeAgendar("Escribí el nombre de la clienta o elegila de la lista.")
+    if re.search(r"[-–—]", limpio):
+        raise NoSePuedeAgendar("El nombre va sin guiones: en el Calendar el guion separa las partes del título.")
+    if re.search(r"\d", limpio):
+        raise NoSePuedeAgendar("Escribí solo el nombre. Para guardar su teléfono, usá «+ Nueva clienta».")
+    clave = normalizar_texto_busqueda(limpio)
+    iguales = [c for c in repo.clientas() if normalizar_texto_busqueda(c.nombre_completo) == clave]
+    if len(iguales) > 1:
+        raise NoSePuedeAgendar(f"Hay {len(iguales)} clientas que se llaman {limpio}: elegí la que es de la lista "
+                               "(se ven con su teléfono).")
+    if iguales:
+        return ParaQuien(iguales[0], iguales[0].nombre_completo)
+    return ParaQuien(None, limpio)
+
+
+def _pedir_que_se_cargue(repo: Repositorio, config: ConfigSistema, g: TurnoGuardado, ahora: datetime) -> None:
+    """Turno de una clienta que no está en la lista: queda en Verificación para cargarla cuando se pueda
+    (hace falta para el recordatorio), igual que si se hubiera agendado desde el celular (RF16)."""
+    interp = interpretar_evento_calendar(g.titulo, g.color, config.empleadas, repo.clientas())
+    ya = {v.motivo for v in repo.verificaciones_de_turno(g.turno.id)}
+    sugerida = interp.clientas_sugeridas[0].id if interp.clientas_sugeridas else None
+    for motivo in interp.motivos_verificacion:
+        if motivo in (MotivoVerificacion.NOMBRE_DESCONOCIDO, MotivoVerificacion.NOMBRE_COMPUESTO) and motivo not in ya:
+            repo.crear_verificacion(motivo, ahora, turno_ids=[g.turno.id], titulo_original=g.titulo,
+                                    clienta_sugerida_id=sugerida)
+    repo.commit()
+
+
 # ==================================================================== agendar
-def revisar_turno(repo: Repositorio, config: ConfigSistema, *, clienta_id: int, empleada_id: int,
+def revisar_turno(repo: Repositorio, config: ConfigSistema, *, clienta_id: int | None, empleada_id: int,
                   inicio: datetime, fin: datetime, controlar_ultimo: bool = True) -> list[str]:
     """Avisos que hay que confirmar antes de agendar (RF5, RF6). Si no se puede, NoSePuedeAgendar.
 
@@ -281,37 +333,40 @@ def agendar_turno(
     cliente: ClienteCalendar | None,
     config: ConfigSistema,
     *,
-    clienta_id: int,
+    clienta_id: int | None = None,
     empleada_id: int,
     inicio: datetime,
     duracion_min: int,
     ahora: datetime,
     confirmado: bool = False,
     servicio: str | None = None,
+    nombre_clienta: str | None = None,
 ) -> TurnoGuardado:
-    """Agenda un turno: lo crea en Google Calendar y lo guarda (RF1). Devuelve el turno guardado."""
+    """Agenda un turno: lo crea en Google Calendar y lo guarda (RF1). Devuelve el turno guardado.
+
+    Sin ``clienta_id`` se agenda con ``nombre_clienta``; si no está en la lista, queda en Verificación.
+    """
     try:
         validar_duracion_min(duracion_min)
     except ValueError as exc:
         raise NoSePuedeAgendar("Elegí una duración de 15 min a 2 h.") from exc
     emp = _empleada(config, empleada_id)
-    try:
-        clienta = obtener_clienta(repo.conexion, clienta_id)
-    except ClientaNoEncontradaError as exc:
-        raise NoSePuedeAgendar("Elegí una clienta de la lista o agregala como nueva.") from exc
+    para = para_quien(repo, clienta_id, nombre_clienta)
     fin = inicio + timedelta(minutes=duracion_min)
     if servicio and re.search(r"[-–—]", servicio):
         raise NoSePuedeAgendar("El servicio va sin guiones: en el Calendar el guion separa las partes del título.")
     if inicio < ahora - timedelta(minutes=5):
         raise NoSePuedeAgendar("Ese horario ya pasó.")
-    avisos = revisar_turno(repo, config, clienta_id=clienta.id, empleada_id=emp.id, inicio=inicio, fin=fin)
+    avisos = revisar_turno(repo, config, clienta_id=para.clienta_id, empleada_id=emp.id, inicio=inicio, fin=fin)
     if avisos and not confirmado:
         raise AvisosAlAgendar(avisos)
     if cliente is None:
         raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
 
     repo.sincronizar_empleadas(config.empleadas)  # por si todavía no corrió ninguna sincronización
-    guardado = _crear_y_guardar(repo, cliente, emp, clienta, inicio, fin, servicio)
+    guardado = _crear_y_guardar(repo, cliente, emp, para, inicio, fin, servicio)
+    if para.clienta is None:
+        _pedir_que_se_cargue(repo, config, guardado, ahora)
     pedir_sincronizacion(repo, ahora)  # para que acomode los LIBRE de ese día (RF9)
     return guardado
 
@@ -347,21 +402,23 @@ def cliente_de(fabrica: Callable[[], ClienteCalendar] | None) -> ClienteCalendar
         return fabrica()
 
 
-def _crear_y_guardar(repo: Repositorio, cliente: ClienteCalendar | None, emp: Empleada, clienta, inicio: datetime,  # noqa: ANN001
-                     fin: datetime, servicio: str | None, grupo_id: str | None = None) -> TurnoGuardado:
+def _crear_y_guardar(repo: Repositorio, cliente: ClienteCalendar | None, emp: Empleada, para: ParaQuien,
+                     inicio: datetime, fin: datetime, servicio: str | None, grupo_id: str | None = None) -> TurnoGuardado:
     if cliente is None:
         raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
-    titulo = formatear_titulo_estandar(clienta.nombre_completo, emp.nombre, servicio)
-    propiedades = {PROP_ORIGEN: ORIGEN_SISTEMA, PROP_CLIENTA: str(clienta.id)}
+    titulo = formatear_titulo_estandar(para.nombre, emp.nombre, servicio)
+    propiedades = {PROP_ORIGEN: ORIGEN_SISTEMA}
+    if para.clienta_id is not None:
+        propiedades[PROP_CLIENTA] = str(para.clienta_id)
     if grupo_id:
         propiedades[PROP_GRUPO] = grupo_id
     with _Google("el turno no se agendó"):
         ev = cliente.crear_evento(titulo, inicio, fin, color_id=emp.color_id, evento_id=nuevo_id_evento(),
                                   propiedades=propiedades)
-    return _guardar(repo, ev, clienta.id, emp.id, servicio, grupo_id)
+    return _guardar(repo, ev, para.clienta_id, emp.id, servicio, grupo_id)
 
 
-def _guardar(repo: Repositorio, ev: EventoCalendar, clienta_id: int, empleada_id: int,
+def _guardar(repo: Repositorio, ev: EventoCalendar, clienta_id: int | None, empleada_id: int,
              servicio: str | None, grupo_id: str | None = None) -> TurnoGuardado:
     existente = repo.turnos_con_evento().get(ev.id)
     if existente is None:
@@ -376,7 +433,7 @@ def _guardar(repo: Repositorio, ev: EventoCalendar, clienta_id: int, empleada_id
             existente = repo.turnos_con_evento().get(ev.id)  # la sincronización lo registró justo en el medio
             if existente is None:
                 raise
-    if existente.turno.clienta_id is None:
+    if existente.turno.clienta_id is None and clienta_id is not None:
         existente = repo.actualizar_turno(replace(existente.turno, clienta_id=clienta_id),
                                           existente.titulo, existente.color, ORIGEN_SISTEMA)
     repo.commit()
@@ -420,7 +477,7 @@ def agendar_turnos_seguidos(
     cliente: ClienteCalendar | None,
     config: ConfigSistema,
     *,
-    clienta_id: int,
+    clienta_id: int | None = None,
     empleada_a: int,
     duracion_a: int,
     empleada_b: int,
@@ -429,8 +486,13 @@ def agendar_turnos_seguidos(
     ahora: datetime,
     confirmado: bool = False,
     servicio: str | None = None,
+    nombre_clienta: str | None = None,
 ) -> tuple[TurnoGuardado, TurnoGuardado]:
-    """Agenda dos turnos seguidos de la misma clienta con dos empleadas, con un código de grupo (RF6)."""
+    """Agenda dos turnos seguidos de la misma clienta con dos empleadas, con un código de grupo (RF6).
+
+    Si la clienta no está en la lista, el pendiente para cargarla va en el 1° turno: al resolverlo
+    quedan los dos a su nombre.
+    """
     if empleada_a == empleada_b:
         raise NoSePuedeAgendar("Para dos juntos, elegí dos empleadas distintas.")
     for minutos in (duracion_a, duracion_b):
@@ -439,26 +501,25 @@ def agendar_turnos_seguidos(
         except ValueError as exc:
             raise NoSePuedeAgendar("Elegí la duración de cada turno (de 15 min a 2 h).") from exc
     emp_a, emp_b = _empleada(config, empleada_a), _empleada(config, empleada_b)
-    try:
-        clienta = obtener_clienta(repo.conexion, clienta_id)
-    except ClientaNoEncontradaError as exc:
-        raise NoSePuedeAgendar("Elegí una clienta de la lista o agregala como nueva.") from exc
+    para = para_quien(repo, clienta_id, nombre_clienta)
     if servicio and re.search(r"[-–—]", servicio):
         raise NoSePuedeAgendar("El servicio va sin guiones: en el Calendar el guion separa las partes del título.")
     fin_a = inicio_a + timedelta(minutes=duracion_a)
     inicio_b, fin_b = fin_a, fin_a + timedelta(minutes=duracion_b)
     if inicio_a < ahora - timedelta(minutes=5):
         raise NoSePuedeAgendar("Ese horario ya pasó.")
-    avisos = revisar_turno(repo, config, clienta_id=clienta.id, empleada_id=emp_a.id, inicio=inicio_a, fin=fin_a)
-    avisos += revisar_turno(repo, config, clienta_id=clienta.id, empleada_id=emp_b.id, inicio=inicio_b, fin=fin_b,
+    avisos = revisar_turno(repo, config, clienta_id=para.clienta_id, empleada_id=emp_a.id, inicio=inicio_a, fin=fin_a)
+    avisos += revisar_turno(repo, config, clienta_id=para.clienta_id, empleada_id=emp_b.id, inicio=inicio_b, fin=fin_b,
                             controlar_ultimo=False)
     if avisos and not confirmado:
         raise AvisosAlAgendar(avisos)
     repo.sincronizar_empleadas(config.empleadas)
     grupo_id = f"g{nuevo_id_evento()[:12]}"
-    primero = _crear_y_guardar(repo, cliente, emp_a, clienta, inicio_a, fin_a, servicio, grupo_id)
+    primero = _crear_y_guardar(repo, cliente, emp_a, para, inicio_a, fin_a, servicio, grupo_id)
+    if para.clienta is None:
+        _pedir_que_se_cargue(repo, config, primero, ahora)
     try:
-        segundo = _crear_y_guardar(repo, cliente, emp_b, clienta, inicio_b, fin_b, servicio, grupo_id)
+        segundo = _crear_y_guardar(repo, cliente, emp_b, para, inicio_b, fin_b, servicio, grupo_id)
     except NoSePuedeAgendar as exc:
         pedir_sincronizacion(repo, ahora)
         raise NoSePuedeAgendar(
