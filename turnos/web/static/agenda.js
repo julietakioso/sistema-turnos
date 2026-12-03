@@ -24,8 +24,8 @@
   const verHora = (t) => t.replace(/^0(?=\d:)/, ""); // "09:30" → "9:30"
   const grupoDos = (k) => document.querySelector(`#bloque-dos [data-campo="${k}"]`);
   const AYUDA_FUERA = "Antes o después de su horario, o un día que no atiende. Al agendar te pide confirmar.";
-  const AYUDA_SOBRETURNO = `Encima de otro turno o después de las ${datos.ultimo_turno} (el último turno). ` +
-    "Al agendar te avisa y te pide confirmar.";
+  const AYUDA_SOBRETURNO = `Encima de otro turno, fuera del horario del local o después de las ${datos.ultimo_turno} ` +
+    "(el último turno). Al agendar te avisa y te pide confirmar.";
 
   // ---------------------------------------------------------------- lo elegido viaja al cambiar de día
   function parametrosSeleccion() {
@@ -370,7 +370,10 @@
     const r = await traer(`/agenda/horarios?empleada=${estado.empleada}&fecha=${datos.fecha}&dur=${estado.dur}`);
     if (pedido !== pedidoHorarios) return; // mientras tanto se eligió otra cosa
     if (r.error) { ayuda(cont, r.error); return; }
-    if (!r.sugeridos.length) ayuda(cont, `${nombreEmp[estado.empleada]} no tiene horarios libres para esa duración ese día.`);
+    if (!r.sugeridos.length) {
+      ayuda(cont, datos.cerrado ? "Ese día el local está cerrado: si hace falta, usá «Sobreturno»." :
+        `${nombreEmp[estado.empleada]} no tiene horarios libres para esa duración ese día.`);
+    }
     r.sugeridos.forEach((s) => chipHora(s, cont));
     r.otros.forEach((s) => chipHora(s, otros));
     botonOtros = r.otros.length ? chipExtra(cont, "Otros horarios", (b) => {
@@ -469,7 +472,8 @@
     if (pedido !== pedidoSeguidos) return;
     if (r.error) { ayuda(cont, r.error); return; }
     if (!r.sugeridos.length && !r.otros.length) {
-      ayuda(cont, `Ese día no hay un horario en que ${nombreEmp[estado.b]} esté libre justo cuando termina ${nombreEmp[estado.a]}.`);
+      ayuda(cont, datos.cerrado ? "Ese día el local está cerrado." :
+        `Ese día no hay un horario en que ${nombreEmp[estado.b]} esté libre justo cuando termina ${nombreEmp[estado.a]}.`);
       return;
     }
     const chip = (o, donde) => {

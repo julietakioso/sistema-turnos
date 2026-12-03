@@ -38,6 +38,7 @@ from turnos.calendario_google import (
 )
 from turnos.clientas import ClientaNoEncontradaError, limpiar_nombre, obtener_clienta
 from turnos.empleadas import DIAS, texto_hora
+from turnos.local import avisos_del_local, cierres_del_local, motivo_cerrado, rango_de_la_vista, ultimo_inicio_del_dia
 from turnos.modelos import Clienta, ConfigSistema, Empleada, EstadoTurno, EstadoVerificacion, MotivoVerificacion, Turno
 from turnos.proceso_sync import pedir_sincronizacion
 from turnos.repositorio import (
@@ -112,6 +113,7 @@ class DiaAgenda:
     bloques: list[BloqueDia] = field(default_factory=list)
     desde: time = HORA_DESDE
     hasta: time = HORA_HASTA
+    cerrado: str | None = None  # por qué el local no abre ese día (feriado, día que no abre)
 
 
 def armar_dia(repo: Repositorio, config: ConfigSistema, fecha: date, ahora: datetime) -> DiaAgenda:
@@ -139,7 +141,8 @@ def armar_dia(repo: Repositorio, config: ConfigSistema, fecha: date, ahora: date
         bloques.append(BloqueDia("bloqueo", b.bloqueo.empleada_id, inicio, fin, b.titulo or "Bloqueo"))
 
     desde_libre = max(_redondear_15(ahora), desde)
-    tz, ultimo = config.zona_horaria, config.ultimo_turno
+    tz, ultimo = config.zona_horaria, ultimo_inicio_del_dia(config, fecha)
+    bloqueos = bloqueos + cierres_del_local(config, fecha, tz)  # fuera del horario del local no hay tiempo libre
     for emp in config.empleadas:
         tramos = calcular_tramos_libres_dia(emp, fecha, turnos, bloqueos, tz)
         libres = calcular_bloques_libre_dia(emp, fecha, turnos, bloqueos, tz, ahora=ahora, ultimo_inicio=ultimo)
@@ -154,7 +157,8 @@ def armar_dia(repo: Repositorio, config: ConfigSistema, fecha: date, ahora: date
                 tipo = "hueco" if minutos <= 30 else "tiempo"
                 bloques.append(BloqueDia(tipo, emp.id, inicio, resto.fin, f"{texto_duracion(minutos)} libre", emp.color_id))
 
-    dia = DiaAgenda(fecha, bloques)
+    vista_desde, vista_hasta = rango_de_la_vista(config, fecha)
+    dia = DiaAgenda(fecha, bloques, vista_desde, vista_hasta, motivo_cerrado(config, fecha))
     _ubicar(dia, [e.id for e in config.empleadas])
     return dia
 
@@ -197,14 +201,14 @@ def opciones_de_horario(repo: Repositorio, config: ConfigSistema, empleada_id: i
                         duracion_min: int, ahora: datetime) -> tuple[list[dict], list[dict]]:
     """Horarios sugeridos (RF2, pegados al inicio o al turno anterior) y los otros cada 15 min (RF3).
 
-    Ninguno arranca después del último turno del día (``config.ultimo_turno``): eso es sobreturno.
+    Solo dentro del horario del local y hasta el último turno del día: lo demás es sobreturno.
     """
     emp = _empleada(config, empleada_id)
     validar_duracion_min(duracion_min)
     desde, hasta = _medianoche(fecha, config), _medianoche(fecha + timedelta(days=1), config)
     turnos = [g.turno for g in repo.turnos_entre(desde, hasta)]
-    bloqueos = [b.bloqueo for b in repo.bloqueos_entre(desde, hasta)]
-    tz, ultimo = config.zona_horaria, config.ultimo_turno
+    tz, ultimo = config.zona_horaria, ultimo_inicio_del_dia(config, fecha)
+    bloqueos = [b.bloqueo for b in repo.bloqueos_entre(desde, hasta)] + cierres_del_local(config, fecha, tz)
     sugeridos = sugerir_horarios(emp, fecha, duracion_min, turnos, bloqueos, tz, ahora=ahora, ultimo_inicio=ultimo)
     ya = {s.inicio for s in sugeridos}
     otros = [o for o in horarios_otros(emp, fecha, duracion_min, turnos, bloqueos, tz, ahora=ahora, ultimo_inicio=ultimo)
@@ -288,8 +292,8 @@ def revisar_turno(repo: Repositorio, config: ConfigSistema, *, clienta_id: int |
                   inicio: datetime, fin: datetime, controlar_ultimo: bool = True) -> list[str]:
     """Avisos que hay que confirmar antes de agendar (RF5, RF6). Si no se puede, NoSePuedeAgendar.
 
-    ``controlar_ultimo``: avisar si arranca después del último turno del día (sobreturno). En dos
-    turnos seguidos solo se controla el 1°, que es cuando llega la clienta.
+    ``controlar_ultimo``: avisar si arranca fuera del horario del local o después del último turno
+    del día (sobreturno). En dos turnos seguidos solo se controla el 1°, que es cuando llega la clienta.
     """
     emp = _empleada(config, empleada_id)
     tz = config.zona_horaria
@@ -301,9 +305,11 @@ def revisar_turno(repo: Repositorio, config: ConfigSistema, *, clienta_id: int |
     bloqueos_g = repo.bloqueos_entre(desde, hasta)
     avisos: list[str] = []
 
-    if controlar_ultimo and not antes_del_ultimo(inicio, config.ultimo_turno, tz):
-        avisos.append(f"Es sobreturno: el último turno se da a las {texto_hora(config.ultimo_turno)}.")
-    if verificar_fuera_de_franja(emp, inicio, fin, tz):
+    fuera_de_franja = verificar_fuera_de_franja(emp, inicio, fin, tz)
+    avisos += avisos_del_local(config, dia, inicio, fin, tz, controlar_inicio=controlar_ultimo,
+                               fuera_de_franja=fuera_de_franja)
+    cerrado = motivo_cerrado(config, dia) is not None
+    if fuera_de_franja and not cerrado:
         franjas = franjas_del_dia(emp, dia)
         if franjas:
             avisos.append(f"Es fuera del horario de {emp.nombre}: el {DIAS[dia.weekday()].lower()} atiende de {franjas}.")
@@ -314,6 +320,8 @@ def revisar_turno(repo: Repositorio, config: ConfigSistema, *, clienta_id: int |
         avisos.append(f"Se pisa con «{titulos.get(t.id, 'otro turno')}» de {emp.nombre} "
                       f"({texto_hora(t.inicio.time())}–{texto_hora(t.fin.time())}): {_superposicion(inicio, fin, t.inicio, t.fin)}.")
     for b in bloqueos_g:
+        if cerrado and b.bloqueo.empleada_id is None:
+            continue  # el feriado ya se avisó como sobreturno
         if b.bloqueo in choque.bloqueos_en_conflicto:
             avisos.append(f"{emp.nombre} tiene un bloqueo «{b.titulo}» de "
                           f"{texto_hora(max(b.bloqueo.inicio, desde).time())} a {texto_hora(min(b.bloqueo.fin, hasta).time())}.")
@@ -460,8 +468,8 @@ def opciones_seguidas(repo: Repositorio, config: ConfigSistema, *, empleada_a: i
             raise NoSePuedeAgendar("Elegí la duración de cada turno.") from exc
     desde, hasta = _medianoche(fecha, config), _medianoche(fecha + timedelta(days=1), config)
     turnos = [g.turno for g in repo.turnos_entre(desde, hasta)]
-    bloqueos = [b.bloqueo for b in repo.bloqueos_entre(desde, hasta)]
-    tz, ultimo = config.zona_horaria, config.ultimo_turno
+    tz, ultimo = config.zona_horaria, ultimo_inicio_del_dia(config, fecha)
+    bloqueos = [b.bloqueo for b in repo.bloqueos_entre(desde, hasta)] + cierres_del_local(config, fecha, tz)
     sugeridas = sugerir_turnos_seguidos(emp_a, duracion_a, emp_b, duracion_b, fecha, turnos, bloqueos, tz,
                                         ahora=ahora, clienta_id=clienta_id, ultimo_inicio=ultimo)
     ya = {o.inicio_a for o in sugeridas}

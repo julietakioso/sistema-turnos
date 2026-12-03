@@ -345,12 +345,35 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .boton-peligro { background: var(--error); }
 .boton-peligro:hover { background: #8c1d17; }
 
-.ultimo-turno { margin-top: 1.25rem; display: flex; gap: 1rem 1.5rem; align-items: center; justify-content: space-between; flex-wrap: wrap; }
-.ultimo-turno > div:first-child { flex: 1 1 22rem; }
-.ultimo-turno h2 { font-size: 1.05rem; margin: 0 0 0.3rem; }
-.ultimo-turno p { margin: 0; font-size: 0.92rem; }
-.ultimo-turno-campo { display: flex; align-items: center; gap: 0.6rem; }
-.ultimo-turno-campo label { font-weight: 600; }
+.horario-local, .dias-cerrados { margin-top: 1.25rem; }
+.horario-local h2, .dias-cerrados h2 { font-size: 1.05rem; margin: 0 0 0.3rem; }
+.horario-local > p, .dias-cerrados > p { margin: 0 0 0.75rem; font-size: 0.92rem; }
+.aviso-chico { color: #7a5200; background: #fff8e8; border: 1px solid #f0d9a8; border-radius: 10px; padding: 6px 10px; }
+.tabla-horario { border-collapse: collapse; margin: 0 0 1rem; width: 100%; max-width: 560px; }
+.tabla-horario th, .tabla-horario td { padding: 4px 6px; text-align: left; font-size: 0.92rem; }
+.tabla-horario thead th { font-size: 0.8rem; color: var(--texto-suave); font-weight: 600; }
+.tabla-horario tbody th { font-weight: 600; white-space: nowrap; }
+.tabla-horario input.hora { width: 5.2rem; font: inherit; padding: 0.35rem 0.5rem; border: 1px solid var(--borde); border-radius: 8px; background: var(--superficie); }
+.tabla-horario input:disabled { background: var(--fondo); color: var(--texto-suave); }
+.tabla-horario input:disabled::placeholder { color: transparent; }
+.tabla-horario .centro { text-align: center; }
+.tabla-horario input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--acento); }
+.tabla-horario tr.no-abre th { color: var(--texto-suave); }
+.tabla-horario tr.con-error input.hora { border-color: var(--error); }
+.tabla-horario .fila-error td { padding-top: 0; }
+.lista-cerrados { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: 4px; max-width: 560px; }
+.lista-cerrados li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 10px; border: 1px solid var(--borde); border-radius: 10px; background: var(--superficie); font-size: 0.92rem; }
+.lista-cerrados li.texto-suave { border-style: dashed; background: none; }
+.lista-cerrados form { margin: 0; }
+.agregar-cerrado { display: grid; grid-template-columns: repeat(2, minmax(0, 11rem)); gap: 8px 12px; align-items: end; max-width: 560px; }
+.agregar-cerrado label { display: grid; gap: 3px; font-size: 0.85rem; font-weight: 600; }
+.agregar-cerrado .ancho { grid-column: 1 / -1; }
+.agregar-cerrado input:not([type="radio"]) { font: inherit; font-weight: 400; padding: 0.4rem 0.6rem; border: 1px solid var(--borde); border-radius: 8px; background: var(--superficie); min-height: 38px; }
+.agregar-cerrado input[aria-invalid="true"] { border-color: var(--error); }
+.agregar-cerrado .tipo-cerrado { grid-column: 1 / -1; display: flex; gap: 16px; flex-wrap: wrap; }
+.agregar-cerrado .tipo-cerrado label { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+.agregar-cerrado .tipo-cerrado input { accent-color: var(--acento); }
+.agregar-cerrado button { justify-self: start; }
 
 .dar-turno { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin: 0 0 1rem; }
 
@@ -474,6 +497,7 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .linea { position: absolute; left: -6px; right: 0; border-top: 1px solid #e7e5ee; }
 .linea.media { left: 0; border-top: 1px dashed #f0eef5; }
 .marca-hora { position: absolute; left: -54px; width: 42px; text-align: right; font-size: 0.72rem; color: var(--texto-suave); transform: translateY(-50%); font-variant-numeric: tabular-nums; }
+.aviso-dia-cerrado { margin: 10px 14px 0; color: #7a5200; background: #fff8e8; border: 1px solid #f0d9a8; border-radius: 10px; padding: 8px 12px; font-size: 0.92rem; font-weight: 600; }
 .dia-vacio { position: absolute; inset: 40% 0 auto; text-align: center; color: var(--texto-suave); margin: 0; }
 .evento { position: absolute; border-radius: 6px; padding: 3px 8px; font-size: 0.74rem; line-height: 1.25; overflow: hidden; color: #fff; z-index: 2; forced-color-adjust: none; }
 .evento.oculto { display: none; }

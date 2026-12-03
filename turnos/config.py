@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from turnos.modelos import ConfigSistema, Empleada, FranjaHoraria, clave_de_nombre
+from turnos.modelos import ConfigSistema, DiaCerrado, Empleada, FranjaHoraria, HorarioLocal, clave_de_nombre
 
 DIAS_SEMANA: dict[str, int] = {
     "lunes": 0,
@@ -64,6 +64,53 @@ def _parsear_hora(valor: Any, contexto: str) -> time:
         raise ConfigError(f"Hora inválida '{valor}' en {contexto} (usar formato HH:MM).") from exc
 
 
+def _parsear_horario_local(valor: Any) -> dict[int, HorarioLocal | None] | None:
+    """{"lunes": {"abre": "09:00", "cierra": "19:30", "ultimo_turno": "18:30"}, ..., "domingo": null}."""
+    if valor is None:
+        return None
+    if not isinstance(valor, dict):
+        raise ConfigError("horario_local debe ser un objeto con un horario por día (o null si ese día no abre).")
+    horario: dict[int, HorarioLocal | None] = {i: None for i in range(7)}
+    for dia, datos in valor.items():
+        dia_norm = _normalizar_clave(str(dia))
+        if dia_norm not in DIAS_SEMANA:
+            raise ConfigError(f"Día inválido en horario_local: {dia}.")
+        if datos is None:
+            continue
+        if not isinstance(datos, dict):
+            raise ConfigError(f"horario_local.{dia} debe tener abre, cierra y ultimo_turno (o null si no abre).")
+        contexto = f"horario_local.{dia}"
+        try:
+            horario[DIAS_SEMANA[dia_norm]] = HorarioLocal(
+                _parsear_hora(datos.get("abre"), contexto), _parsear_hora(datos.get("cierra"), contexto),
+                _parsear_hora(datos.get("ultimo_turno"), contexto))
+        except ValueError as exc:
+            raise ConfigError(f"{contexto}: {exc}") from exc
+    if all(h is None for h in horario.values()):
+        raise ConfigError("horario_local: el local tiene que abrir al menos un día.")
+    return horario
+
+
+def _parsear_dias_cerrados(valor: Any) -> tuple[DiaCerrado, ...]:
+    if valor is None:
+        return ()
+    if not isinstance(valor, list):
+        raise ConfigError("dias_cerrados debe ser una lista.")
+    dias: list[DiaCerrado] = []
+    for i, d in enumerate(valor):
+        if not isinstance(d, dict):
+            raise ConfigError(f"dias_cerrados[{i}] debe ser un objeto con desde, hasta y motivo.")
+        try:
+            dias.append(DiaCerrado(
+                id=str(d.get("id") or f"d{i}"), desde=date.fromisoformat(str(d.get("desde"))),
+                hasta=date.fromisoformat(str(d.get("hasta") or d.get("desde"))),
+                motivo=str(d.get("motivo") or "").strip(), feriado=bool(d.get("feriado", True)),
+                evento_google_id=(str(d["evento_google_id"]) if d.get("evento_google_id") else None)))
+        except ValueError as exc:
+            raise ConfigError(f"dias_cerrados[{i}]: {exc}") from exc
+    return tuple(sorted(dias, key=lambda d: (d.desde, d.hasta)))
+
+
 def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
     if not isinstance(data, dict):
         raise ConfigError("La configuración debe ser un objeto JSON.")
@@ -97,6 +144,8 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
         )
 
     ultimo_turno = _parsear_hora(data.get("ultimo_turno", ULTIMO_TURNO_DEFECTO), "ultimo_turno")
+    horario_local = _parsear_horario_local(data.get("horario_local"))
+    dias_cerrados = _parsear_dias_cerrados(data.get("dias_cerrados"))
 
     empleadas_raw = data.get("empleadas")
     if not isinstance(empleadas_raw, list) or not empleadas_raw:
@@ -227,6 +276,8 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
         empleadas=tuple(empleadas),
         intervalo_sync_segundos=intervalo_sync,
         ultimo_turno=ultimo_turno,
+        horario_local=horario_local,
+        dias_cerrados=dias_cerrados,
     )
 
 
@@ -243,6 +294,16 @@ def config_a_dict(config: ConfigSistema) -> dict[str, Any]:
         "semanas_libre_adelante": config.semanas_libre_adelante,
         "intervalo_sync_segundos": config.intervalo_sync_segundos,
         "ultimo_turno": config.ultimo_turno.strftime("%H:%M"),
+        **({"horario_local": {
+            NOMBRE_DIA_POR_INDICE[i]: ({"abre": h.abre.strftime("%H:%M"), "cierra": h.cierra.strftime("%H:%M"),
+                                        "ultimo_turno": h.ultimo_turno.strftime("%H:%M")} if h else None)
+            for i, h in sorted(config.horario_local.items())
+        }} if config.horario_local is not None else {}),
+        "dias_cerrados": [
+            {"id": d.id, "desde": d.desde.isoformat(), "hasta": d.hasta.isoformat(), "motivo": d.motivo,
+             "feriado": d.feriado, **({"evento_google_id": d.evento_google_id} if d.evento_google_id else {})}
+            for d in config.dias_cerrados
+        ],
         "empleadas": [
             {
                 "id": emp.id,
