@@ -315,18 +315,39 @@ def test_series_libre_sin_migrar_no_se_tocan(entorno):
 def test_el_aviso_de_series_dice_cuales_y_por_que(entorno):
     entorno.evento("Turno libre", h("15:00"), h("16:30"), LARA, recurringEventId="serie1")
     entorno.evento("Turno libre", h("18:00"), h("19:30"), None, recurringEventId="serie2")  # sin color
-    [aviso] = entorno.sync().avisos
-    assert "sin migrar: «Turno libre» los miércoles a las 15:00 y «Turno libre» los miércoles a las 18:00." in aviso
-    assert ("La migración no toca las que no tienen el color de ninguna empleada («Turno libre» los miércoles "
-            "a las 18:00)") in aviso
-    assert aviso.endswith("py -m turnos.cli_google migrar-libres (antes de cambiar nada muestra qué va a hacer).")
+    series, sin_color = entorno.sync().avisos
+    assert "sin migrar: «Turno libre» los miércoles a las 15:00." in series
+    assert series.endswith("py -m turnos.cli_google migrar-libres (antes de cambiar nada muestra qué va a hacer).")
+    assert sin_color.startswith("Hay un LIBRE sin el color de ninguna empleada: «Turno libre» del mié 2/12 de 18:00 "
+                                "a 19:30.")
 
 
-def test_aviso_de_una_sola_serie_sin_color(entorno):
-    entorno.evento("LIBRE", h("15:00"), h("16:30"), None, recurringEventId="serie9")
+def test_un_libre_sin_color_que_quedo_solo_no_frena_los_demas(entorno):
+    # Un «Turno libre» sin color que quedó de una serie: no se sabe de quién es, así que no se toca,
+    # pero tampoco frena los LIBRE del sistema. El aviso dice cuál es y qué hacer.
+    suelto = entorno.evento("Turno libre", h("11:00"), h("12:00"), None, recurringEventId="serie9")
+    r = entorno.sync()
+    [aviso] = r.avisos
+    assert aviso == ("Hay un LIBRE sin el color de ninguna empleada: «Turno libre» del mié 2/12 de 11:00 a 12:00. "
+                     "El sistema no lo toca, así que puede quedar encimado con los LIBRE del sistema. Si es de una "
+                     "empleada, ponele su color en el Calendar (si se repite, a todos los eventos); si no hace falta, "
+                     "borralo.")
+    assert r.libres_creados > 0 and entorno.servicio.eventos[suelto]["status"] == "confirmed"
+    assert suelto not in [c["parametros"].get("eventId") for c in entorno.servicio.llamadas
+                          if c["metodo"] in ("events.patch", "events.delete")]
+
+
+def test_varios_libre_sin_color_y_una_serie_que_se_repite(entorno):
+    # Con dos semanas a la vista, la serie sin color se nombra por el día que se repite.
+    from dataclasses import replace
+    entorno.config = replace(entorno.config, semanas_libre_adelante=2)
+    for semana in range(3):
+        dia = MIE + timedelta(weeks=semana)
+        entorno.evento("LIBRE", h("10:00", dia), h("11:00", dia), None, recurringEventId="serieX")
+    entorno.evento("LIBRE", h("12:00"), h("13:00"))  # suelto
     [aviso] = entorno.sync().avisos
-    assert "«LIBRE» los miércoles a las 15:00" in aviso
-    assert "La migración no la toca porque no tiene el color de ninguna empleada" in aviso
+    assert aviso.startswith("Hay 2 LIBRE sin el color de ninguna empleada: «LIBRE» los miércoles a las 10:00 y "
+                            "«LIBRE» del mié 2/12 de 12:00 a 13:00. El sistema no los toca")
 
 
 def test_la_repeticion_que_ya_empezo_no_frena_los_libre(entorno):
@@ -385,7 +406,7 @@ def test_eventos_de_todo_el_dia_que_no_son_bloqueos_no_son_turnos(entorno):
 def test_libre_sin_color_de_ninguna_empleada_se_ignora(entorno):
     ajeno = entorno.evento("LIBRE", h("10:00"), h("11:00"))
     r = entorno.sync()
-    assert "sin color" in r.avisos[0] and ajeno not in entorno.repo.libres_con_evento()
+    assert "sin el color de ninguna empleada" in r.avisos[0] and ajeno not in entorno.repo.libres_con_evento()
     assert ("LIBRE", "10:00", "11:00", None) in entorno.activos("LIBRE")  # no lo borra
 
 
