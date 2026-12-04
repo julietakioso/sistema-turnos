@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, timezone
 
@@ -48,6 +48,7 @@ class SerieLibre:
     empleada: Empleada | None
     libres: list[EventoCalendar] = field(default_factory=list)  # ocurrencias que siguen siendo LIBRE
     sobreescritas: list[EventoCalendar] = field(default_factory=list)  # ya son turnos: se copian
+    por_las_repeticiones: bool = False  # la empleada sale del color de sus repeticiones, no de la serie
 
     @property
     def id(self) -> str:
@@ -94,6 +95,25 @@ def reglas_cortadas(reglas: tuple[str, ...], corte: datetime) -> list[str]:
     return salida
 
 
+def empleada_de_las_repeticiones(ocurrencias: list[EventoCalendar], empleadas: list[Empleada]) -> Empleada | None:
+    """De quién son los LIBRE de una serie cuando la serie no tiene el color de ninguna empleada.
+
+    Pasa si se le cambió el color a una sola repetición («este evento»): la serie queda sin color y la
+    repetición con el de la empleada. Se toma la empleada que más aparece en sus LIBRE. Es el mismo
+    criterio de la sincronización, que frena los LIBRE si ve una repetición con color: así no se traban.
+    """
+    vistas = Counter()
+    por_id: dict[int, Empleada] = {}
+    for o in ocurrencias:
+        if not es_titulo_libre(o.titulo, empleadas):
+            continue
+        emp = interpretar_evento_calendar(o.titulo, o.color, empleadas, []).empleada
+        if emp is not None:
+            vistas[emp.id] += 1
+            por_id[emp.id] = emp
+    return por_id[vistas.most_common(1)[0][0]] if vistas else None
+
+
 def planificar(cliente: ClienteCalendar, config: ConfigSistema, ahora: datetime,
                meses: int = MESES_POR_DEFECTO) -> PlanMigracion:
     """Qué haría la migración, sin escribir nada."""
@@ -118,7 +138,9 @@ def planificar(cliente: ClienteCalendar, config: ConfigSistema, ahora: datetime,
         interp = interpretar_evento_calendar(serie.evento.titulo, serie.evento.color, empleadas, [])
         if interp.tipo != TipoEventoCalendar.LIBRE:
             continue  # series de turnos u otras cosas: no son de la migración
-        plan = SerieLibre(serie=serie, empleada=interp.empleada)
+        empleada = interp.empleada or empleada_de_las_repeticiones(ocurrencias, empleadas)
+        plan = SerieLibre(serie=serie, empleada=empleada,
+                          por_las_repeticiones=interp.empleada is None and empleada is not None)
         for o in sorted(ocurrencias, key=lambda e: e.inicio):
             (plan.libres if es_titulo_libre(o.titulo, empleadas) else plan.sobreescritas).append(o)
         (series if plan.empleada is not None else sin_empleada).append(plan)

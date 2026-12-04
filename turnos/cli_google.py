@@ -470,7 +470,9 @@ def _imprimir_plan(plan: PlanMigracion, config: ConfigSistema, out: TextIO) -> N
         print(f"\nSeries LIBRE que se cortan ({len(plan.series)}):", file=out)
         for s in plan.series:
             ev = s.serie.evento
-            print(f"  - {s.empleada.nombre}: {_DIAS_LARGOS[ev.inicio.weekday()]} {ev.inicio:%H:%M}–{ev.fin:%H:%M} · "
+            de_quien = f"{s.empleada.nombre} (por el color de sus repeticiones)" if s.por_las_repeticiones \
+                else s.empleada.nombre
+            print(f"  - {de_quien}: «{ev.titulo}» {_DIAS_LARGOS[ev.inicio.weekday()]} {ev.inicio:%H:%M}–{ev.fin:%H:%M} · "
                   f"{len(s.libres)} LIBRE futuros · {len(s.sobreescritas)} ya ocupados", file=out)
     if plan.copias:
         print(f"\nTurnos sobre esas series que pasan a ser eventos sueltos ({len(plan.copias)}), "
@@ -479,8 +481,9 @@ def _imprimir_plan(plan: PlanMigracion, config: ConfigSistema, out: TextIO) -> N
             print(f"  - {describir(o.titulo, o.inicio, o.fin)}", file=out)
     if plan.sin_empleada:
         print(f"\nSeries LIBRE sin color de ninguna empleada ({len(plan.sin_empleada)}): no se tocan. "
-              "Asignales el color con asignar-color o cambiá su color en el Calendar y volvé a correr esto.",
-              file=out)
+              "Si son de una empleada, poneles su color en el Calendar (a todos los eventos de la serie) o asigná "
+              "ese color a la empleada con asignar-color, y volvé a correr esto. Si no hacen falta, borralas en el "
+              "Calendar: mientras tanto el sistema no las toca, pero tampoco lo frenan.", file=out)
         for s in plan.sin_empleada:
             ev = s.serie.evento
             print(f"  - «{ev.titulo}» {_DIAS_LARGOS[ev.inicio.weekday()]} {ev.inicio:%H:%M}–{ev.fin:%H:%M}", file=out)
