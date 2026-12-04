@@ -140,6 +140,14 @@ def test_libre_puesto_a_mano_fuera_de_horario_en_la_agenda(entorno):
         _agendar(entorno, h("12:30", jue), dur=60)  # fuera del «Turno libre»: avisa como siempre
     assert exc.value.avisos == ["Lara no trabaja los jueves."]
 
+    # Si en parte cae dentro de su horario (el miércoles entra a las 15), se ve solo lo de afuera: adentro
+    # están los LIBRE de siempre.
+    repo.insertar_libre(BloqueLibre(1, h("13:00"), h("16:00"), evento_google_id="extra2"), "Turno libre", "4")
+    repo.commit()
+    lara = sorted((b.tipo, b.inicio, b.fin) for b in armar_dia(repo, entorno["config"], MIE, AHORA).bloques
+                  if b.empleada_id == 1 and b.tipo == "libre")
+    assert lara[:2] == [("libre", h("13:00"), h("15:00")), ("libre", h("15:00"), h("16:30"))]
+
 
 def test_en_un_sobreturno_no_avisa_que_la_empleada_se_va(entorno):
     # Arranca después del último turno (18:30): es sobreturno y ya se sabe que se queda.

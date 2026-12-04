@@ -21,6 +21,7 @@ from turnos.agenda import (
     sugerir_turnos_seguidos,
     calcular_tramos_libres_dia,
     horarios_otros,
+    partes_fuera_de_franja,
     restar_intervalos,
     sugerir_horarios,
     validar_duracion_min,
@@ -199,10 +200,11 @@ def armar_dia(repo: Repositorio, config: ConfigSistema, fecha: date, ahora: date
     a_revisar = {(v.firma or "").split("|", 1)[-1]
                  for v in repo.verificaciones(motivo=MotivoVerificacion.LIBRE_FUERA_DE_HORARIO)}
     for emp in config.empleadas:
-        for g in extras[emp.id]:
-            bloques.append(BloqueDia("libre", emp.id, g.bloque.inicio, g.bloque.fin, g.titulo or "LIBRE",
+        partes = [(g, p) for g in extras[emp.id] for p in partes_fuera_de_franja(emp, g.bloque.inicio, g.bloque.fin, tz)]
+        for g, p in partes:
+            bloques.append(BloqueDia("libre", emp.id, p.inicio, p.fin, g.titulo or "LIBRE",
                                      g.color or emp.color_id, alerta=g.bloque.evento_google_id in a_revisar))
-        bloqueos_emp = bloqueos + [Bloqueo(g.bloque.inicio, g.bloque.fin, empleada_id=emp.id) for g in extras[emp.id]]
+        bloqueos_emp = bloqueos + [Bloqueo(p.inicio, p.fin, empleada_id=emp.id) for _, p in partes]
         tramos = calcular_tramos_libres_dia(emp, fecha, turnos, bloqueos_emp, tz)
         libres = calcular_bloques_libre_dia(emp, fecha, turnos, bloqueos_emp, tz, ahora=ahora, ultimo_inicio=ultimo)
         for b in libres:

@@ -35,6 +35,7 @@ from turnos.agenda import (
     calcular_bloques_libre_dia,
     detectar_turnos_afectados_por_bloqueo,
     diff_bloques_libre,
+    partes_fuera_de_franja,
     restar_intervalos,
     verificar_fuera_de_franja,
 )
@@ -745,7 +746,8 @@ class Sincronizador:
                     self._acomodar_libre_extra(g, emp, turnos_dia, reales_dia, puede)
                     if g.bloque.evento_google_id and g.bloque.inicio >= self._ahora:
                         extras_vigentes.add(g.bloque.evento_google_id)
-                ocupados_por_extras = [Bloqueo(g.bloque.inicio, g.bloque.fin, empleada_id=emp.id) for g in extras]
+                ocupados_por_extras = [Bloqueo(p.inicio, p.fin, empleada_id=emp.id) for g in extras
+                                       for p in partes_fuera_de_franja(emp, g.bloque.inicio, g.bloque.fin, self.tz)]
                 esperados = calcular_bloques_libre_dia(emp, fecha, turnos_dia, bloqueos_dia + ocupados_por_extras,
                                                        self.tz, ahora=self._ahora,
                                                        fecha_implementacion=self.config.fecha_implementacion,
@@ -772,11 +774,13 @@ class Sincronizador:
 
     def _acomodar_libre_extra(self, g: LibreGuardado, emp: Empleada, turnos_dia: list[Turno],
                               bloqueos_dia: list[Bloqueo], puede: bool) -> None:
-        """Un LIBRE fuera de horario que un turno o un bloqueo pisan: queda lo que sobra (o se borra si no sobra)."""
+        """Un LIBRE puesto a mano fuera de horario: queda solo la parte fuera de su horario normal (adentro van los
+        LIBRE de verdad, para que no estorbe) y sin lo que ocupen turnos o bloqueos. Si no sobra nada, se borra."""
         if g.bloque.inicio < self._ahora:
             return  # lo que ya empezó no se toca (RNF9)
         libre = Intervalo(g.bloque.inicio, g.bloque.fin)
-        ocupados = [Intervalo(t.inicio, t.fin) for t in turnos_dia if t.afecta_a_empleada(emp.id)]
+        ocupados = list(emp.franjas_para_fecha(g.bloque.inicio.astimezone(self.tz).date(), self.tz))
+        ocupados += [Intervalo(t.inicio, t.fin) for t in turnos_dia if t.afecta_a_empleada(emp.id)]
         ocupados += [Intervalo(b.inicio, b.fin) for b in bloqueos_dia if b.empleada_id in (None, emp.id)]
         restos = [r for r in restar_intervalos(libre, ocupados) if (r.fin - r.inicio) >= timedelta(minutes=15)]
         if restos == [libre]:

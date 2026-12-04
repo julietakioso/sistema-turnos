@@ -386,13 +386,25 @@ def test_libre_fuera_de_horario_se_respeta_y_va_a_verificacion(entorno):
     assert len(entorno.pendientes(MotivoVerificacion.LIBRE_FUERA_DE_HORARIO)) == 1
 
 
-def test_libre_fuera_de_horario_en_parte_no_lleva_libre_encima(entorno):
-    # Nati entra a las 14:00: el «Turno libre» de 12:00 a 15:00 avisa que viene antes.
-    entorno.evento("Turno libre", h("12:00"), h("15:00"), NATI)
+def test_libre_en_parte_dentro_del_horario_queda_solo_lo_de_afuera(entorno):
+    # Nati entra a las 14:00: el «Turno libre» de 12:00 a 15:00 avisa que viene antes. Lo de adentro de su
+    # horario (14 a 15) lo dan los LIBRE de siempre, para que no estorbe: el suyo queda de 12 a 14.
+    extra = entorno.evento("Turno libre", h("12:00"), h("15:00"), NATI)
     entorno.sync()
+    nati = [(titulo, ini, fin) for titulo, ini, fin, color in entorno.activos() if color == NATI]
+    assert nati[:3] == [("Turno libre", "12:00", "14:00"), ("LIBRE", "14:00", "15:00"), ("LIBRE", "15:00", "16:00")]
+    assert [v.firma for v in entorno.pendientes(MotivoVerificacion.LIBRE_FUERA_DE_HORARIO)] == [f"libre_extra|{extra}"]
+    assert entorno.sync(AHORA + timedelta(seconds=15)).escrituras == 0  # queda quieto
+
+
+def test_libre_puesto_a_mano_dentro_del_horario_se_borra(entorno):
+    # Dentro de su horario no agrega nada y estorba a los LIBRE de verdad: se borra (sin preguntar).
+    suelto = entorno.evento("Turno libre", h("16:15"), h("17:15"), NATI)
+    entorno.sync()
+    assert entorno.servicio.eventos[suelto]["status"] == "cancelled"
+    assert entorno.pendientes(MotivoVerificacion.LIBRE_FUERA_DE_HORARIO) == []
     nati = [(ini, fin) for titulo, ini, fin, color in entorno.activos() if color == NATI]
-    assert ("12:00", "15:00") in nati
-    assert all(ini >= "15:00" for ini, fin in nati if (ini, fin) != ("12:00", "15:00"))  # nada encima
+    assert nati == [("14:00", "15:00"), ("15:00", "16:00"), ("16:00", "17:00"), ("17:00", "18:00"), ("18:00", "19:00")]
 
 
 def test_un_turno_dentro_del_libre_fuera_de_horario_deja_el_resto(entorno):
