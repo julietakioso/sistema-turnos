@@ -672,6 +672,19 @@ class ClienteCalendar:
             raise EventoCambiadoError(MENSAJE_EVENTO_CAMBIADO, evento_actual=actual) from None
         return evento_desde_api(item, self.zona_horaria)
 
+    def cambiar_dias(self, evento_id: str, desde: date, hasta: date) -> EventoCalendar:
+        """Cambia los días de un evento de todo el día (``hasta`` incluido), por ejemplo para acortarlo."""
+        self._verificar_escritura()
+        if hasta < desde:
+            raise ValueError("El último día no puede ser antes del primero.")
+        cuerpo = {"start": {"date": desde.isoformat()}, "end": {"date": (hasta + timedelta(days=1)).isoformat()}}
+        item = self._ejecutar(
+            self._servicio.events().patch(calendarId=self._calendario(), eventId=evento_id, body=cuerpo),
+            "cambiar los días del evento",
+            evento_id=evento_id,
+        )
+        return evento_desde_api(item, self.zona_horaria)
+
     def obtener_serie(self, evento_id: str) -> SerieCalendar:
         """Lee una serie repetida (por ejemplo un LIBRE semanal) con sus reglas (RF8)."""
         item = self._ejecutar(

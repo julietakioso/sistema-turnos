@@ -307,8 +307,13 @@ def pasar_a_bloqueo(repo: Repositorio, cliente: ClienteCalendar | None, config: 
     motivo - Empleada», o «CERRADO - motivo» para todo el local), con el día y el horario elegidos, y
     se borra el evento original. Los turnos que queden debajo no se borran: la sincronización los
     manda a Verificación (RF7).
+
+    Si el evento ya empezó no se hace: lo que ya pasó nunca se borra del Calendar (RNF9).
     """
     _, g = _pendiente_de_clienta(repo, verificacion_id)
+    if g.turno.inicio < ahora:
+        raise NoSePuedeResolver(f"«{g.titulo}» ya empezó, y lo que ya pasó no se borra del Calendar: "
+                                "usá «Dejar así» o «Ignorar».")
     tz = config.zona_horaria
     errores: dict[str, str] = {}
     emp = None

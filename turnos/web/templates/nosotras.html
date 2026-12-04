@@ -71,7 +71,11 @@
       <span><b>{{ d.cuando[:1] | upper }}{{ d.cuando[1:] }}</b> · {{ d.motivo or ('Feriado' if d.feriado else 'Cerrado') }}</span>
       <form method="post" action="{{ url_for('quitar_dia_cerrado', dia_id=d.id) }}">
         <input type="hidden" name="csrf" value="{{ token_csrf }}">
+        {% if d.empezo %}
+        <button type="submit" class="boton-texto chico" title="Desde hoy vuelve a haber turnos. Los días que ya pasaron quedan en el Calendar como estaban.">Quitar desde hoy</button>
+        {% else %}
         <button type="submit" class="boton-texto chico">Quitar</button>
+        {% endif %}
       </form>
     </li>
     {% else %}

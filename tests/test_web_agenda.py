@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -241,11 +241,11 @@ def test_al_cambiar_de_dia_se_conserva_lo_elegido(entorno):
 # --- Panel de Verificación: agregar la clienta, elegir otra o ignorar (RF16) ----------------
 
 
-def _pendiente(entorno, titulo: str = "Bea Sosa - Lara"):
+def _pendiente(entorno, titulo: str = "Bea Sosa - Lara", dia: date = FECHA):
     from turnos.modelos import MotivoVerificacion, Turno
     repo = entorno["repo"]
     repo.sincronizar_empleadas(cargar_config(entorno["ruta"]).empleadas)
-    inicio = datetime.combine(FECHA, datetime.min.time(), tzinfo=TZ).replace(hour=12)
+    inicio = datetime.combine(dia, datetime.min.time(), tzinfo=TZ).replace(hour=12)
     fin = inicio + timedelta(hours=1)
     evento = entorno["servicio"].agregar_evento(summary=titulo, colorId="4", start={"dateTime": inicio.isoformat()},
                                                 end={"dateTime": fin.isoformat()})
@@ -309,6 +309,20 @@ def test_elegir_otra_clienta_e_ignorar_desde_el_panel(entorno):
     assert "quedó ignorado" in texto and "Nada para revisar." in texto
     respuesta = navegador.post(f"/verificacion/{otro.id}/ignorar", data={"volver": _volver(), "csrf": _csrf(navegador)})
     assert "ya se resolvió" in _texto(navegador.get(respuesta.headers["Location"]))
+
+
+def test_lo_que_ya_paso_no_ofrece_pasar_a_bloqueo(entorno):
+    # Pasar a bloqueo borra el evento original: con algo que ya pasó no se ofrece (y si llega, no se hace).
+    navegador = entorno["navegador"]
+    ayer = datetime.now(TZ).date() - timedelta(days=1)
+    v, evento = _pendiente(entorno, "tengo médico - Lara", dia=ayer)
+    texto = _texto(navegador.get("/agenda"))
+    assert "Dejar así" in texto and "Ignorar" in texto and "Es un bloqueo" not in texto
+    datos = {"empleada": "1", "todo_el_dia": "", "fecha": FECHA.isoformat(), "desde": "12:00", "hasta": "13:00",
+             "fecha_hasta": "", "motivo": "Tengo médico", "volver": _volver(), "csrf": _csrf(navegador)}
+    respuesta = navegador.post(f"/verificacion/{v.id}/bloqueo", data=datos)
+    assert "lo que ya pasó no se borra del Calendar" in _texto(navegador.get(respuesta.headers["Location"]))
+    assert entorno["servicio"].eventos[evento]["status"] == "confirmed"
 
 
 def test_mas_al_lado_de_la_clienta_y_dar_turno_desde_clientas(entorno):

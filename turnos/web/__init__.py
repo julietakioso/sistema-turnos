@@ -490,6 +490,7 @@ def crear_app(
         } for e in cfg.empleadas]
         nombres = {e.id: e.nombre for e in cfg.empleadas}
         pendientes = []
+        momento = ahora()
         for v in repo.verificaciones():
             try:
                 turno = repo.obtener_turno(v.turno_ids[0]).turno if v.turno_ids else None
@@ -499,14 +500,15 @@ def crear_app(
                 "id": v.id,
                 "clave": v.motivo.value,
                 "clienta": _opciones_de_clienta(clienta_del_pendiente(repo, cfg, v)) if turno else None,
-                "bloqueo": _bloqueo_propuesto(bloqueo_del_pendiente(repo, cfg, v)) if turno else None,
+                # Pasar a bloqueo borra el evento original: solo si todavía no empezó (lo que pasó no se borra).
+                "bloqueo": _bloqueo_propuesto(bloqueo_del_pendiente(repo, cfg, v)) if turno and turno.inicio >= momento else None,
                 "motivo": MOTIVOS_TEXTO.get(v.motivo, v.motivo.value),
                 "titulo": v.titulo_original or "Turno",
                 "cuando": _cuando(turno.inicio, turno.fin) if turno else "",
                 "empleada": nombres.get(turno.empleada_id, "") if turno else "",
                 "fecha": turno.inicio.date().isoformat() if turno else None,
                 "turno_id": turno.id if turno else None,
-                "orden": turno.inicio if turno else ahora(),
+                "orden": turno.inicio if turno else momento,
             })
         pendientes.sort(key=lambda p: p["orden"])
         turnos_info = {}
@@ -858,8 +860,8 @@ def crear_app(
             })
         filas, sin_cargar = filas_del_horario(cfg, escrito)
         hoy = ahora().date()
-        cerrados = [{"id": d.id, "cuando": describir_dias(d.desde, d.hasta), "motivo": d.motivo, "feriado": d.feriado}
-                    for d in cfg.dias_cerrados if d.hasta >= hoy]
+        cerrados = [{"id": d.id, "cuando": describir_dias(d.desde, d.hasta), "motivo": d.motivo, "feriado": d.feriado,
+                     "empezo": d.desde < hoy} for d in cfg.dias_cerrados if d.hasta >= hoy]
         return render_template("nosotras.html", pestana_activa="nosotras", empleadas=empleadas,
                                resaltar=request.args.get("resaltar", type=int),
                                de_ejemplo=empleadas_de_ejemplo(cfg.empleadas),
@@ -939,25 +941,39 @@ def crear_app(
 
     @app.post("/nosotras/cerrados/<dia_id>/quitar")
     def quitar_dia_cerrado(dia_id: str):  # noqa: ANN202
+        """Saca un feriado o día sin trabajar. Si ya empezó, lo acorta hasta ayer: lo que pasó no se borra (RNF9)."""
         cfg = cargar_config(ruta_config)
         d = next((x for x in cfg.dias_cerrados if x.id == dia_id), None)
         if d is None:
             flash("Ese día ya no estaba cargado.", "error")
             return redirect(url_for("lista_empleadas", _anchor="dias-cerrados"))
+        hoy = ahora().date()
+        ayer = hoy - timedelta(days=1)
+        ya_empezo = d.desde < hoy
         if d.evento_google_id:
             try:
                 cliente = cliente_google()
                 if cliente is None:
                     raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
                 with _Google("no se quitó"):
-                    cliente.borrar_evento(d.evento_google_id)
+                    if ya_empezo:
+                        cliente.cambiar_dias(d.evento_google_id, d.desde, ayer)
+                    else:
+                        cliente.borrar_evento(d.evento_google_id)
             except NoSePuedeAgendar as exc:
                 flash(str(exc), "error")
                 return redirect(url_for("lista_empleadas", _anchor="dias-cerrados"))
-        cfg = replace(cfg, dias_cerrados=tuple(x for x in cfg.dias_cerrados if x.id != dia_id))
+        motivo = f" ({d.motivo})" if d.motivo else ""
+        if ya_empezo:
+            cfg = replace(cfg, dias_cerrados=tuple(replace(x, hasta=ayer) if x.id == dia_id else x
+                                                   for x in cfg.dias_cerrados))
+            texto = (f"Listo: desde hoy el local vuelve a trabajar{motivo}. Lo que ya pasó "
+                     f"({describir_dias(d.desde, ayer)}) queda en el Calendar como estaba.")
+        else:
+            cfg = replace(cfg, dias_cerrados=tuple(x for x in cfg.dias_cerrados if x.id != dia_id))
+            texto = f"Listo: se sacó {describir_dias(d.desde, d.hasta)}{motivo}. Esos días vuelven a tener turnos."
         guardar_config(cfg, ruta_config)
-        flash(f"Listo: se sacó {describir_dias(d.desde, d.hasta)}" + (f" ({d.motivo})" if d.motivo else "") +
-              ". Esos días vuelven a tener turnos.", "exito")
+        flash(texto, "exito")
         avisar_y_sincronizar(cfg)
         return redirect(url_for("lista_empleadas", _anchor="dias-cerrados"))
 
