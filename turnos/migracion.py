@@ -4,9 +4,11 @@ Hoy el local tiene los ``LIBRE`` cargados como series semanales y las empleadas 
 sobreescribiendo una ocurrencia. El sistema necesita ``LIBRE`` sueltos para poder recalcularlos.
 Desde el corte (``fecha_implementacion`` o ahora, lo que sea más tarde) y nunca hacia atrás:
 
-1. Busca las series ``LIBRE`` y sus ocurrencias futuras que ya son turnos (sobreescritas).
+1. Busca las series ``LIBRE`` y sus ocurrencias futuras que ya son turnos (sobreescritas) o que caen
+   fuera del horario de la empleada (un «Turno libre» para avisar que ese día sí va a estar).
 2. Copia cada una como evento suelto (mismo título, color, descripción y horario) y verifica que
-   estén todas las copias. Si falta alguna, se detiene sin cortar nada.
+   estén todas las copias. Si falta alguna, se detiene sin cortar nada. Las de fuera de horario se
+   copian solo dentro de las semanas de LIBRE del sistema y después quedan en Verificación.
 3. Recién ahí corta las series en el corte (o las borra, si empezaban después) y limpia las
    ocurrencias que hayan quedado colgadas.
 4. Después, la sincronización genera los ``LIBRE`` sueltos con la regla de siempre (RF9).
@@ -23,6 +25,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, timezone
 
+from turnos.agenda import verificar_fuera_de_franja
 from turnos.calendario_google import ClienteCalendar, EventoCalendar, EventoNoEncontradoError, SerieCalendar
 from turnos.config import ConfigSistema
 from turnos.modelos import Empleada
@@ -48,6 +51,8 @@ class SerieLibre:
     empleada: Empleada | None
     libres: list[EventoCalendar] = field(default_factory=list)  # ocurrencias que siguen siendo LIBRE
     sobreescritas: list[EventoCalendar] = field(default_factory=list)  # ya son turnos: se copian
+    fuera_de_horario: list[EventoCalendar] = field(default_factory=list)  # «ese día voy a estar»: se copian
+    fuera_de_horario_lejos: int = 0  # más allá de las semanas de LIBRE: no se copian (ver el horario)
     por_las_repeticiones: bool = False  # la empleada sale del color de sus repeticiones, no de la serie
 
     @property
@@ -64,7 +69,7 @@ class PlanMigracion:
 
     @property
     def copias(self) -> list[EventoCalendar]:
-        return [o for s in self.series for o in s.sobreescritas]
+        return [o for s in self.series for o in (*s.sobreescritas, *s.fuera_de_horario)]
 
 
 @dataclass
@@ -141,8 +146,18 @@ def planificar(cliente: ClienteCalendar, config: ConfigSistema, ahora: datetime,
         empleada = interp.empleada or empleada_de_las_repeticiones(ocurrencias, empleadas)
         plan = SerieLibre(serie=serie, empleada=empleada,
                           por_las_repeticiones=interp.empleada is None and empleada is not None)
+        semanas_libre = corte + timedelta(weeks=config.semanas_libre_adelante)
         for o in sorted(ocurrencias, key=lambda e: e.inicio):
-            (plan.libres if es_titulo_libre(o.titulo, empleadas) else plan.sobreescritas).append(o)
+            if not es_titulo_libre(o.titulo, empleadas):
+                plan.sobreescritas.append(o)
+            elif empleada is not None and verificar_fuera_de_franja(empleada, o.inicio, o.fin, tz):
+                # Fuera de su horario: alguien avisó que ese día va a estar. No se pierde: queda suelto.
+                if o.inicio < semanas_libre:
+                    plan.fuera_de_horario.append(o)
+                else:
+                    plan.fuera_de_horario_lejos += 1
+            else:
+                plan.libres.append(o)
         (series if plan.empleada is not None else sin_empleada).append(plan)
     series.sort(key=lambda s: (s.serie.evento.inicio.weekday(), s.serie.evento.inicio.time(), s.id))
     return PlanMigracion(corte=corte, hasta=hasta, series=series, sin_empleada=sin_empleada)

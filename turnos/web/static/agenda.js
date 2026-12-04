@@ -821,7 +821,7 @@
     });
     mostrar();
   });
-  document.querySelectorAll(".verif-panel").forEach((f) => f.addEventListener("submit", () => {
+  document.querySelectorAll(".verif-panel, .verif-rapido").forEach((f) => f.addEventListener("submit", () => {
     const p = parametrosSeleccion();
     p.set("fecha", datos.fecha);
     f.querySelector('input[name="volver"]').value = `${datos.url_agenda}?${p}#${enCelular.matches ? "panel-verif" : "vista-dia"}`;

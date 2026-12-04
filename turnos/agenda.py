@@ -348,6 +348,17 @@ def verificar_fuera_de_franja(
     return not any(f.inicio <= inicio_local and fin_local <= f.fin for f in franjas)
 
 
+def partes_fuera_de_franja(empleada: Empleada, inicio: datetime, fin: datetime, tz: ZoneInfo) -> list[Intervalo]:
+    """Lo que queda de [inicio, fin) fuera del horario habitual de la empleada ese día (de 15 min o más).
+
+    Un «Turno libre» puesto a mano vale solo por lo que agrega fuera de su horario: adentro, los LIBRE
+    los arma el sistema.
+    """
+    franjas = empleada.franjas_para_fecha(inicio.astimezone(tz).date(), tz)
+    return [r for r in restar_intervalos(Intervalo(inicio, fin), list(franjas))
+            if r.fin - r.inicio >= timedelta(minutes=15)]
+
+
 def verificar_choque_empleada(
     empleada_id: int,
     inicio: datetime,

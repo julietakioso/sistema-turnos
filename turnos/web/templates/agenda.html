@@ -303,6 +303,21 @@
             </div>
           </form>
         {% endif %}
+        {% if p.libre and not solo_lectura %}
+          <p class="verif-nota">{{ p.empleada or 'La empleada' }} normalmente no trabaja a esa hora: ¿va a estar?</p>
+          <div class="verif-acciones">
+            <form class="verif-rapido" method="post" action="{{ url_for('verificacion_libre_si', verificacion_id=p.id) }}">
+              <input type="hidden" name="csrf" value="{{ token_csrf }}">
+              <input type="hidden" name="volver" value="">
+              <button type="submit" class="boton chico">Sí, está libre</button>
+            </form>
+            <form class="verif-rapido" method="post" action="{{ url_for('verificacion_libre_borrar', verificacion_id=p.id) }}">
+              <input type="hidden" name="csrf" value="{{ token_csrf }}">
+              <input type="hidden" name="volver" value="">
+              <button type="submit" class="boton-secundario chico">Borrar</button>
+            </form>
+          </div>
+        {% endif %}
       </div>
     {% else %}
       <p class="vacio-verif"><span class="tilde">✓</span>Nada para revisar.</p>

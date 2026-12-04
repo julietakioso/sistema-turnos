@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
@@ -20,6 +21,7 @@ from turnos.agenda import (
     sugerir_turnos_seguidos,
     calcular_tramos_libres_dia,
     horarios_otros,
+    partes_fuera_de_franja,
     restar_intervalos,
     sugerir_horarios,
     validar_duracion_min,
@@ -46,13 +48,23 @@ from turnos.local import (
     rango_de_la_vista,
     ultimo_inicio_del_dia,
 )
-from turnos.modelos import Clienta, ConfigSistema, Empleada, EstadoTurno, EstadoVerificacion, MotivoVerificacion, Turno
+from turnos.modelos import (
+    Bloqueo,
+    Clienta,
+    ConfigSistema,
+    Empleada,
+    EstadoTurno,
+    EstadoVerificacion,
+    MotivoVerificacion,
+    Turno,
+)
 from turnos.proceso_sync import pedir_sincronizacion
 from turnos.repositorio import (
     ORIGEN_SISTEMA,
     PROP_CLIENTA,
     PROP_GRUPO,
     PROP_ORIGEN,
+    LibreGuardado,
     Repositorio,
     TurnoGuardado,
 )
@@ -179,9 +191,22 @@ def armar_dia(repo: Repositorio, config: ConfigSistema, fecha: date, ahora: date
     desde_libre = max(_redondear_15(ahora), desde)
     tz, ultimo = config.zona_horaria, ultimo_inicio_del_dia(config, fecha)
     bloqueos = bloqueos + cierres_del_local(config, fecha, tz)  # fuera del horario del local no hay tiempo libre
+    # «Turno libre» puesto a mano fuera del horario («ese día voy a estar»): se muestra tal cual y ocupa su lugar.
+    extras: dict[int, list[LibreGuardado]] = defaultdict(list)
+    for g in repo.libres_entre(desde, hasta):
+        emp = por_id.get(g.bloque.empleada_id)
+        if emp and g.bloque.fin > ahora and verificar_fuera_de_franja(emp, g.bloque.inicio, g.bloque.fin, tz):
+            extras[emp.id].append(g)
+    a_revisar = {(v.firma or "").split("|", 1)[-1]
+                 for v in repo.verificaciones(motivo=MotivoVerificacion.LIBRE_FUERA_DE_HORARIO)}
     for emp in config.empleadas:
-        tramos = calcular_tramos_libres_dia(emp, fecha, turnos, bloqueos, tz)
-        libres = calcular_bloques_libre_dia(emp, fecha, turnos, bloqueos, tz, ahora=ahora, ultimo_inicio=ultimo)
+        partes = [(g, p) for g in extras[emp.id] for p in partes_fuera_de_franja(emp, g.bloque.inicio, g.bloque.fin, tz)]
+        for g, p in partes:
+            bloques.append(BloqueDia("libre", emp.id, p.inicio, p.fin, g.titulo or "LIBRE",
+                                     g.color or emp.color_id, alerta=g.bloque.evento_google_id in a_revisar))
+        bloqueos_emp = bloqueos + [Bloqueo(p.inicio, p.fin, empleada_id=emp.id) for _, p in partes]
+        tramos = calcular_tramos_libres_dia(emp, fecha, turnos, bloqueos_emp, tz)
+        libres = calcular_bloques_libre_dia(emp, fecha, turnos, bloqueos_emp, tz, ahora=ahora, ultimo_inicio=ultimo)
         for b in libres:
             bloques.append(BloqueDia("libre", emp.id, b.inicio, b.fin, "LIBRE", emp.color_id))
         for tramo in tramos:
@@ -349,7 +374,11 @@ def revisar_turno(repo: Repositorio, config: ConfigSistema, *, clienta_id: int |
     del_local = avisos_del_local(config, dia, inicio, fin, tz, controlar_inicio=controlar_ultimo)
     avisos += del_local
     cerrado = motivo_cerrado(config, dia) is not None
-    if not cerrado:  # con el local cerrado todo es sobreturno: el horario de cada una no suma nada
+    # Con el local cerrado todo es sobreturno: el horario de cada una no suma nada. Dentro de un LIBRE suyo
+    # (por ejemplo, un «Turno libre» puesto a mano un día que no trabaja) tampoco: avisó que va a estar.
+    en_su_libre = any(g.bloque.inicio <= inicio and fin <= g.bloque.fin
+                      for g in repo.libres_entre(inicio, fin, empleada_id=emp.id))
+    if not cerrado and not en_su_libre:
         aviso = aviso_de_su_horario(emp, inicio, fin, tz, en_sobreturno=en_sobreturno or bool(del_local))
         if aviso:
             avisos.append(aviso)

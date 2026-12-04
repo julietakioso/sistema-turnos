@@ -333,6 +333,35 @@ def test_lo_que_ya_empezo_no_se_pasa_a_bloqueo(e):
     assert e.pendiente().id == v.id  # sigue para revisar: se puede dejar así o ignorar
 
 
+def test_libre_fuera_de_horario_si_esta_libre_o_borrar(e):
+    from turnos.verificacion import NoSePuedeResolver, borrar_libre, confirmar_libre
+    jue = MIE + timedelta(days=1)  # Lara no trabaja los jueves
+    queda = e.evento("Turno libre", h("10:00", jue), h("12:00", jue))
+    se_va = e.evento("Turno libre", h("15:00", jue), h("17:00", jue))
+    e.sync()
+    pendientes = {v.firma.split("|")[1]: v for v in e.repo.verificaciones(motivo=MotivoVerificacion.LIBRE_FUERA_DE_HORARIO)}
+    assert set(pendientes) == {queda, se_va}
+    g = confirmar_libre(e.repo, verificacion_id=pendientes[queda].id)
+    assert g.bloque.evento_google_id == queda and e.servicio.eventos[queda]["status"] == "confirmed"
+    borrar_libre(e.repo, e.cliente, verificacion_id=pendientes[se_va].id, ahora=AHORA)
+    assert e.servicio.eventos[se_va]["status"] == "cancelled" and se_va not in e.repo.libres_con_evento()
+    assert e.repo.verificaciones(motivo=MotivoVerificacion.LIBRE_FUERA_DE_HORARIO) == []
+    assert e.sync(AHORA + timedelta(seconds=15)).verificaciones_nuevas == 0  # no vuelve a preguntar
+    with pytest.raises(NoSePuedeResolver, match="ya se resolvió"):
+        confirmar_libre(e.repo, verificacion_id=pendientes[queda].id)
+
+
+def test_un_libre_que_ya_empezo_no_se_borra(e):
+    from turnos.verificacion import NoSePuedeResolver, borrar_libre
+    jue = MIE + timedelta(days=1)
+    evento = e.evento("Turno libre", h("10:00", jue), h("12:00", jue))
+    e.sync()
+    [v] = e.repo.verificaciones(motivo=MotivoVerificacion.LIBRE_FUERA_DE_HORARIO)
+    with pytest.raises(NoSePuedeResolver, match="ya empezó"):
+        borrar_libre(e.repo, e.cliente, verificacion_id=v.id, ahora=h("10:30", jue))
+    assert e.servicio.eventos[evento]["status"] == "confirmed"
+
+
 def test_bloqueo_de_todo_el_local_y_datos_para_corregir(e):
     from turnos.verificacion import DatosBloqueoInvalidosError
     e.evento("cerramos temprano - Lara", h("17:00"), h("18:00"))

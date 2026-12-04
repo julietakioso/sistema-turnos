@@ -325,6 +325,35 @@ def test_lo_que_ya_paso_no_ofrece_pasar_a_bloqueo(entorno):
     assert entorno["servicio"].eventos[evento]["status"] == "confirmed"
 
 
+def test_libre_fuera_de_horario_desde_el_panel(entorno):
+    from turnos.modelos import BloqueLibre, MotivoVerificacion
+    navegador, repo = entorno["navegador"], entorno["repo"]
+    repo.sincronizar_empleadas(cargar_config(entorno["ruta"]).empleadas)
+    ids = []
+    for hora in (19, 20):  # después de su horario (hasta las 19): avisaron que se quedan
+        inicio = datetime.combine(FECHA, datetime.min.time(), tzinfo=TZ).replace(hour=hora)
+        evento = entorno["servicio"].agregar_evento(summary="Turno libre", colorId="4",
+                                                    start={"dateTime": inicio.isoformat()},
+                                                    end={"dateTime": (inicio + timedelta(hours=1)).isoformat()})
+        repo.insertar_libre(BloqueLibre(1, inicio, inicio + timedelta(hours=1), evento_google_id=evento["id"]),
+                            "Turno libre", "4")
+        ids.append(repo.crear_verificacion(MotivoVerificacion.LIBRE_FUERA_DE_HORARIO, inicio, titulo_original="Turno libre",
+                                           firma=f"libre_extra|{evento['id']}").id)
+        ids.append(evento["id"])
+    repo.commit()
+    v_si, ev_si, v_borrar, ev_borrar = ids
+    texto = _texto(navegador.get(_volver()))
+    assert "LIBRE fuera de su horario" in texto and "normalmente no trabaja a esa hora" in texto
+    assert texto.count("Sí, está libre") == 2 and 'class="verif-rapido"' in texto
+    respuesta = navegador.post(f"/verificacion/{v_si}/libre-si", data={"volver": _volver(), "csrf": _csrf(navegador)})
+    assert "el LIBRE" in _texto(navegador.get(respuesta.headers["Location"])) and \
+        entorno["servicio"].eventos[ev_si]["status"] == "confirmed"
+    respuesta = navegador.post(f"/verificacion/{v_borrar}/libre-borrar", data={"volver": _volver(), "csrf": _csrf(navegador)})
+    assert "se borró el LIBRE" in _texto(navegador.get(respuesta.headers["Location"]))
+    assert entorno["servicio"].eventos[ev_borrar]["status"] == "cancelled"
+    assert "Nada para revisar." in _texto(navegador.get(_volver()))
+
+
 def test_mas_al_lado_de_la_clienta_y_dar_turno_desde_clientas(entorno):
     texto = _texto(entorno["navegador"].get("/agenda"))
     assert 'id="mas-clienta"' in texto and 'aria-label="Agregar una clienta nueva"' in texto

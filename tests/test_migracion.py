@@ -170,8 +170,28 @@ def test_serie_sin_color_con_una_repeticion_de_color_se_migra(servicio_falso, cl
     plan = planificar(cliente, config, AHORA)
     [s] = plan.series
     assert s.empleada.nombre == "Lara" and s.por_las_repeticiones and plan.sin_empleada == []
+    # Lara no trabaja los viernes: es un «ese día voy a estar». No se pierde: queda como evento suelto.
+    assert [o.id for o in s.fuera_de_horario] == [ocurrencia] and s.libres == []
     r = migrar(cliente, config, plan)
-    assert r.series_borradas == 1 and servicio_falso.eventos_activos() == []  # empezaba después del corte
+    assert r.series_borradas == 1  # empezaba después del corte
+    [copia] = servicio_falso.eventos_activos()
+    assert (copia["summary"], copia["colorId"], copia["start"]["dateTime"][:16]) == ("Turno libre", "4", "2026-12-04T11:00")
+    assert "recurringEventId" not in copia
+
+
+def test_serie_fuera_de_horario_se_copia_solo_en_las_semanas_de_libre(servicio_falso, cliente, config):
+    # «Turno libre» de Lara todos los viernes (no trabaja los viernes): las de las próximas 2 semanas quedan
+    # sueltas para revisar; las de más adelante no, y el plan sugiere agregar el día a su horario.
+    agregar_serie(servicio_falso, "viernes", date(2026, 12, 4), 8, titulo="Turno libre", desde="10:00", hasta="12:00")
+    plan = planificar(cliente, config, AHORA)
+    [s] = plan.series
+    assert [o.inicio.day for o in s.fuera_de_horario] == [4, 11] and s.fuera_de_horario_lejos == 6
+    salida = io.StringIO()
+    from turnos.cli_google import _imprimir_plan
+    _imprimir_plan(plan, config, salida)
+    texto = salida.getvalue()
+    assert "LIBRE fuera del horario de la empleada que pasan a ser eventos sueltos (2)" in texto
+    assert "Si trabaja ese día todas las semanas, agregalo a su horario en Nosotras." in texto
 
 
 def test_serie_sin_color_en_ningun_lado_no_se_toca(servicio_falso, cliente, config):
