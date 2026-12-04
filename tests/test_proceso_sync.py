@@ -253,6 +253,30 @@ def test_estado_para_la_pantalla(ruta, config, cliente):
     assert presentar_estado_sync(estado_actual(repo, INICIO + timedelta(minutes=2)))["clase"] == "apagada"
 
 
+def test_los_avisos_de_la_pasada_quedan_para_la_pantalla(ruta, config, cliente, servicio_falso):
+    # Un «Turno libre» que se repite (serie sin migrar): el sistema no toca los LIBRE y lo avisa arriba.
+    manana = INICIO + timedelta(days=1)
+    ocurrencia = servicio_falso.agregar_evento(summary="Turno libre", colorId="4", recurringEventId="serie",
+                                               start={"dateTime": manana.isoformat()},
+                                               end={"dateTime": (manana + timedelta(minutes=90)).isoformat()})
+    repo = _repo(ruta)
+    proceso = _proceso(ruta, config, lambda: cliente)
+
+    def avisos_en_pantalla() -> list[str]:
+        proceso._tomar_turno(repo)  # la sincronización sigue andando
+        return presentar_estado_sync(estado_actual(repo, INICIO))["avisos"]
+
+    proceso.correr(una_vez=True)
+    [aviso] = avisos_en_pantalla()
+    assert aviso.startswith("En el Calendar hay LIBRE que se repiten todas las semanas")
+    assert "py -m turnos.cli_google migrar-libres" in aviso
+    assert presentar_estado_sync(estado_actual(repo, INICIO + timedelta(minutes=5)))["avisos"] == []  # si se apagó, no
+    # Cuando la serie ya no está (por ejemplo, después de migrar), el aviso se va.
+    servicio_falso.eventos[ocurrencia["id"]]["status"] = "cancelled"
+    proceso.correr(una_vez=True)
+    assert avisos_en_pantalla() == []
+
+
 # ------------------------------------------------------------------ consola
 def _escribir_config(tmp_path, **cambios) -> str:
     ruta = tmp_path / "config.json"
@@ -267,7 +291,7 @@ def test_consola_simular_muestra_lo_que_haria_sin_escribir(tmp_path, servicio_fa
                        fabrica=lambda _c, _b: (lambda: cliente), salida=salida)
     texto = salida.getvalue()
     assert codigo == 0 and "Crear LIBRE (haría)" in texto and "Fue una simulación" in texto
-    assert servicio_falso.llamadas_de("insert") == []
+    assert servicio_falso.llamadas_de("events.insert") == []
 
 
 def test_consola_una_vez_escribe_y_resume(tmp_path, servicio_falso):
@@ -317,7 +341,7 @@ def test_consola_continua_muestra_solo_lo_nuevo(tmp_path, servicio_falso, monkey
               fabrica=lambda _c, _b: (lambda: cliente), salida=salida)
     texto = salida.getvalue()
     assert ProcesoDePrueba.pasadas == 4
-    assert texto.count("AVISO: En el calendario hay LIBRE repetidos") == 1
+    assert texto.count("AVISO: En el Calendar hay LIBRE que se repiten todas las semanas") == 1
     assert texto.count("Eventos leídos") == 2 and "Turno nuevo: Ana Ruiz" in texto
     assert texto.count("Sin escribir en el Calendar") == 1  # aparece cuando hay algo nuevo (normalizar el turno)
     assert "- Lara: LIBRE" not in texto  # no lista uno por uno lo que no escribe

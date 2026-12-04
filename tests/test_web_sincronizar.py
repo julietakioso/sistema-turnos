@@ -11,7 +11,7 @@ import pytest
 import turnos.web
 from turnos.base_datos import conectar
 from turnos.config import cargar_config
-from turnos.proceso_sync import ProcesoSync, tomar_turno
+from turnos.proceso_sync import CLAVE_AVISOS, ProcesoSync, tomar_turno
 from turnos.repositorio import Repositorio
 from turnos.sesion_google import SinConexionError
 from turnos.web import crear_app
@@ -117,6 +117,19 @@ def test_si_tarda_sigue_sola(entorno, monkeypatch):
 
 def test_solo_vuelve_a_paginas_del_sistema(entorno):
     assert _sincronizar(entorno, "https://otro.sitio/x").headers["Location"] == "/agenda"
+
+
+def test_los_avisos_de_la_sincronizacion_se_ven_arriba(entorno):
+    aviso = "En el Calendar hay LIBRE que se repiten todas las semanas (series) sin migrar: …"
+    entorno["repo"].guardar_estado(CLAVE_AVISOS, json.dumps([aviso], ensure_ascii=False))
+    entorno["repo"].commit()
+    assert "aviso-sistema" not in entorno["navegador"].get("/clientas").get_data(as_text=True)  # apagada: no
+    _andando(entorno)
+    texto = entorno["navegador"].get("/clientas").get_data(as_text=True)
+    assert 'class="aviso-sistema"' in texto and "LIBRE que se repiten todas las semanas" in texto
+    entorno["repo"].guardar_estado(CLAVE_AVISOS, "[]")
+    entorno["repo"].commit()
+    assert "aviso-sistema" not in entorno["navegador"].get("/agenda").get_data(as_text=True)
 
 
 def test_el_boton_esta_en_la_barra_y_vuelve_a_la_misma_pagina(entorno):

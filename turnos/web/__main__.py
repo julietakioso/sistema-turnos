@@ -17,6 +17,8 @@ from turnos.proceso_sync import ProcesoSync, fabrica_desde_config
 from turnos.sesion_google import cargar_credenciales, rutas_credenciales
 from turnos.web import crear_app
 
+ESPERA_AL_CERRAR = 20  # segundos que se espera a la sincronización al cerrar con Ctrl+C
+
 ESPERA_COLORES_SEGUNDOS = 10
 
 
@@ -81,12 +83,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     proceso = None
+    hilo = None
     if not args.sin_sincronizar:
         # La sincronización corre en segundo plano mientras la pantalla está abierta (RNF4).
         proceso = ProcesoSync(ruta_base, config, fabrica_desde_config(config, ruta_config.resolve().parent, ruta_config),
                               avisar=lambda texto: print(f"Sincronización: {texto}", file=sys.stderr),
                               ruta_config=ruta_config)
-        threading.Thread(target=proceso.correr, name="sincronizacion", daemon=True).start()
+        hilo = threading.Thread(target=proceso.correr, name="sincronizacion", daemon=True)
+        hilo.start()
         print(f"Sincronizando con Google Calendar cada {config.intervalo_sync_segundos} s.")
     print(f"Sistema de turnos: abrí http://127.0.0.1:{args.puerto} en el navegador. Para cerrarlo, Ctrl+C.")
     try:
@@ -95,6 +99,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if proceso is not None:
             proceso.detener.set()
             proceso.despertar.set()
+        if hilo is not None:
+            # Esperar a que la sincronización termine y suelte su turno: así, apenas se cierra la
+            # pantalla, se puede correr la migración (si no, había que esperar un minuto).
+            hilo.join(timeout=ESPERA_AL_CERRAR)
     return 0
 
 

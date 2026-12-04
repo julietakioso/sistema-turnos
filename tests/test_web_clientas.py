@@ -241,12 +241,17 @@ def test_arranque_con_config_levanta_en_localhost(tmp_path, monkeypatch, capsys)
     llamadas = []
     hilos = []
 
+    esperas = []
+
     class HiloFalso:
         def __init__(self, target, name, daemon):
             hilos.append((target.__self__, name, daemon))
 
         def start(self):
             pass
+
+        def join(self, timeout=None):
+            esperas.append(timeout)
 
     monkeypatch.setattr("flask.Flask.run", lambda self, **kw: llamadas.append(kw))
     monkeypatch.setattr("turnos.web.__main__.threading.Thread", HiloFalso)
@@ -259,6 +264,7 @@ def test_arranque_con_config_levanta_en_localhost(tmp_path, monkeypatch, capsys)
     # La sincronización corre en segundo plano y se le pide parar al cerrar la pantalla (RNF4)
     [(proceso, nombre, daemon)] = hilos
     assert nombre == "sincronizacion" and daemon and proceso.detener.is_set()
+    assert esperas == [20]  # espera a que suelte el turno: así se puede migrar apenas se cierra
 
     hilos.clear()
     assert main_web(["--config", str(ruta), "--puerto", "5050", "--sin-sincronizar"]) == 0

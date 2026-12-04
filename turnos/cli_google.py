@@ -513,8 +513,9 @@ def _comando_migrar_libres(
     quien = nuevo_id_de_proceso()
     try:
         if not tomar_turno(repo, quien, datetime.now(config.zona_horaria)):
-            print("ERROR: la sincronización está andando (la pantalla del sistema o python -m turnos.sincronizar). "
-                  "Cerrala y volvé a correr la migración.", file=sys.stderr)
+            print("ERROR: la sincronización está andando (la pantalla del sistema o py -m turnos.sincronizar). "
+                  "Cerrala con Ctrl+C y volvé a correr la migración. Si la acabás de cerrar, esperá un minuto "
+                  "y probá de nuevo.", file=sys.stderr)
             return 1
         plan = planificar(cliente, config, datetime.now(config.zona_horaria), meses)
         _imprimir_plan(plan, config, out)
