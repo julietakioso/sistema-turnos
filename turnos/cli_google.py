@@ -470,7 +470,9 @@ def _imprimir_plan(plan: PlanMigracion, config: ConfigSistema, out: TextIO) -> N
         print(f"\nSeries LIBRE que se cortan ({len(plan.series)}):", file=out)
         for s in plan.series:
             ev = s.serie.evento
-            print(f"  - {s.empleada.nombre}: {_DIAS_LARGOS[ev.inicio.weekday()]} {ev.inicio:%H:%M}–{ev.fin:%H:%M} · "
+            de_quien = f"{s.empleada.nombre} (por el color de sus repeticiones)" if s.por_las_repeticiones \
+                else s.empleada.nombre
+            print(f"  - {de_quien}: «{ev.titulo}» {_DIAS_LARGOS[ev.inicio.weekday()]} {ev.inicio:%H:%M}–{ev.fin:%H:%M} · "
                   f"{len(s.libres)} LIBRE futuros · {len(s.sobreescritas)} ya ocupados", file=out)
     if plan.copias:
         print(f"\nTurnos sobre esas series que pasan a ser eventos sueltos ({len(plan.copias)}), "

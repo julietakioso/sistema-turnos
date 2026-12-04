@@ -160,6 +160,26 @@ def test_serie_que_empieza_despues_del_corte_se_borra_entera(servicio_falso, cli
     assert all(servicio_falso.eventos[i]["status"] == "cancelled" for i in ids)
 
 
+def test_serie_sin_color_con_una_repeticion_de_color_se_migra(servicio_falso, cliente, config):
+    # Se le cambió el color a una sola repetición («este evento»): la serie quedó sin color y la repetición
+    # con el de Lara. La sincronización la ve como LIBRE de Lara sin migrar, así que la migración también
+    # la toma (si no, el cartel no se iba nunca).
+    [ocurrencia] = agregar_serie(servicio_falso, "suelta", date(2026, 12, 4), 1, titulo="Turno libre", color=None,
+                                 desde="11:00", hasta="12:00")
+    servicio_falso.eventos[ocurrencia]["colorId"] = "4"
+    plan = planificar(cliente, config, AHORA)
+    [s] = plan.series
+    assert s.empleada.nombre == "Lara" and s.por_las_repeticiones and plan.sin_empleada == []
+    r = migrar(cliente, config, plan)
+    assert r.series_borradas == 1 and servicio_falso.eventos_activos() == []  # empezaba después del corte
+
+
+def test_serie_sin_color_en_ningun_lado_no_se_toca(servicio_falso, cliente, config):
+    agregar_serie(servicio_falso, "nadie", date(2026, 12, 4), 2, titulo="Turno libre", color=None)
+    plan = planificar(cliente, config, AHORA)
+    assert plan.series == [] and [x.id for x in plan.sin_empleada] == ["nadie"]
+
+
 def test_ocurrencias_que_quedan_colgadas_se_limpian(servicio_falso, cliente, config, serie):
     servicio_falso.conservar_excepciones = True  # Google dejó la ocurrencia ocupada después del corte
     r = migrar(cliente, config, planificar(cliente, config, AHORA))
