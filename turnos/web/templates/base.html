@@ -39,6 +39,11 @@
   </header>
 
   <main class="contenido{% block ancho %}{% endblock %}">
+    {% if estado_sync and estado_sync.avisos %}
+    <div class="avisos-sistema">
+      {% for aviso in estado_sync.avisos %}<p class="aviso-sistema" role="status"><span aria-hidden="true">⚠</span> {{ aviso }}</p>{% endfor %}
+    </div>
+    {% endif %}
     {% with mensajes = get_flashed_messages(with_categories=true) %}
       {% for categoria, mensaje in mensajes if not categoria.startswith('verif') %}
         <div class="mensaje {{ categoria }}" role="status">{{ mensaje }}</div>

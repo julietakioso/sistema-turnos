@@ -38,6 +38,7 @@ CLAVE_ERROR_DESDE = "ultimo_error_desde"
 CLAVE_ULTIMA = "ultima_sync"
 CLAVE_INTENTO = "ultimo_intento"  # cuándo arrancó la última pasada que terminó, bien o con error
 CLAVE_RESUMEN = "resumen_ultima"  # qué cambió en la última pasada que anduvo, para la pantalla
+CLAVE_AVISOS = "avisos_ultima"  # avisos de la última pasada que anduvo (ej. LIBRE repetidos sin migrar)
 VENCIMIENTO_TURNO = timedelta(seconds=60)
 RENOVAR_CADA = timedelta(seconds=10)
 ESPERA_MAX_SIN_CONEXION = 60
@@ -95,6 +96,7 @@ class EstadoSync:
     error: str | None
     error_desde: datetime | None
     activa: bool
+    avisos: tuple[str, ...] = ()  # cosas que el sistema no hace hasta que alguien las resuelva
 
 
 def resumen_corto(r: ResultadoSync) -> str:
@@ -142,11 +144,16 @@ def estado_actual(repo: Repositorio, ahora: datetime) -> EstadoSync:
     if turno:
         latido = de_texto(json.loads(turno)["latido"], ahora.tzinfo)
         activa = ahora - latido < VENCIMIENTO_TURNO
+    try:
+        avisos = tuple(str(a) for a in json.loads(repo.leer_estado(CLAVE_AVISOS) or "[]"))
+    except (ValueError, TypeError):
+        avisos = ()
     return EstadoSync(
         ultima=de_texto(ultima, ahora.tzinfo) if ultima else None,
         error=error,
         error_desde=de_texto(desde, ahora.tzinfo) if desde and error else None,
         activa=activa,
+        avisos=avisos,
     )
 
 
@@ -209,6 +216,8 @@ class ProcesoSync:
                     if not self.simular:
                         self._guardar_error(repo, None)
                         repo.guardar_estado(CLAVE_RESUMEN, resumen_corto(resultado))
+                        repo.guardar_estado(CLAVE_AVISOS, json.dumps(list(dict.fromkeys(resultado.avisos)),
+                                                                     ensure_ascii=False))
                     self.informar(resultado)
                     espera = ESPERA_SI_QUEDAN_ESCRITURAS if resultado.quedan_escrituras else self.config.intervalo_sync_segundos
                 except SesionRequeridaError as exc:

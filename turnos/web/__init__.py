@@ -18,6 +18,7 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta
 from itertools import zip_longest
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
@@ -175,8 +176,18 @@ def _pagina_actual() -> str:
     return "/"
 
 
-def presentar_estado_sync(estado: EstadoSync) -> dict[str, str]:
-    """Aviso de la barra superior sobre la sincronización con el Calendar (RNF4)."""
+def presentar_estado_sync(estado: EstadoSync) -> dict[str, Any]:
+    """Aviso de la barra superior sobre la sincronización con el Calendar (RNF4).
+
+    ``avisos``: lo que la sincronización no hace hasta que alguien lo resuelva (por ejemplo, LIBRE que se
+    repiten sin migrar). Se muestran arriba de cada página mientras la sincronización está andando.
+    """
+    datos = _estado_de_la_barra(estado)
+    datos["avisos"] = list(estado.avisos) if estado.activa else []
+    return datos
+
+
+def _estado_de_la_barra(estado: EstadoSync) -> dict[str, Any]:
     if estado.error:
         desde = f" (desde las {estado.error_desde:%H:%M})" if estado.error_desde else ""
         textos = {AVISO_SIN_CONEXION: "Sin conexión", AVISO_SESION: "Falta iniciar sesión con Google"}

@@ -507,6 +507,9 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .linea { position: absolute; left: -6px; right: 0; border-top: 1px solid #e7e5ee; }
 .linea.media { left: 0; border-top: 1px dashed #f0eef5; }
 .marca-hora { position: absolute; left: -54px; width: 42px; text-align: right; font-size: 0.72rem; color: var(--texto-suave); transform: translateY(-50%); font-variant-numeric: tabular-nums; }
+/* Avisos de la sincronización (por ejemplo, LIBRE que se repiten sin migrar): arriba de cada página. */
+.avisos-sistema { display: grid; gap: 8px; margin-bottom: 1rem; }
+.aviso-sistema { margin: 0; color: #7a5200; background: #fff8e8; border: 1px solid #f0d9a8; border-radius: 10px; padding: 10px 14px; font-size: 0.92rem; line-height: 1.45; }
 .aviso-dia-cerrado { margin: 10px 14px 0; color: #7a5200; background: #fff8e8; border: 1px solid #f0d9a8; border-radius: 10px; padding: 8px 12px; font-size: 0.92rem; font-weight: 600; }
 .dia-vacio { position: absolute; inset: 40% 0 auto; text-align: center; color: var(--texto-suave); margin: 0; }
 .evento { position: absolute; border-radius: 6px; padding: 3px 8px; font-size: 0.74rem; line-height: 1.25; overflow: hidden; color: #fff; z-index: 2; forced-color-adjust: none; }

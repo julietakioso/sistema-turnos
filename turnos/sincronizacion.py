@@ -223,8 +223,9 @@ class Sincronizador:
             elif self._serie_libre:
                 # Mientras sigan las series, los LIBRE los dan ellas: no se calculan ni se listan.
                 self._r.avisar(
-                    "En el calendario hay LIBRE repetidos (series) sin migrar: hasta correr la migración "
-                    "(python -m turnos.cli_google migrar-libres) el sistema no crea ni borra LIBRE."
+                    "En el Calendar hay LIBRE que se repiten todas las semanas (series) sin migrar: hasta hacer la "
+                    "migración, el sistema no crea ni borra LIBRE. Para hacerla, cerrá el sistema (Ctrl+C) y corré "
+                    "py -m turnos.cli_google migrar-libres (antes de cambiar nada muestra qué va a hacer)."
                 )
             else:
                 self._recalcular_libres()
