@@ -201,6 +201,22 @@ def test_consola_migra_y_crea_los_libre_sueltos(tmp_path, servicio_falso):
     assert servicio_falso.eventos["libre1"]["recurrence"][0].startswith("RRULE:FREQ=WEEKLY;BYDAY=WE;UNTIL=")
 
 
+def test_consola_con_series_sin_color_dice_que_no_migro_nada(tmp_path, servicio_falso):
+    ruta = tmp_path / "config.json"
+    ruta.write_text(json.dumps(CONFIG), encoding="utf-8")
+    agregar_serie(servicio_falso, "sincolor", _proximo_miercoles() - timedelta(weeks=1), 4, titulo="Turno libre",
+                  color=None)
+    cliente = ClienteCalendar(servicio_falso, "cal-prueba", TZ, solo_lectura=False)
+    salida = io.StringIO()
+    codigo = main_google(["migrar-libres", "--config", str(ruta), "--si"], fabrica_cliente=lambda _c, _b: cliente,
+                         salida=salida)
+    texto = salida.getvalue()
+    assert codigo == 0 and "Series LIBRE sin color de ninguna empleada (1): no se tocan." in texto
+    assert "No se migró nada: primero hay que ponerles el color de una empleada a esas series." in texto
+    assert "No hay LIBRE repetidos para migrar" not in texto
+    assert servicio_falso.llamadas_de("patch") == [] and servicio_falso.llamadas_de("delete") == []
+
+
 def test_consola_no_migra_en_modo_solo_lectura(tmp_path, servicio_falso, capsys):
     ruta, fabrica = _preparar_consola(tmp_path, servicio_falso, modo_solo_lectura=True)
     assert main_google(["migrar-libres", "--config", ruta, "--si"], fabrica_cliente=fabrica) == 1

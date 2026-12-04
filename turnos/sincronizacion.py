@@ -40,7 +40,7 @@ from turnos.calendario_google import (
     nuevo_id_evento,
 )
 from turnos.config import ConfigSistema, empleadas_de_ejemplo
-from turnos.local import cierres_del_local, ultimo_inicio_del_dia
+from turnos.local import DIAS_PLURAL, cierres_del_local, ultimo_inicio_del_dia
 from turnos.modelos import BloqueLibre, Bloqueo, Empleada, EstadoTurno, EstadoVerificacion, Intervalo, MotivoVerificacion, Turno
 from turnos.repositorio import (
     ORIGEN_CALENDAR,
@@ -182,6 +182,7 @@ class Sincronizador:
         self._a_normalizar: dict[int, ResultadoInterpretacion] = {}
         self._a_silenciar: list[EventoCalendar] = []
         self._serie_libre = False
+        self._series_sin_migrar: dict[str, tuple[EventoCalendar, ResultadoInterpretacion]] = {}
         try:
             self.repo.sincronizar_empleadas(self.empleadas)
             eventos = [e for e in self.cliente.listar_eventos(ahora, self._hasta) if self._relevante(e)]
@@ -199,7 +200,11 @@ class Sincronizador:
                 vistos.add(ev.id)
                 interp = self._interpretar(ev.titulo, ev.color)
                 if ev.es_de_serie and interp.tipo == TipoEventoCalendar.LIBRE and ev.id not in self._libres:
-                    self._serie_libre = True  # LIBRE repetido sin migrar (RF8): no se toca
+                    # LIBRE repetido sin migrar (RF8): no se toca. La repetición que ya empezó no cuenta: la
+                    # migración corta desde ahora y esa queda como está (RNF9).
+                    if ev.inicio >= self._ahora:
+                        self._series_sin_migrar.setdefault(ev.evento_recurrente_id or ev.id, (ev, interp))
+                        self._serie_libre = True
                     continue
                 self._procesar(ev, interp)
                 if ev.con_avisos and (interp.tipo == TipoEventoCalendar.LIBRE
@@ -222,11 +227,7 @@ class Sincronizador:
                 )
             elif self._serie_libre:
                 # Mientras sigan las series, los LIBRE los dan ellas: no se calculan ni se listan.
-                self._r.avisar(
-                    "En el Calendar hay LIBRE que se repiten todas las semanas (series) sin migrar: hasta hacer la "
-                    "migración, el sistema no crea ni borra LIBRE. Para hacerla, cerrá el sistema (Ctrl+C) y corré "
-                    "py -m turnos.cli_google migrar-libres (antes de cambiar nada muestra qué va a hacer)."
-                )
+                self._r.avisar(self._aviso_de_series())
             else:
                 self._recalcular_libres()
             if not de_ejemplo:
@@ -653,6 +654,32 @@ class Sincronizador:
         for v in self.repo.verificaciones(motivo=MotivoVerificacion.CONFLICTO_BLOQUEO):
             if v.firma and v.firma not in firmas and set(v.turno_ids) & set(por_id):
                 self.repo.cambiar_estado_verificacion(v.id, EstadoVerificacion.RESUELTA)
+
+    def _aviso_de_series(self) -> str:
+        """Qué LIBRE repetidos quedan sin migrar y qué hacer (RF8). Se muestra arriba en la pantalla."""
+        series = sorted(self._series_sin_migrar.values(), key=lambda x: (x[0].inicio.weekday(), x[0].inicio.time()))
+
+        def cual(ev: EventoCalendar) -> str:
+            cuando = "todo el día" if ev.todo_el_dia else f"a las {ev.inicio:%H:%M}"
+            return f"«{ev.titulo}» los {DIAS_PLURAL[ev.inicio.weekday()]} {cuando}"
+
+        nombres = [cual(ev) for ev, _ in series[:3]]
+        if len(series) > 3:
+            nombres.append(f"{len(series) - 3} más")
+        lista = nombres[0] if len(nombres) == 1 else f"{', '.join(nombres[:-1])} y {nombres[-1]}"
+        sin_color = [cual(ev) for ev, interp in series if interp.empleada is None]
+        texto = (f"En el Calendar hay LIBRE que se repiten todas las semanas (series) sin migrar: {lista}. "
+                 "Hasta hacer la migración, el sistema no crea ni borra LIBRE.")
+        if sin_color and len(series) == 1:
+            texto += (" La migración no la toca porque no tiene el color de ninguna empleada: en el Calendar, poné el "
+                      "color de la empleada en todos los eventos de la serie y después")
+        elif sin_color:
+            texto += (f" La migración no toca las que no tienen el color de ninguna empleada ({', '.join(sin_color)}): "
+                      "en el Calendar, poneles el color de la empleada a todos los eventos de cada serie y después")
+        else:
+            texto += " Para hacerla,"
+        return texto + (" cerrá el sistema (Ctrl+C) y corré py -m turnos.cli_google migrar-libres "
+                        "(antes de cambiar nada muestra qué va a hacer).")
 
     # ================================================================ LIBRE (RF8/RF9)
     def _recalcular_libres(self) -> None:

@@ -312,6 +312,32 @@ def test_series_libre_sin_migrar_no_se_tocan(entorno):
     assert entorno.servicio.llamadas_de("insert") == [] and entorno.servicio.llamadas_de("delete") == []
 
 
+def test_el_aviso_de_series_dice_cuales_y_por_que(entorno):
+    entorno.evento("Turno libre", h("15:00"), h("16:30"), LARA, recurringEventId="serie1")
+    entorno.evento("Turno libre", h("18:00"), h("19:30"), None, recurringEventId="serie2")  # sin color
+    [aviso] = entorno.sync().avisos
+    assert "sin migrar: «Turno libre» los miércoles a las 15:00 y «Turno libre» los miércoles a las 18:00." in aviso
+    assert ("La migración no toca las que no tienen el color de ninguna empleada («Turno libre» los miércoles "
+            "a las 18:00)") in aviso
+    assert aviso.endswith("py -m turnos.cli_google migrar-libres (antes de cambiar nada muestra qué va a hacer).")
+
+
+def test_aviso_de_una_sola_serie_sin_color(entorno):
+    entorno.evento("LIBRE", h("15:00"), h("16:30"), None, recurringEventId="serie9")
+    [aviso] = entorno.sync().avisos
+    assert "«LIBRE» los miércoles a las 15:00" in aviso
+    assert "La migración no la toca porque no tiene el color de ninguna empleada" in aviso
+
+
+def test_la_repeticion_que_ya_empezo_no_frena_los_libre(entorno):
+    # Después de migrar queda la repetición de hoy que ya había empezado (lo que pasó no se borra):
+    # no cuenta como serie sin migrar, no hay aviso y el sistema sigue armando los LIBRE.
+    entorno.evento("Turno libre", AHORA - timedelta(minutes=30), AHORA + timedelta(hours=1), LARA,
+                   recurringEventId="serie1")
+    r = entorno.sync()
+    assert r.avisos == [] and r.libres_creados > 0
+
+
 def test_evento_movido_fuera_de_la_ventana_no_se_cancela(entorno):
     turno = entorno.evento("Ana Ruiz - Lara", h("16:30"), h("18:00"), LARA)
     entorno.sync()

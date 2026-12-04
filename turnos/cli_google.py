@@ -520,7 +520,10 @@ def _comando_migrar_libres(
         plan = planificar(cliente, config, datetime.now(config.zona_horaria), meses)
         _imprimir_plan(plan, config, out)
         if not plan.series:
-            print("\nNo hay LIBRE repetidos para migrar.", file=out)
+            if plan.sin_empleada:
+                print("\nNo se migró nada: primero hay que ponerles el color de una empleada a esas series.", file=out)
+            else:
+                print("\nNo hay LIBRE repetidos para migrar.", file=out)
             return 0
         if not sin_confirmar:
             respuesta = confirmar("\n¿Hacer la migración? (s/n): ")
@@ -543,6 +546,8 @@ def _comando_migrar_libres(
             print(f"  {creados} LIBRE creados, sigue...", file=out, flush=True)
         print(f"LIBRE sueltos creados: {creados}. Ya podés abrir el sistema: la sincronización sigue desde acá.",
               file=out)
+        for aviso in pasada.avisos:  # por ejemplo, series sin el color de ninguna empleada que quedaron
+            print(f"AVISO: {aviso}", file=out)
         return 0
     except MigracionDetenida as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

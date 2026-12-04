@@ -173,7 +173,9 @@ class ServicioCalendarFalso:
         return [e for e in self.eventos.values() if e.get("status") != "cancelled"]
 
     def llamadas_de(self, metodo: str) -> list[dict[str, Any]]:
-        return [llamada for llamada in self.llamadas if llamada["metodo"] == metodo]
+        """Llamadas a un método: «events.insert», o solo «insert» para los de eventos."""
+        nombre = metodo if "." in metodo else f"events.{metodo}"
+        return [llamada for llamada in self.llamadas if llamada["metodo"] == nombre]
 
     # Comportamiento de la API
     def _sellar(self, item: dict[str, Any]) -> None:
