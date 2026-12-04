@@ -25,7 +25,8 @@
         <a class="flecha" href="{{ url_for('agenda', fecha=siguiente) }}" data-fecha="{{ siguiente }}" aria-label="Día siguiente">▶</a>
       </div>
       <div class="mini-cal" id="mini-cal" role="dialog" aria-label="Elegir fecha" hidden></div>
-      {% if not es_hoy %}<a class="ir-hoy" href="{{ url_for('agenda', fecha=hoy) }}" data-fecha="{{ hoy }}">Volver a hoy</a>{% endif %}
+      {% if es_hoy %}<a class="ir-hoy" href="{{ url_for('agenda', fecha=en_3_semanas) }}" data-fecha="{{ en_3_semanas }}" title="Ir al {{ en_3_semanas_texto }}">En 3 semanas</a>
+      {% else %}<a class="ir-hoy" href="{{ url_for('agenda', fecha=hoy) }}" data-fecha="{{ hoy }}">Volver a hoy</a>{% endif %}
     </div>
     <div class="grupo clienta">
       <label class="rotulo" for="clienta">Clienta</label>

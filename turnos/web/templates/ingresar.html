@@ -2,6 +2,7 @@
 {% block titulo %}Entrar · Sistema de turnos{% endblock %}
 {% block contenido %}
 <section class="tarjeta ingreso">
+  {% with clase="flor flor-grande" %}{% include "_flor.html" %}{% endwith %}
   <h1>Sistema de turnos</h1>
   <p class="texto-suave">Escribí la contraseña del local para entrar.</p>
   {% if error %}<div class="mensaje error" role="alert">{{ error }}</div>{% endif %}
