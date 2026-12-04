@@ -124,7 +124,7 @@ PESTANAS: tuple[tuple[str, str], ...] = (
     ("nosotras", "Nosotras"),
 )
 PREFIJOS = {region: prefijo_telefono(region) for region, _ in PAISES_TELEFONO}
-COLOR_DESCONOCIDO = "#b4b0bf"
+COLOR_DESCONOCIDO = "#a38a97"
 _COLOR_HEX = re.compile(r"^#[0-9a-fA-F]{3,8}$")
 _DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 NOMBRE_ARCHIVO_CLAVE = ".clave_sesion"
@@ -560,6 +560,8 @@ def crear_app(
             siguiente=(fecha + timedelta(days=1)).isoformat(),
             es_hoy=fecha == hoy,
             hoy=hoy.isoformat(),
+            en_3_semanas=(hoy + timedelta(weeks=3)).isoformat(),
+            en_3_semanas_texto=_fecha_larga(hoy + timedelta(weeks=3), hoy).lower(),
             empleadas=empleadas,
             duraciones=[(d, texto_duracion(d)) for d in DURACIONES],
             bloques=bloques,

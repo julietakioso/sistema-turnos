@@ -354,6 +354,15 @@ def test_libre_fuera_de_horario_desde_el_panel(entorno):
     assert "Nada para revisar." in _texto(navegador.get(_volver()))
 
 
+def test_en_3_semanas_solo_desde_hoy(entorno):
+    hoy = datetime.now(TZ).date()
+    texto = _texto(entorno["navegador"].get("/agenda"))
+    en_3 = (hoy + timedelta(weeks=3)).isoformat()
+    assert f'data-fecha="{en_3}"' in texto and ">En 3 semanas</a>" in texto and "Volver a hoy" not in texto
+    texto = _texto(entorno["navegador"].get(f"/agenda?fecha={en_3}"))
+    assert "Volver a hoy" in texto and "En 3 semanas" not in texto
+
+
 def test_mas_al_lado_de_la_clienta_y_dar_turno_desde_clientas(entorno):
     texto = _texto(entorno["navegador"].get("/agenda"))
     assert 'id="mas-clienta"' in texto and 'aria-label="Agregar una clienta nueva"' in texto
