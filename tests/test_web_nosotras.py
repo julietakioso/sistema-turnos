@@ -365,3 +365,32 @@ def test_feriados_y_dias_sin_trabajar(navegador_google, ruta_config, servicio_fa
     assert respuesta.status_code == 302 and servicio_falso.eventos_activos() == []
     assert cargar_config(ruta_config).dias_cerrados == ()
     assert "Esos días vuelven a tener turnos." in _texto(navegador.get("/nosotras"))
+
+
+def test_quitar_un_cierre_que_ya_empezo_deja_lo_que_paso(navegador_google, ruta_config, servicio_falso):
+    # Vacaciones de hace dos días hasta dentro de tres: se vuelve a trabajar desde hoy, pero los días que
+    # ya pasaron quedan en el Calendar como estaban (lo que pasó no se borra).
+    from dataclasses import replace
+
+    from turnos.config import guardar_config
+    from turnos.modelos import DiaCerrado
+    navegador = navegador_google
+    hoy = datetime.now(TZ).date()
+    desde, hasta = hoy - timedelta(days=2), hoy + timedelta(days=3)
+    evento = servicio_falso.agregar_evento(summary="CERRADO - Vacaciones", start={"date": desde.isoformat()},
+                                           end={"date": (hasta + timedelta(days=1)).isoformat()})
+    cfg = cargar_config(ruta_config)
+    guardar_config(replace(cfg, dias_cerrados=(DiaCerrado(id="vacaciones", desde=desde, hasta=hasta, motivo="Vacaciones",
+                                                          feriado=False, evento_google_id=evento["id"]),)), ruta_config)
+    assert "Quitar desde hoy" in _texto(navegador.get("/nosotras"))
+
+    respuesta = navegador.post("/nosotras/cerrados/vacaciones/quitar", data={"csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302 and servicio_falso.llamadas_de("events.delete") == []
+    acortado = servicio_falso.eventos[evento["id"]]
+    assert acortado["status"] == "confirmed"
+    assert (acortado["start"], acortado["end"]) == ({"date": desde.isoformat()}, {"date": hoy.isoformat()})
+    [d] = cargar_config(ruta_config).dias_cerrados
+    assert (d.desde, d.hasta) == (desde, hoy - timedelta(days=1))
+    texto = _texto(navegador.get("/nosotras"))
+    assert "desde hoy el local vuelve a trabajar (Vacaciones)" in texto and "queda en el Calendar como estaba" in texto
+    assert "Quitar desde hoy" not in texto  # ya no figura: lo que queda es pasado

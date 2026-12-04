@@ -93,7 +93,7 @@ def test_el_plan_no_escribe_y_separa_lo_que_no_se_toca(servicio_falso, cliente, 
     assert s.id == "libre1" and s.empleada.nombre == "Lara"
     assert [o.inicio.day for o in s.libres] == [2, 16, 23] and [o.titulo for o in plan.copias] == ["Ana Ruiz"]
     assert [x.id for x in plan.sin_empleada] == ["libre2"]
-    assert servicio_falso.llamadas_de("insert") == [] and servicio_falso.llamadas_de("patch") == []
+    assert [ll for ll in servicio_falso.llamadas if ll["metodo"] in ("events.insert", "events.patch", "events.delete")] == []
 
 
 def test_migrar_copia_corta_la_serie_y_despues_se_crean_libre_sueltos(servicio_falso, cliente, config, serie, tmp_path):

@@ -319,6 +319,20 @@ def test_bloqueo_de_todo_el_dia_y_turnos_que_quedan_abajo(e):
     assert [v.motivo for v in e.repo.verificaciones()] == [MotivoVerificacion.CONFLICTO_BLOQUEO]
 
 
+def test_lo_que_ya_empezo_no_se_pasa_a_bloqueo(e):
+    # Pasar a bloqueo borra el evento original: si ya empezó, no se hace (lo que pasó no se borra).
+    from turnos.verificacion import NoSePuedeResolver, pasar_a_bloqueo
+    evento = e.evento("tengo médico - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    v = e.pendiente()
+    with pytest.raises(NoSePuedeResolver, match="lo que ya pasó no se borra del Calendar"):
+        pasar_a_bloqueo(e.repo, e.cliente, CONFIG, verificacion_id=v.id, empleada="1", todo_el_dia=False,
+                        fecha=MIE + timedelta(days=7), fecha_hasta=None, desde=time(15), hasta=time(16, 30),
+                        motivo="Tengo médico", ahora=h("15:10"))
+    assert e.servicio.eventos[evento]["status"] == "confirmed" and e.servicio.llamadas_de("events.delete") == []
+    assert e.pendiente().id == v.id  # sigue para revisar: se puede dejar así o ignorar
+
+
 def test_bloqueo_de_todo_el_local_y_datos_para_corregir(e):
     from turnos.verificacion import DatosBloqueoInvalidosError
     e.evento("cerramos temprano - Lara", h("17:00"), h("18:00"))
