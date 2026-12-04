@@ -474,11 +474,24 @@ def _imprimir_plan(plan: PlanMigracion, config: ConfigSistema, out: TextIO) -> N
                 else s.empleada.nombre
             print(f"  - {de_quien}: «{ev.titulo}» {_DIAS_LARGOS[ev.inicio.weekday()]} {ev.inicio:%H:%M}–{ev.fin:%H:%M} · "
                   f"{len(s.libres)} LIBRE futuros · {len(s.sobreescritas)} ya ocupados", file=out)
-    if plan.copias:
-        print(f"\nTurnos sobre esas series que pasan a ser eventos sueltos ({len(plan.copias)}), "
+    turnos = [o for s in plan.series for o in s.sobreescritas]
+    if turnos:
+        print(f"\nTurnos sobre esas series que pasan a ser eventos sueltos ({len(turnos)}), "
               "con el mismo título, color y horario:", file=out)
-        for o in plan.copias:
+        for o in turnos:
             print(f"  - {describir(o.titulo, o.inicio, o.fin)}", file=out)
+    extras = [(s, o) for s in plan.series for o in s.fuera_de_horario]
+    if extras:
+        print(f"\nLIBRE fuera del horario de la empleada que pasan a ser eventos sueltos ({len(extras)}): "
+              "no se borran y quedan en Verificación para confirmar si está libre.", file=out)
+        for s, o in extras:
+            print(f"  - {s.empleada.nombre}: {describir(o.titulo, o.inicio, o.fin)}", file=out)
+    for s in plan.series:
+        if s.fuera_de_horario_lejos:
+            ev = s.serie.evento
+            print(f"\nOjo: «{ev.titulo}» de {s.empleada.nombre} los {_DIAS_LARGOS[ev.inicio.weekday()]} cae fuera de su "
+                  f"horario y se repite más allá de las próximas {config.semanas_libre_adelante} semanas. Si trabaja "
+                  "ese día todas las semanas, agregalo a su horario en Nosotras.", file=out)
     if plan.sin_empleada:
         print(f"\nSeries LIBRE sin color de ninguna empleada ({len(plan.sin_empleada)}): no se tocan. "
               "Si son de una empleada, poneles su color en el Calendar (a todos los eventos de la serie) o asigná "

@@ -359,6 +359,63 @@ def test_la_repeticion_que_ya_empezo_no_frena_los_libre(entorno):
     assert r.avisos == [] and r.libres_creados > 0
 
 
+# --- «Turno libre» puesto a mano fuera de horario («ese día voy a estar») ---------------------
+JUE = MIE + timedelta(days=1)  # Lara y Nati no trabajan los jueves
+
+
+def _jueves(entorno) -> list[tuple[str, str, str]]:
+    return sorted((e["summary"], e["start"]["dateTime"][11:16], e["end"]["dateTime"][11:16])
+                  for e in entorno.servicio.eventos_activos() if e["start"]["dateTime"].startswith("2026-12-03"))
+
+
+def _cambios_de(entorno, evento_id: str, desde: int = 0) -> list[str]:
+    return [c["metodo"] for c in entorno.servicio.llamadas[desde:]
+            if c["metodo"] in ("events.patch", "events.delete") and c["parametros"].get("eventId") == evento_id]
+
+
+def test_libre_fuera_de_horario_se_respeta_y_va_a_verificacion(entorno):
+    extra = entorno.evento("Turno libre", h("10:00", JUE), h("13:00", JUE), LARA)
+    r = entorno.sync()
+    assert _jueves(entorno) == [("Turno libre", "10:00", "13:00")] and _cambios_de(entorno, extra) == []
+    assert extra in entorno.repo.libres_con_evento()
+    [v] = entorno.pendientes(MotivoVerificacion.LIBRE_FUERA_DE_HORARIO)
+    assert v.firma == f"libre_extra|{extra}" and v.titulo_original == "Turno libre"
+    assert "LIBRE fuera de su horario: Turno libre (jue 3/12 10:00–13:00) (Lara)" in r.para_verificar
+    otra = entorno.sync(AHORA + timedelta(seconds=15))
+    assert otra.verificaciones_nuevas == 0 and otra.escrituras == 0
+    assert len(entorno.pendientes(MotivoVerificacion.LIBRE_FUERA_DE_HORARIO)) == 1
+
+
+def test_libre_fuera_de_horario_en_parte_no_lleva_libre_encima(entorno):
+    # Nati entra a las 14:00: el «Turno libre» de 12:00 a 15:00 avisa que viene antes.
+    entorno.evento("Turno libre", h("12:00"), h("15:00"), NATI)
+    entorno.sync()
+    nati = [(ini, fin) for titulo, ini, fin, color in entorno.activos() if color == NATI]
+    assert ("12:00", "15:00") in nati
+    assert all(ini >= "15:00" for ini, fin in nati if (ini, fin) != ("12:00", "15:00"))  # nada encima
+
+
+def test_un_turno_dentro_del_libre_fuera_de_horario_deja_el_resto(entorno):
+    entorno.evento("Turno libre", h("10:00", JUE), h("13:00", JUE), LARA)
+    entorno.sync()
+    entorno.evento("Ana Ruiz - Lara", h("11:00", JUE), h("11:30", JUE), LARA)  # lo ocupan en el medio
+    entorno.sync(AHORA + timedelta(seconds=15))
+    assert _jueves(entorno) == [("Ana Ruiz - Lara", "11:00", "11:30"), ("LIBRE", "11:30", "13:00"),
+                                ("Turno libre", "10:00", "11:00")]
+    # El pedazo que armó el sistema no se pregunta: sigue habiendo un solo pendiente, el del original.
+    assert len(entorno.pendientes(MotivoVerificacion.LIBRE_FUERA_DE_HORARIO)) == 1
+    assert entorno.sync(AHORA + timedelta(seconds=30)).escrituras == 0  # queda quieto
+
+
+def test_si_ocupan_el_libre_fuera_de_horario_el_pendiente_se_cierra(entorno):
+    extra = entorno.evento("Turno libre", h("10:00", JUE), h("11:30", JUE), LARA)
+    entorno.sync()
+    entorno.editar(extra, summary="Ana Ruiz - Lara")  # lo ocupan desde el celular
+    entorno.sync(AHORA + timedelta(seconds=15))
+    assert entorno.pendientes(MotivoVerificacion.LIBRE_FUERA_DE_HORARIO) == []
+    assert [t.titulo for t in entorno.repo.turnos_entre(h("00:00", JUE), h("23:59", JUE))] == ["Ana Ruiz - Lara"]
+
+
 def test_evento_movido_fuera_de_la_ventana_no_se_cancela(entorno):
     turno = entorno.evento("Ana Ruiz - Lara", h("16:30"), h("18:00"), LARA)
     entorno.sync()

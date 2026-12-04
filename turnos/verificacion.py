@@ -22,7 +22,7 @@ from turnos.calendario_google import ClienteCalendar, EventoCambiadoError, Event
 from turnos.clientas import ClientaNoEncontradaError, guardar_clienta, limpiar_nombre, obtener_clienta
 from turnos.modelos import Clienta, ConfigSistema, EstadoTurno, EstadoVerificacion, MotivoVerificacion
 from turnos.proceso_sync import pedir_sincronizacion
-from turnos.repositorio import Repositorio, TurnoGuardado, VerificacionGuardada
+from turnos.repositorio import LibreGuardado, Repositorio, TurnoGuardado, VerificacionGuardada
 from turnos.telefonos import buscar_duplicado_telefono, separar_telefono_para_formulario
 from turnos.titulos import (
     formatear_titulo_estandar,
@@ -240,6 +240,64 @@ def dejar_asi(repo: Repositorio, *, verificacion_id: int, ahora: datetime) -> Tu
         if p.motivo in MOTIVOS_DE_CLIENTA:
             repo.cambiar_estado_verificacion(p.id, EstadoVerificacion.RESUELTA)
     repo.commit()
+    return g
+
+
+# ==================================================================== LIBRE fuera de horario
+def libre_del_pendiente(repo: Repositorio, v: VerificacionGuardada) -> LibreGuardado | None:
+    """El LIBRE puesto a mano fuera de horario al que se refiere el pendiente (None si ya no está)."""
+    if v.motivo != MotivoVerificacion.LIBRE_FUERA_DE_HORARIO or not (v.firma or "").startswith("libre_extra|"):
+        return None
+    return repo.libres_con_evento().get(v.firma.split("|", 1)[1])
+
+
+def _pendiente_de_libre(repo: Repositorio, verificacion_id: int) -> VerificacionGuardada:
+    v = next((x for x in repo.verificaciones() if x.id == verificacion_id), None)
+    if v is None:
+        raise NoSePuedeResolver("Ese pendiente ya se resolvió.")
+    if v.motivo != MotivoVerificacion.LIBRE_FUERA_DE_HORARIO:
+        raise NoSePuedeResolver("Ese pendiente no es de un LIBRE.")
+    return v
+
+
+def confirmar_libre(repo: Repositorio, *, verificacion_id: int) -> LibreGuardado | None:
+    """«Sí, está libre»: ese día u horario la empleada sí va a estar. El LIBRE queda como está."""
+    v = _pendiente_de_libre(repo, verificacion_id)
+    g = libre_del_pendiente(repo, v)
+    repo.cambiar_estado_verificacion(v.id, EstadoVerificacion.RESUELTA)
+    repo.commit()
+    return g
+
+
+def borrar_libre(repo: Repositorio, cliente: ClienteCalendar | None, *, verificacion_id: int,
+                 ahora: datetime) -> LibreGuardado | None:
+    """«Borrar»: no va a estar. Se borra el LIBRE del Calendar (si todavía no empezó: lo que pasó no se borra)."""
+    v = _pendiente_de_libre(repo, verificacion_id)
+    g = libre_del_pendiente(repo, v)
+    if g is not None:
+        if g.bloque.inicio < ahora:
+            raise NoSePuedeResolver(f"«{g.titulo}» ya empezó, y lo que ya pasó no se borra del Calendar: "
+                                    "usá «Sí, está libre» para dejarlo.")
+        if cliente is None:
+            raise NoSePuedeResolver("No hay conexión con Google Calendar configurada.")
+        with _Google("el LIBRE no se borró"):
+            try:
+                actual = cliente.obtener_evento(g.bloque.evento_google_id or "")
+            except EventoNoEncontradoError:
+                actual = None
+            if actual is not None and actual.estado != "cancelled":
+                if (actual.titulo, actual.inicio, actual.fin) != (g.titulo, g.bloque.inicio, g.bloque.fin):
+                    raise NoSePuedeResolver("Ese LIBRE cambió en el Calendar hace un momento: esperá unos segundos "
+                                            "a que se actualice y probá de nuevo.")
+                try:
+                    cliente.borrar_evento(actual.id, etag_esperado=actual.etag)
+                except EventoCambiadoError as exc:
+                    raise NoSePuedeResolver("Ese LIBRE cambió en el Calendar hace un momento: esperá unos segundos "
+                                            "a que se actualice y probá de nuevo.") from exc
+        repo.borrar_libre(g.bloque.id)
+    repo.cambiar_estado_verificacion(v.id, EstadoVerificacion.RESUELTA)
+    repo.commit()
+    pedir_sincronizacion(repo, ahora)  # si hace falta, la sincronización acomoda los LIBRE de ese día
     return g
 
 

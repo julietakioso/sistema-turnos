@@ -33,6 +33,7 @@ class MotivoVerificacion(str, Enum):
     CONFLICTO_BLOQUEO = "conflicto_bloqueo"
     EMPLEADA_DE_BAJA = "empleada_de_baja"  # Turno futuro de una empleada que se borró en Nosotras
     TURNOS_SUPERPUESTOS = "turnos_superpuestos"  # Cargados a mano en el Calendar (RF10/RF16)
+    LIBRE_FUERA_DE_HORARIO = "libre_fuera_de_horario"  # «Turno libre» a mano un día u hora en que no trabaja
 
 
 @dataclass(frozen=True)

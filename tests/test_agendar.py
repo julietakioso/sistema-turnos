@@ -23,7 +23,7 @@ from turnos.base_datos import conectar
 from turnos.calendario_google import ClienteCalendar
 from turnos.clientas import guardar_clienta
 from turnos.config import cargar_config_desde_dict
-from turnos.modelos import Bloqueo, MotivoVerificacion, Turno
+from turnos.modelos import BloqueLibre, Bloqueo, MotivoVerificacion, Turno
 from turnos.proceso_sync import CLAVE_PEDIDO
 from turnos.repositorio import ORIGEN_CALENDAR, ORIGEN_SISTEMA, PROP_CLIENTA, PROP_ORIGEN, Repositorio
 from turnos.sincronizacion import Sincronizador
@@ -120,6 +120,24 @@ def test_fuera_de_su_horario_avisa_sin_ser_sobreturno(entorno, inicio, dur, empl
 def test_dia_que_no_atiende(entorno):
     with pytest.raises(AvisosAlAgendar) as exc:
         _agendar(entorno, h("16:00", date(2026, 12, 3)), dur=60)
+    assert exc.value.avisos == ["Lara no trabaja los jueves."]
+
+
+def test_libre_puesto_a_mano_fuera_de_horario_en_la_agenda(entorno):
+    # Lara no trabaja los jueves, pero puso un «Turno libre» de 10 a 12: se ve y se agenda ahí sin aviso.
+    jue = date(2026, 12, 3)
+    repo = entorno["repo"]
+    repo.insertar_libre(BloqueLibre(1, h("10:00", jue), h("12:00", jue), evento_google_id="extra1"), "Turno libre", "4")
+    repo.crear_verificacion(MotivoVerificacion.LIBRE_FUERA_DE_HORARIO, AHORA, titulo_original="Turno libre",
+                            firma="libre_extra|extra1")
+    repo.commit()
+    dia = armar_dia(repo, entorno["config"], jue, AHORA)
+    [libre] = [b for b in dia.bloques if b.empleada_id == 1]
+    assert (libre.tipo, libre.titulo, libre.inicio, libre.fin, libre.alerta) == \
+        ("libre", "Turno libre", h("10:00", jue), h("12:00", jue), True)  # marcado: está para revisar
+    assert _agendar(entorno, h("10:30", jue), dur=60).turno.inicio == h("10:30", jue)  # sin «no trabaja»
+    with pytest.raises(AvisosAlAgendar) as exc:
+        _agendar(entorno, h("12:30", jue), dur=60)  # fuera del «Turno libre»: avisa como siempre
     assert exc.value.avisos == ["Lara no trabaja los jueves."]
 
 

@@ -107,9 +107,12 @@ from turnos.verificacion import (
     NoSePuedeResolver,
     agregar_clienta,
     bloqueo_del_pendiente,
+    borrar_libre,
     clienta_del_pendiente,
+    confirmar_libre,
     dejar_asi,
     ignorar_turno,
+    libre_del_pendiente,
     pasar_a_bloqueo,
     vincular_clienta,
 )
@@ -507,6 +510,16 @@ def crear_app(
                 turno = repo.obtener_turno(v.turno_ids[0]).turno if v.turno_ids else None
             except KeyError:
                 turno = None
+            libre = libre_del_pendiente(repo, v)  # «Turno libre» puesto a mano fuera de horario
+            if libre is not None:
+                pendientes.append({
+                    "id": v.id, "clave": v.motivo.value, "clienta": None, "bloqueo": None, "libre": True,
+                    "motivo": MOTIVOS_TEXTO.get(v.motivo, v.motivo.value), "titulo": libre.titulo or "LIBRE",
+                    "cuando": _cuando(libre.bloque.inicio, libre.bloque.fin),
+                    "empleada": nombres.get(libre.bloque.empleada_id, ""),
+                    "fecha": libre.bloque.inicio.date().isoformat(), "turno_id": None, "orden": libre.bloque.inicio,
+                })
+                continue
             pendientes.append({
                 "id": v.id,
                 "clave": v.motivo.value,
@@ -789,6 +802,30 @@ def crear_app(
             return redirect(volver_a_la_agenda())
         flash(f"Listo: «{g.titulo}» ({_cuando(g.turno.inicio, g.turno.fin)}) quedó ignorado: ya no ocupa el horario.",
               "verif-exito")
+        return redirect(volver_a_la_agenda())
+
+    @app.post("/verificacion/<int:verificacion_id>/libre-si")
+    def verificacion_libre_si(verificacion_id: int):  # noqa: ANN202
+        """«Sí, está libre»: el «Turno libre» puesto a mano fuera de horario queda."""
+        try:
+            g = confirmar_libre(repositorio(), verificacion_id=verificacion_id)
+        except NoSePuedeResolver as exc:
+            flash(str(exc), "verif-error")
+            return redirect(volver_a_la_agenda())
+        cuando = f" ({_cuando(g.bloque.inicio, g.bloque.fin)})" if g else ""
+        flash(f"Listo: el LIBRE{cuando} queda, y se puede agendar ahí.", "verif-exito")
+        return redirect(volver_a_la_agenda())
+
+    @app.post("/verificacion/<int:verificacion_id>/libre-borrar")
+    def verificacion_libre_borrar(verificacion_id: int):  # noqa: ANN202
+        """«Borrar»: ese día u horario la empleada no va a estar."""
+        try:
+            g = borrar_libre(repositorio(), cliente_google(), verificacion_id=verificacion_id, ahora=ahora())
+        except NoSePuedeResolver as exc:
+            flash(str(exc), "verif-error")
+            return redirect(volver_a_la_agenda())
+        cuando = f" ({_cuando(g.bloque.inicio, g.bloque.fin)})" if g else ""
+        flash(f"Listo: se borró el LIBRE{cuando} del Calendar.", "verif-exito")
         return redirect(volver_a_la_agenda())
 
     @app.post("/clientas/rapida")

@@ -31,6 +31,8 @@ ORIGEN_SISTEMA = "sistema"  # agendado o confirmado desde el sistema
 PROP_ORIGEN = "origen"
 PROP_CLIENTA = "clienta_id"
 PROP_GRUPO = "grupo_id"
+# LIBRE armado por el sistema (no «origen»: si alguien lo ocupa escribiendo un nombre, el turno es de a mano).
+PROP_LIBRE = "libre_del_sistema"
 
 
 def a_texto(momento: datetime) -> str:

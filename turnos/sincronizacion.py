@@ -31,7 +31,13 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from itertools import combinations
 
-from turnos.agenda import calcular_bloques_libre_dia, detectar_turnos_afectados_por_bloqueo, diff_bloques_libre
+from turnos.agenda import (
+    calcular_bloques_libre_dia,
+    detectar_turnos_afectados_por_bloqueo,
+    diff_bloques_libre,
+    restar_intervalos,
+    verificar_fuera_de_franja,
+)
 from turnos.calendario_google import (
     ClienteCalendar,
     EventoCalendar,
@@ -47,6 +53,7 @@ from turnos.repositorio import (
     ORIGEN_SISTEMA,
     PROP_CLIENTA,
     PROP_GRUPO,
+    PROP_LIBRE,
     PROP_ORIGEN,
     BloqueoGuardado,
     LibreGuardado,
@@ -89,6 +96,7 @@ MOTIVOS_TEXTO = {
     MotivoVerificacion.CONFLICTO_BLOQUEO: "turno bajo un bloqueo",
     MotivoVerificacion.EMPLEADA_DE_BAJA: "empleada dada de baja",
     MotivoVerificacion.TURNOS_SUPERPUESTOS: "turnos superpuestos",
+    MotivoVerificacion.LIBRE_FUERA_DE_HORARIO: "LIBRE fuera de su horario",
 }
 
 _DIAS = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
@@ -192,6 +200,7 @@ class Sincronizador:
         self._series_sin_migrar: dict[str, tuple[EventoCalendar, ResultadoInterpretacion]] = {}
         # LIBRE sin el color de ninguna empleada (sueltos o de una serie): no se tocan ni frenan a los demás.
         self._libres_sin_color: dict[str, list[EventoCalendar]] = defaultdict(list)
+        self._libres_del_sistema: set[str] = set()  # LIBRE que creó el sistema (los demás se pusieron a mano)
         try:
             self.repo.sincronizar_empleadas(self.empleadas)
             eventos = [e for e in self.cliente.listar_eventos(ahora, self._hasta) if self._relevante(e)]
@@ -207,6 +216,8 @@ class Sincronizador:
             vistos: set[str] = set()
             for ev in sorted(eventos, key=lambda e: (e.inicio, e.id)):
                 vistos.add(ev.id)
+                if ev.propiedades.get(PROP_LIBRE):
+                    self._libres_del_sistema.add(ev.id)
                 interp = self._interpretar(ev.titulo, ev.color)
                 if ev.es_de_serie and interp.tipo == TipoEventoCalendar.LIBRE and ev.id not in self._libres:
                     # LIBRE repetido sin migrar (RF8): no se toca. La repetición que ya empezó no cuenta: la
@@ -716,20 +727,30 @@ class Sincronizador:
         for g in self.repo.libres_entre(inicio_ventana, self._hasta):
             libres[(g.bloque.empleada_id, g.bloque.inicio.date())].append(g)
 
+        extras_vigentes: set[str] = set()
         fecha = desde
         while self._medianoche(fecha) < self._hasta:
             ini, fin = self._limites_dia(fecha)
             turnos_dia = [t for t in turnos if t.inicio < fin and t.fin > ini]
+            reales_dia = [b for b in bloqueos if b.inicio < fin and b.fin > ini]
             # Fuera del horario del local, los feriados y los días que no abre: no hay LIBRE.
-            bloqueos_dia = [b for b in bloqueos if b.inicio < fin and b.fin > ini] + \
-                cierres_del_local(self.config, fecha, self.tz)
+            bloqueos_dia = reales_dia + cierres_del_local(self.config, fecha, self.tz)
             ultimo = ultimo_inicio_del_dia(self.config, fecha)
             for emp in self.empleadas:
-                esperados = calcular_bloques_libre_dia(emp, fecha, turnos_dia, bloqueos_dia, self.tz,
-                                                       ahora=self._ahora,
+                guardados = libres[(emp.id, fecha)]
+                # Un LIBRE fuera de su horario lo puso alguien a mano («ese día voy a estar»): no se borra ni se
+                # le ponen LIBRE encima; si un turno lo pisa, queda el resto. Va a Verificación (RF9/RF16).
+                extras = [g for g in guardados if verificar_fuera_de_franja(emp, g.bloque.inicio, g.bloque.fin, self.tz)]
+                for g in extras:
+                    self._acomodar_libre_extra(g, emp, turnos_dia, reales_dia, puede)
+                    if g.bloque.evento_google_id and g.bloque.inicio >= self._ahora:
+                        extras_vigentes.add(g.bloque.evento_google_id)
+                ocupados_por_extras = [Bloqueo(g.bloque.inicio, g.bloque.fin, empleada_id=emp.id) for g in extras]
+                esperados = calcular_bloques_libre_dia(emp, fecha, turnos_dia, bloqueos_dia + ocupados_por_extras,
+                                                       self.tz, ahora=self._ahora,
                                                        fecha_implementacion=self.config.fecha_implementacion,
                                                        ultimo_inicio=ultimo)
-                guardados = libres[(emp.id, fecha)]
+                guardados = [g for g in guardados if g not in extras]
                 por_id = {g.bloque.id: g for g in guardados}
                 diff = diff_bloques_libre([g.bloque for g in guardados], esperados, self._ahora)
                 for b in diff.borrar:
@@ -741,12 +762,79 @@ class Sincronizador:
                     if g.titulo != TITULO_LIBRE or not self._mismo_color(g.color, emp.color_id):
                         self._corregir_libre(g, emp.color_id, puede)
             fecha += timedelta(days=1)
+        self._revisar_libres_extra(extras_vigentes)
         # LIBRE de empleadas que se dieron de baja en Nosotras: ya no corresponden.
         for (empleada_id, _fecha), guardados in libres.items():
             if empleada_id not in self._por_id:
                 for g in guardados:
                     if g.bloque.inicio >= self._ahora:
                         self._borrar_libre(g, puede)
+
+    def _acomodar_libre_extra(self, g: LibreGuardado, emp: Empleada, turnos_dia: list[Turno],
+                              bloqueos_dia: list[Bloqueo], puede: bool) -> None:
+        """Un LIBRE fuera de horario que un turno o un bloqueo pisan: queda lo que sobra (o se borra si no sobra)."""
+        if g.bloque.inicio < self._ahora:
+            return  # lo que ya empezó no se toca (RNF9)
+        libre = Intervalo(g.bloque.inicio, g.bloque.fin)
+        ocupados = [Intervalo(t.inicio, t.fin) for t in turnos_dia if t.afecta_a_empleada(emp.id)]
+        ocupados += [Intervalo(b.inicio, b.fin) for b in bloqueos_dia if b.empleada_id in (None, emp.id)]
+        restos = [r for r in restar_intervalos(libre, ocupados) if (r.fin - r.inicio) >= timedelta(minutes=15)]
+        if restos == [libre]:
+            return
+        if not restos:
+            self._borrar_libre(g, puede)
+            return
+        self._mover_libre(g, restos[0], puede)
+        for resto in restos[1:]:
+            self._crear_libre(emp.id, resto, puede)
+
+    def _mover_libre(self, g: LibreGuardado, intervalo: Intervalo, puede: bool) -> None:
+        detalle = f"{describir(g.titulo, g.bloque.inicio, g.bloque.fin)} → {intervalo.inicio:%H:%M}–{intervalo.fin:%H:%M}"
+        if not puede:
+            self._r.pendiente("Achicar LIBRE", detalle)
+            return
+        if self._limite_alcanzado():
+            return
+        try:
+            actual = self.cliente.obtener_evento(g.bloque.evento_google_id)
+        except EventoNoEncontradoError:
+            return
+        if not es_titulo_libre(actual.titulo, self.empleadas) or (actual.inicio, actual.fin) != (g.bloque.inicio, g.bloque.fin):
+            return  # alguien lo cambió recién: lo toma la pasada siguiente (RF12)
+        try:
+            nuevo = self.cliente.actualizar_evento(actual.id, inicio=intervalo.inicio, fin=intervalo.fin,
+                                                   etag_esperado=actual.etag)
+        except EventoCambiadoError:
+            return
+        self._escrituras += 1
+        self.repo.actualizar_libre(g.bloque.id, empleada_id=g.bloque.empleada_id, inicio=nuevo.inicio, fin=nuevo.fin,
+                                   titulo=nuevo.titulo, color=nuevo.color)
+        self._commit()
+        self._r.libres_corregidos += 1
+
+    def _revisar_libres_extra(self, vigentes: set[str]) -> None:
+        """Pendiente «¿está libre?» para cada LIBRE puesto a mano fuera de horario; se cierran los que ya no están."""
+        libres = self.repo.libres_con_evento()
+        firmas: set[str] = set()
+        for evento_id in sorted(vigentes):
+            g = libres.get(evento_id)
+            if g is None or evento_id in self._libres_del_sistema:
+                continue
+            firma = f"libre_extra|{evento_id}"
+            firmas.add(firma)
+            if self.repo.existe_firma(firma):
+                continue
+            self.repo.crear_verificacion(MotivoVerificacion.LIBRE_FUERA_DE_HORARIO, self._ahora, titulo_original=g.titulo,
+                                         firma=firma)
+            self._r.verificaciones_nuevas += 1
+            emp = self._por_id.get(g.bloque.empleada_id)
+            self._r.para_verificar.append(f"{MOTIVOS_TEXTO[MotivoVerificacion.LIBRE_FUERA_DE_HORARIO]}: "
+                                          f"{describir(g.titulo, g.bloque.inicio, g.bloque.fin)}"
+                                          f"{f' ({emp.nombre})' if emp else ''}")
+        for v in self.repo.verificaciones(motivo=MotivoVerificacion.LIBRE_FUERA_DE_HORARIO):
+            if v.firma not in firmas:
+                self.repo.cambiar_estado_verificacion(v.id, EstadoVerificacion.RESUELTA)  # ya no está o se ocupó
+        self._commit()
 
     def _borrar_libre(self, g: LibreGuardado, puede: bool) -> None:
         detalle = describir(g.titulo, g.bloque.inicio, g.bloque.fin)
@@ -783,7 +871,8 @@ class Sincronizador:
         if self._limite_alcanzado():
             return
         ev = self.cliente.crear_evento(TITULO_LIBRE, intervalo.inicio, intervalo.fin, color_id=emp.color_id,
-                                       evento_id=nuevo_id_evento())
+                                       evento_id=nuevo_id_evento(), propiedades={PROP_LIBRE: "1"})
+        self._libres_del_sistema.add(ev.id)
         self._escrituras += 1
         self._aprender_color(emp.color_id, ev.color)
         g = self.repo.insertar_libre(BloqueLibre(empleada_id, ev.inicio, ev.fin, evento_google_id=ev.id),
