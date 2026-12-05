@@ -52,6 +52,17 @@ from turnos.clientas import (
 )
 from turnos.config import ConfigError, cargar_config, empleadas_de_ejemplo, guardar_config
 from turnos.editar import TurnoEditado, TurnoParaEditar, editar_turno, turno_para_editar
+from turnos.importar import (
+    SEMANAS_ATRAS,
+    ArchivoDeContactosError,
+    Busqueda,
+    Candidata,
+    Fila,
+    ImportacionInvalidaError,
+    buscar_en_calendar,
+    guardar_importacion,
+    leer_contactos,
+)
 from turnos.empleadas import (
     BLOQUES,
     DIAS,
@@ -134,6 +145,12 @@ COLOR_DESCONOCIDO = "#a38a97"
 _COLOR_HEX = re.compile(r"^#[0-9a-fA-F]{3,8}$")
 _DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 NOMBRE_ARCHIVO_CLAVE = ".clave_sesion"
+# Hasta cuántas semanas desde hoy hay LIBRE en el Calendar (config.semanas_libre_adelante, de 1 a 12).
+OPCIONES_ADELANTE: tuple[tuple[int, str], ...] = tuple(
+    # Los LIBRE van de hoy a hoy + n semanas: 5 semanas cubren un mes entero y 9, dos meses (8 no llegan).
+    (n, {1: "1 semana", 5: "5 semanas (1 mes)", 9: "9 semanas (2 meses)"}.get(n, f"{n} semanas"))
+    for n in range(1, 13)
+)
 # Lo elegido en el formulario de la Agenda: se conserva al cambiar de día (y al volver de un pendiente).
 CLAVES_SELECCION = ("clienta_id", "clienta_nombre", "servicio", "modo", "empleada", "dur", "inicio", "manual",
                     "a", "da", "b", "db", "inicio_a")
@@ -1010,6 +1027,100 @@ def crear_app(
         return jsonify({"id": nueva.id, "nombre": nueva.nombre_completo,
                         "telefono": formatear_telefono_visual(nueva.telefono) if nueva.telefono else ""})
 
+    # ================================================================ importar clientas del Calendar (Etapa 5)
+    def _dia_corto(d: date | None) -> str:
+        return f"{_DIAS_SEMANA[d.weekday()]} {d.day}/{d.month}" if d else ""
+
+    def _fila_importar(c: Candidata) -> dict:
+        partes = [f"{c.turnos} turno{'s' if c.turnos != 1 else ''}"]
+        if c.ultimo:
+            partes.append(f"vino el {_dia_corto(c.ultimo)}")
+        if c.proximo:
+            partes.append(f"viene el {_dia_corto(c.proximo)}")
+        if c.origen:
+            partes.append("teléfono del turno" if c.origen == "turno" else "teléfono de la lista de contactos")
+        return {"nombre": c.nombre, "apellido": c.apellido, "telefono": c.telefono, "elegida": c.elegida,
+                "clienta_id": c.clienta_id or "", "nota": c.nota, "info": ", ".join(partes), "ejemplo": c.ejemplo}
+
+    def _resumen_importar(b: Busqueda) -> str:
+        nuevas = sum(1 for c in b.candidatas if not c.clienta_id)
+        completar = len(b.candidatas) - nuevas
+        texto = (f"Leí {b.turnos_leidos} turno{'s' if b.turnos_leidos != 1 else ''} del {_dia_corto(b.desde)} al "
+                 f"{_dia_corto(b.hasta)}: {nuevas} clienta{'s' if nuevas != 1 else ''} que no {'están' if nuevas != 1 else 'está'} "
+                 "en la lista")
+        if completar:
+            texto += f" y {completar} que ya {'están' if completar != 1 else 'está'} pero sin teléfono"
+        if b.ya_estaban:
+            texto += ". Otra ya estaba en la lista." if b.ya_estaban == 1 else f". Otras {b.ya_estaban} ya estaban en la lista."
+        else:
+            texto += "."
+        if b.contactos:
+            texto += f" La lista de contactos tiene {b.contactos}."
+        return texto
+
+    def _mostrar_importar(**datos):  # noqa: ANN202
+        cfg = config_vigente()
+        datos.setdefault("errores", {})
+        return render_template("clientas_importar.html", pestana_activa="clientas", semanas=SEMANAS_ATRAS,
+                               semanas_adelante=cfg.semanas_libre_adelante, **datos)
+
+    @app.route("/clientas/importar", methods=["GET", "POST"])
+    def importar_clientas():  # noqa: ANN202
+        """Paso 1: elegir desde cuándo y, si hay, la lista de contactos. Paso 2: revisar lo encontrado."""
+        if request.method == "GET":
+            return _mostrar_importar(paso="buscar")
+        semanas = request.form.get("semanas", type=int)
+        futuras = request.form.get("futuras") == "1"
+        if semanas is None or not 1 <= semanas <= 26:
+            return _mostrar_importar(paso="buscar", error="Elegí de 1 a 26 semanas para atrás."), 422
+        contactos = []
+        archivo = request.files.get("contactos")
+        if archivo is not None and archivo.filename:
+            try:
+                contactos = leer_contactos(archivo.filename, archivo.read())
+            except ArchivoDeContactosError as exc:
+                return _mostrar_importar(paso="buscar", error=str(exc)), 422
+        try:
+            cliente = cliente_google()
+            if cliente is None:
+                raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
+            with _Google("no se pudieron leer los turnos"):
+                busqueda = buscar_en_calendar(repositorio(), cliente, config_vigente(), ahora=ahora(),
+                                              semanas_atras=semanas, futuras=futuras, contactos=contactos)
+        except NoSePuedeAgendar as exc:
+            return _mostrar_importar(paso="buscar", error=str(exc)), 503
+        return _mostrar_importar(paso="revisar", resumen=_resumen_importar(busqueda),
+                                 filas=[_fila_importar(c) for c in busqueda.candidatas])
+
+    @app.post("/clientas/importar/guardar")
+    def importar_clientas_guardar():  # noqa: ANN202
+        f = request.form
+        filas, elegidas = [], {}
+        for i in range(min(f.get("total", type=int) or 0, 3000)):
+            fila = {k: f.get(f"f{i}-{k}", "") for k in ("nombre", "apellido", "telefono", "clienta_id", "nota", "info",
+                                                         "ejemplo")}
+            fila["elegida"] = f.get(f"f{i}-elegida") == "1"
+            filas.append(fila)
+            if fila["elegida"]:
+                cid = str(fila["clienta_id"])
+                elegidas[i] = Fila(fila["nombre"], fila["apellido"], fila["telefono"], int(cid) if cid.isdigit() else None)
+        resumen = f.get("resumen", "")
+        if not elegidas:
+            return _mostrar_importar(paso="revisar", resumen=resumen, filas=filas,
+                                     error="No elegiste ninguna clienta."), 422
+        try:
+            nuevas, telefonos = guardar_importacion(conexion(), elegidas)
+        except ImportacionInvalidaError as exc:
+            return _mostrar_importar(paso="revisar", resumen=resumen, filas=filas, errores=exc.errores,
+                                     error="Hay filas para corregir (en rojo). Todavía no se agregó ninguna."), 422
+        pedir_sincronizacion(repositorio(), ahora())  # sus turnos quedan a su nombre y se cierran los pendientes
+        texto = f"Listo: se agregaron {nuevas} clienta{'s' if nuevas != 1 else ''}"
+        if telefonos:
+            texto += f" y se completó el teléfono de {telefonos}"
+        flash(texto + ". Sus próximos turnos quedan a su nombre en la próxima pasada de la sincronización"
+              " (si el título trae algo más, como «manos», se confirma en Verificación).", "exito")
+        return redirect(url_for("lista_clientas"))
+
     # ================================================================ Nosotras (RF7)
     def repositorio() -> Repositorio:
         return Repositorio(conexion(), config.zona_horaria)
@@ -1083,7 +1194,8 @@ def crear_app(
                                de_ejemplo=empleadas_de_ejemplo(cfg.empleadas),
                                horario=filas, horario_sin_cargar=sin_cargar, errores_horario=errores or {},
                                dias_cerrados=cerrados, hoy=hoy.isoformat(),
-                               cerrado_escrito=cerrado_escrito or {}, errores_cerrado=errores_cerrado or {})
+                               cerrado_escrito=cerrado_escrito or {}, errores_cerrado=errores_cerrado or {},
+                               semanas_adelante=cfg.semanas_libre_adelante, opciones_adelante=OPCIONES_ADELANTE)
 
     @app.get("/nosotras")
     def lista_empleadas():  # noqa: ANN202
@@ -1110,6 +1222,20 @@ def crear_app(
         flash(texto, "exito")
         avisar_y_sincronizar(cfg)  # los LIBRE se acomodan al horario nuevo
         return redirect(url_for("lista_empleadas", _anchor="horario-local"))
+
+    @app.post("/nosotras/libres-adelante")
+    def guardar_libres_adelante():  # noqa: ANN202
+        """Hasta cuántas semanas desde hoy hay LIBRE en el Calendar (para agendar desde el celular)."""
+        semanas = request.form.get("semanas", type=int)
+        if semanas not in dict(OPCIONES_ADELANTE):
+            flash("Elegí hasta cuándo.", "error")
+            return redirect(url_for("lista_empleadas", _anchor="libres-adelante"))
+        cfg = replace(cargar_config(ruta_config), semanas_libre_adelante=semanas)
+        guardar_config(cfg, ruta_config)
+        flash(f"Listo: los LIBRE van a estar en el Calendar desde hoy hasta dentro de {dict(OPCIONES_ADELANTE)[semanas]}. "
+              "La sincronización los va creando de a poco.", "exito")
+        avisar_y_sincronizar(cfg)
+        return redirect(url_for("lista_empleadas", _anchor="libres-adelante"))
 
     @app.post("/nosotras/cerrados")
     def agregar_dia_cerrado():  # noqa: ANN202

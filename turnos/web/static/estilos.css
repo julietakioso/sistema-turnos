@@ -646,3 +646,36 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
   .panel-verif { position: static; max-height: none; }
   .linea-tiempo { margin-left: 52px; }
 }
+
+/* Nosotras: hasta cuándo hay LIBRE en el Calendar */
+.fila-adelante { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.fila-adelante select { font: inherit; padding: 0.5rem 0.6rem; border: 1px solid var(--borde); border-radius: 10px; background: var(--superficie); min-height: 42px; }
+
+/* Clientas: importar del Calendar */
+.importar { display: grid; gap: 12px; }
+.form-importar { display: grid; gap: 12px; }
+.form-importar .fila-semanas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.form-importar .fila-semanas input { width: 4.5rem; font: inherit; padding: 0.45rem 0.6rem; border: 1px solid var(--borde); border-radius: 10px; }
+.form-importar .check { display: flex; align-items: center; gap: 8px; }
+.form-importar .check input { width: 18px; height: 18px; accent-color: var(--acento); }
+.form-importar .archivo { display: grid; gap: 4px; }
+.form-importar .boton { justify-self: start; }
+.elegir-todas { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.elegir-todas input, .fila-importar input.elegir { width: 18px; height: 18px; accent-color: var(--acento); }
+.filas-importar { display: grid; gap: 8px; }
+.fila-importar { display: grid; grid-template-columns: 22px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr); gap: 4px 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--borde); border-radius: 12px; background: var(--superficie); }
+.fila-importar input:not([type="checkbox"]) { font: inherit; width: 100%; padding: 0.4rem 0.55rem; border: 1px solid var(--borde); border-radius: 8px; min-height: 38px; }
+.fila-importar .ya { grid-column: span 2; font-weight: 600; }
+.fila-importar .ya small { display: block; font-weight: 400; color: var(--texto-suave); }
+.fila-importar .info, .fila-importar .nota, .fila-importar .error-campo { grid-column: 2 / -1; font-size: 0.82rem; margin: 0; }
+.fila-importar .info { color: var(--texto-suave); overflow-wrap: anywhere; }
+.fila-importar .nota { color: var(--aviso); }
+.fila-importar.con-error { border-color: var(--error); background: var(--error-suave); }
+.fila-importar:has(input.elegir:not(:checked)) { opacity: 0.7; }
+.pie-importar { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 600px) {
+  .fila-importar { grid-template-columns: 22px minmax(0, 1fr) minmax(0, 1fr); }
+  .fila-importar input[type="tel"] { grid-column: 2 / -1; }
+  .fila-importar .ya { grid-column: 2 / -1; }
+}
+.acciones-encabezado { display: flex; flex-wrap: wrap; gap: 8px; }

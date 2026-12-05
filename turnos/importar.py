@@ -1,0 +1,436 @@
+"""Importar clientas desde los turnos del Calendar, para la migración (RF18, Etapa 5).
+
+Se leen los turnos de las últimas semanas (por defecto 3) y, si se pide, los que ya están agendados para
+adelante. De cada título sale la clienta (nombre y apellido, sin la observación pegada) y, si lo trae, el
+teléfono. Si hay una lista de contactos (.vcf exportada del celular o .csv de Google Contactos), completa
+el teléfono de las que no lo tienen en el título; de la lista solo se usan las clientas que aparecen en
+los turnos. Todo se muestra para revisar antes de agregar: nada se guarda solo, y el archivo de contactos
+no se guarda.
+
+El Calendar solo se lee: no se cambia nada, tampoco de lo que ya pasó (RNF9). Los turnos que ya pasaron no
+van a Verificación (RF18).
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import quopri
+import re
+import sqlite3
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta
+from difflib import SequenceMatcher
+
+from turnos.calendario_google import ClienteCalendar
+from turnos.clientas import ClientaNoEncontradaError, guardar_clienta, limpiar_nombre, listar_clientas, obtener_clienta
+from turnos.modelos import Clienta, ConfigSistema, EstadoTurno
+from turnos.repositorio import Repositorio
+from turnos.telefonos import (
+    TelefonoInvalidoError,
+    buscar_duplicado_telefono,
+    formatear_telefono_visual,
+    normalizar_telefono,
+)
+from turnos.titulos import (
+    TipoEventoCalendar,
+    interpretar_evento_calendar,
+    normalizar_texto_busqueda,
+    separar_nombre_apellido,
+    separar_numero,
+    separar_observacion,
+)
+
+SEMANAS_ATRAS = 3
+# Nombres tan parecidos que pueden ser la misma escrita distinto en el celular («Jorgelina Kioso» y «Jorgelina
+# Kiosso», «Pau Ríos» y «Paula Ríos»). «Ana Ruiz» y «Ana Ríos» no llegan.
+PARECIDO = 0.85
+
+
+def _se_parecen(a: str, b: str) -> bool:
+    m = SequenceMatcher(None, a, b)
+    return m.real_quick_ratio() >= PARECIDO and m.quick_ratio() >= PARECIDO and m.ratio() >= PARECIDO
+
+
+# ==================================================================== lista de contactos
+class ArchivoDeContactosError(ValueError):
+    """El archivo de contactos no se pudo leer."""
+
+
+@dataclass(frozen=True)
+class Contacto:
+    nombre: str  # como está en la lista
+    telefonos: tuple[str, ...]  # normalizados (5491122334455), solo los que se pudieron leer
+
+
+def leer_contactos(nombre_archivo: str, contenido: bytes, pais: str = "AR") -> list[Contacto]:
+    """Lee una lista de contactos: .vcf (exportada del celular o de Google) o .csv (Google Contactos u otra)."""
+    if not contenido:
+        raise ArchivoDeContactosError("El archivo de contactos está vacío.")
+    nombre = (nombre_archivo or "").lower()
+    if nombre.endswith((".xlsx", ".xls", ".ods")):
+        raise ArchivoDeContactosError("Si la lista está en Excel, guardala como CSV (Archivo → Guardar como → CSV) "
+                                      "y subí ese archivo.")
+    texto = _decodificar(contenido)
+    if nombre.endswith((".vcf", ".vcard")) or "BEGIN:VCARD" in texto[:5000].upper():
+        contactos = _leer_vcf(texto, pais)
+    elif nombre.endswith((".csv", ".txt")):
+        contactos = _leer_csv(texto, pais)
+    else:
+        raise ArchivoDeContactosError("Subí la lista como .vcf (la que se exporta del celular) o .csv "
+                                      "(la de Google Contactos).")
+    if not contactos:
+        raise ArchivoDeContactosError("No encontré contactos con nombre en ese archivo.")
+    return contactos
+
+
+def _decodificar(contenido: bytes) -> str:
+    if contenido.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return contenido.decode("utf-16")
+    try:
+        return contenido.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return contenido.decode("cp1252", errors="replace")
+
+
+def _telefonos(valores: list[str], pais: str) -> tuple[str, ...]:
+    """Los teléfonos que se pueden leer, sin repetir y en el orden en que vienen."""
+    leidos: list[str] = []
+    for valor in valores:
+        for parte in re.split(r":::|[,;/]", valor or ""):
+            parte = re.sub(r"^tel:", "", parte.strip(), flags=re.IGNORECASE)  # vCard 4: «tel:+54-9-11-…»
+            try:
+                numero = normalizar_telefono(parte, pais) if parte else None
+            except TelefonoInvalidoError:
+                numero = None
+            if numero and numero not in leidos:
+                leidos.append(numero)
+    return tuple(leidos)
+
+
+def _leer_vcf(texto: str, pais: str) -> list[Contacto]:
+    lineas: list[str] = []
+    for cruda in texto.splitlines():
+        if cruda[:1] in (" ", "\t") and lineas:
+            lineas[-1] += cruda[1:]  # línea doblada (RFC 6350)
+        elif lineas and lineas[-1].endswith("=") and "QUOTED-PRINTABLE" in lineas[-1].split(":", 1)[0].upper():
+            lineas[-1] = lineas[-1][:-1] + cruda  # salto suave de quoted-printable (vCard 2.1, Android)
+        else:
+            lineas.append(cruda)
+    contactos: list[Contacto] = []
+    fn = n = ""
+    tels: list[str] = []
+    for linea in lineas:
+        if ":" not in linea:
+            continue
+        cabeza, valor = linea.split(":", 1)
+        partes = cabeza.split(";")
+        propiedad = partes[0].split(".")[-1].upper()  # «item1.TEL» → TEL
+        parametros = [p.upper() for p in partes[1:]]
+        if propiedad == "BEGIN":
+            fn, n, tels = "", "", []
+        elif propiedad == "END":
+            nombre = fn or " ".join(x for x in _partes_n(n) if x)
+            if " ".join(nombre.split()):
+                contactos.append(Contacto(" ".join(nombre.split()), _telefonos(tels, pais)))
+        elif propiedad in ("FN", "N", "TEL"):
+            if any("QUOTED-PRINTABLE" in p for p in parametros):
+                charset = next((p.split("=", 1)[1] for p in parametros if p.startswith("CHARSET=")), "UTF-8")
+                valor = quopri.decodestring(valor.encode("latin-1", errors="ignore")).decode(charset.lower(), errors="replace")
+            valor = valor.replace("\\,", ",").replace("\\;", ";").replace("\\n", " ").replace("\\\\", "\\")
+            if propiedad == "FN":
+                fn = valor
+            elif propiedad == "N":
+                n = valor
+            else:
+                tels.append(valor)
+    return contactos
+
+
+def _partes_n(valor: str) -> list[str]:
+    """N:Apellido;Nombre;Otros;Prefijo;Sufijo → [Nombre, Otros, Apellido]."""
+    campos = (valor.split(";") + [""] * 5)[:5]
+    return [campos[1].strip(), campos[2].strip(), campos[0].strip()]
+
+
+_PALABRAS_TELEFONO = ("phone", "telefono", "celular", "movil", "mobile", "whatsapp", "tel")
+_NO_ES_EL_NUMERO = ("type", "label", "tipo", "etiqueta")
+
+
+def _leer_csv(texto: str, pais: str) -> list[Contacto]:
+    muestra = texto[:4000]
+    try:
+        dialecto = csv.Sniffer().sniff(muestra, delimiters=",;\t")
+    except csv.Error:
+        dialecto = csv.excel
+    filas = list(csv.reader(io.StringIO(texto), dialecto))
+    if len(filas) < 2:
+        return []
+    cabecera = [normalizar_texto_busqueda(c) for c in filas[0]]
+
+    def columna(*opciones: str) -> int | None:
+        return next((i for i, c in enumerate(cabecera) if c in opciones), None)
+
+    completo = columna("name", "nombre completo", "display name", "full name", "contacto")
+    primero = columna("first name", "given name", "nombre", "nombres")
+    medio = columna("middle name", "additional name", "segundo nombre")
+    apellido = columna("last name", "family name", "apellido", "apellidos")
+    if completo is None and primero is not None and apellido is None and cabecera[primero] == "nombre":
+        completo, primero = primero, None  # «Nombre» solo: es el nombre completo
+    telefonos = [i for i, c in enumerate(cabecera)
+                 if any(p in c.split() or p in c for p in _PALABRAS_TELEFONO) and not any(x in c for x in _NO_ES_EL_NUMERO)]
+    if (completo is None and primero is None) or not telefonos:
+        raise ArchivoDeContactosError("No encontré las columnas del nombre y del teléfono en el CSV.")
+    contactos: list[Contacto] = []
+    for fila in filas[1:]:
+        def valor(i: int | None) -> str:
+            return fila[i].strip() if i is not None and i < len(fila) else ""
+        nombre = valor(completo) or " ".join(x for x in (valor(primero), valor(medio), valor(apellido)) if x)
+        if " ".join(nombre.split()):
+            contactos.append(Contacto(" ".join(nombre.split()), _telefonos([valor(i) for i in telefonos], pais)))
+    return contactos
+
+
+def _telefono_en_contactos(nombre: str, contactos: list[Contacto]) -> tuple[str | None, str]:
+    """El teléfono de la clienta en la lista de contactos: (teléfono, nota para revisar)."""
+    clave = normalizar_texto_busqueda(nombre)
+    if not clave or not contactos:
+        return None, ""
+    iguales = [c for c in contactos if normalizar_texto_busqueda(c.nombre) == clave and c.telefonos]
+    parecido = not iguales
+    if parecido:  # «Ana Ruiz uñas» o «Ana Ruiz (clienta)» en la lista
+        iguales = [c for c in contactos if c.telefonos
+                   and re.sub(r"[^\w ]", " ", normalizar_texto_busqueda(c.nombre)).split()[:len(clave.split())] == clave.split()]
+    numeros = {c.telefonos[0] for c in iguales}
+    if len(numeros) > 1:
+        return None, f"Hay {len(numeros)} contactos con ese nombre y distinto teléfono: completalo vos."
+    if not numeros:
+        return None, ""
+    return numeros.pop(), (f"El teléfono es del contacto «{iguales[0].nombre}»: revisá que sea ella." if parecido else "")
+
+
+# ==================================================================== buscar en el Calendar
+@dataclass
+class Candidata:
+    """Una clienta encontrada en los turnos, para revisar antes de agregarla (o de completarle el teléfono)."""
+
+    nombre: str
+    apellido: str
+    telefono: str = ""  # como va en el formulario (+54 9 11 2233-4455, o como se escribió si no se pudo leer)
+    origen: str = ""  # de dónde salió el teléfono: «turno» o «contactos»
+    nota: str = ""
+    turnos: int = 0
+    ejemplo: str = ""  # el título de un turno suyo, para reconocerla
+    ultimo: date | None = None  # el último que ya pasó
+    proximo: date | None = None  # el próximo agendado
+    elegida: bool = True
+    clienta_id: int | None = None  # ya está en la lista: solo se le guarda el teléfono
+
+
+@dataclass
+class Busqueda:
+    candidatas: list[Candidata]
+    ya_estaban: int  # clientas de la lista que aparecen en los turnos y no necesitan nada
+    turnos_leidos: int
+    desde: date
+    hasta: date
+    contactos: int = 0
+
+
+@dataclass
+class _Grupo:
+    nombres: Counter = field(default_factory=Counter)  # cómo está escrito el nombre
+    telefonos: list[tuple[datetime, str]] = field(default_factory=list)
+    sueltos: list[str] = field(default_factory=list)  # números que no se pudieron leer como teléfono
+    fechas: list[datetime] = field(default_factory=list)
+    titulos: list[tuple[datetime, str]] = field(default_factory=list)
+    clienta: Clienta | None = None
+
+
+def buscar_en_calendar(repo: Repositorio, cliente: ClienteCalendar, config: ConfigSistema, *, ahora: datetime,
+                       semanas_atras: int = SEMANAS_ATRAS, futuras: bool = True,
+                       contactos: list[Contacto] | None = None) -> Busqueda:
+    """Las clientas de los turnos de las últimas ``semanas_atras`` semanas (y, con ``futuras``, de los ya
+    agendados hasta donde llegan los LIBRE). Solo lee el Calendar."""
+    tz = config.zona_horaria
+    hoy = ahora.astimezone(tz).date()
+    desde = datetime.combine(hoy - timedelta(weeks=semanas_atras), time(0), tzinfo=tz)
+    hasta = datetime.combine(hoy + timedelta(weeks=config.semanas_libre_adelante, days=1), time(0), tzinfo=tz) \
+        if futuras else ahora
+    clientas = repo.clientas()
+    ignorados = {g.turno.evento_google_id for g in repo.turnos_con_evento().values()
+                 if g.turno.estado == EstadoTurno.IGNORADO}
+    grupos: dict[str, _Grupo] = defaultdict(_Grupo)
+    leidos = 0
+    for ev in cliente.listar_eventos(desde, hasta):
+        if ev.estado == "cancelled" or ev.todo_el_dia or ev.tipo_evento != "default" or ev.id in ignorados:
+            continue
+        interp = interpretar_evento_calendar(ev.titulo or "", ev.color, config.empleadas, clientas)
+        if interp.tipo != TipoEventoCalendar.TURNO or not interp.nombre_clienta_detectado:
+            continue
+        leidos += 1
+        nombre, suelto = interp.nombre_clienta_detectado, ""
+        if not interp.telefono_extraido:
+            nombre, suelto = separar_numero(nombre)
+        clienta = interp.clienta_exacta
+        if clienta is None and not interp.servicio:
+            nombre, _, _ = separar_observacion(nombre)  # «Jorgelina Lopez manos»: sin la observación
+            iguales = [c for c in clientas if normalizar_texto_busqueda(c.nombre_completo) == normalizar_texto_busqueda(nombre)]
+            clienta = iguales[0] if len(iguales) == 1 else None
+        clave = f"id:{clienta.id}" if clienta else normalizar_texto_busqueda(nombre)
+        if not clave or len(nombre) > 60:
+            continue
+        g = grupos[clave]
+        g.clienta = clienta
+        g.nombres[nombre] += 1
+        g.fechas.append(ev.inicio)
+        g.titulos.append((ev.inicio, ev.titulo or ""))
+        if interp.telefono_extraido:
+            g.telefonos.append((ev.inicio, interp.telefono_extraido))
+        elif suelto:
+            g.sueltos.append(suelto)
+
+    candidatas: list[Candidata] = []
+    ya_estaban = 0
+    usados: dict[str, str] = {}  # teléfono → a quién se le propuso
+    contactos = contactos or []
+    for g in sorted(grupos.values(), key=lambda x: normalizar_texto_busqueda(_como_se_escribe(x))):
+        pasados = [f for f in g.fechas if f < ahora]
+        futuros = [f for f in g.fechas if f >= ahora]
+        c = Candidata(nombre="", apellido="", turnos=len(g.fechas), ejemplo=max(g.titulos)[1],
+                      ultimo=max(pasados).date() if pasados else None, proximo=min(futuros).date() if futuros else None)
+        telefono, nota = _telefono(g, contactos)
+        if g.clienta is not None:  # ya está: solo si le falta el teléfono y se encontró uno
+            if g.clienta.telefono or not telefono:
+                ya_estaban += 1
+                continue
+            c.clienta_id, c.nombre, c.apellido = g.clienta.id, g.clienta.nombre, g.clienta.apellido
+        else:
+            nombre, apellido, dudoso = separar_nombre_apellido(limpiar_nombre(_como_se_escribe(g)))
+            c.nombre, c.apellido = nombre, apellido
+            if not apellido:
+                c.elegida, nota = False, "Falta el apellido: escribilo para agregarla."
+            elif (parecida := _parecida(f"{nombre} {apellido}", clientas)) is not None:
+                c.elegida, nota = False, f"Se parece a {parecida.nombre_completo}, que ya está en la lista: si es ella, dejala sin tildar."
+            elif dudoso:  # 3 palabras o más: «María José Pérez» puede ser María José / Pérez
+                nota = nota or "Revisá qué va en nombre y qué en apellido."
+        if telefono:
+            duena = buscar_duplicado_telefono(telefono[0], clientas, excluir_clienta_id=c.clienta_id)
+            if duena is not None:
+                c.elegida, nota = False, f"Ese teléfono ya es de {duena.nombre_completo}: puede ser ella."
+            elif telefono[0] in usados:
+                c.elegida, nota = False, f"Mismo teléfono que {usados[telefono[0]]}."
+            else:
+                usados[telefono[0]] = f"{c.nombre} {c.apellido}".strip()
+            c.telefono, c.origen = formatear_telefono_visual(telefono[0]) or "", telefono[1]
+        elif g.sueltos and g.clienta is None:  # al guardar no se podría leer: queda sin tildar para corregirlo
+            c.telefono, c.origen, c.elegida = g.sueltos[-1], "turno", False
+            nota = nota or "Revisá el teléfono: así no se puede leer (¿le falta la característica?)."
+        c.nota = nota
+        candidatas.append(c)
+    _marcar_parecidas(candidatas)
+    return Busqueda(candidatas, ya_estaban, leidos, desde.date(), (hasta - timedelta(days=1)).date() if futuras else hoy,
+                    len(contactos))
+
+
+def _parecida(nombre: str, clientas: list[Clienta]) -> Clienta | None:
+    clave = normalizar_texto_busqueda(nombre)
+    return next((x for x in clientas if _se_parecen(clave, normalizar_texto_busqueda(x.nombre_completo))), None)
+
+
+def _marcar_parecidas(candidatas: list[Candidata]) -> None:
+    """Dos nuevas con nombres casi iguales: queda tildada una (la que tiene teléfono o, si no, la de más
+    turnos) y la otra, sin tildar para confirmar."""
+    nuevas = [c for c in candidatas if c.clienta_id is None and c.apellido]
+    claves = {id(c): normalizar_texto_busqueda(f"{c.nombre} {c.apellido}") for c in nuevas}
+    for i, a in enumerate(nuevas):
+        for b in nuevas[i + 1:]:
+            if not _se_parecen(claves[id(a)], claves[id(b)]):
+                continue
+            queda, duda = (a, b) if (bool(a.telefono), a.turnos) >= (bool(b.telefono), b.turnos) else (b, a)
+            if duda.elegida:
+                duda.elegida = False
+                duda.nota = (f"Se parece a {queda.nombre} {queda.apellido}, también de esta lista: si son la misma, "
+                             "dejá tildada una sola.")
+
+
+def _como_se_escribe(g: _Grupo) -> str:
+    """El nombre como más se escribió, prefiriendo el que tiene mayúsculas («Ana Ruiz» antes que «ana ruiz»)."""
+    return max(g.nombres.items(), key=lambda x: (x[1], x[0] != x[0].lower()))[0]
+
+
+def _telefono(g: _Grupo, contactos: list[Contacto]) -> tuple[tuple[str, str] | None, str]:
+    """(teléfono, de dónde salió) y una nota. Primero el del turno más reciente; si no, la lista de contactos."""
+    if g.telefonos:
+        distintos = {t for _, t in g.telefonos}
+        ultimo = max(g.telefonos)[1]
+        nota = "En los turnos hay teléfonos distintos: quedó el del más reciente." if len(distintos) > 1 else ""
+        return (ultimo, "turno"), nota
+    nombre = g.clienta.nombre_completo if g.clienta else _como_se_escribe(g)
+    numero, nota = _telefono_en_contactos(nombre, contactos)
+    return ((numero, "contactos") if numero else None), nota
+
+
+# ==================================================================== agregar las elegidas
+@dataclass(frozen=True)
+class Fila:
+    nombre: str
+    apellido: str
+    telefono: str
+    clienta_id: int | None = None
+
+
+class ImportacionInvalidaError(ValueError):
+    """Hay filas para corregir: ``errores`` va del número de fila al mensaje. No se agregó nada."""
+
+    def __init__(self, errores: dict[int, str]) -> None:
+        super().__init__(" ".join(errores.values()))
+        self.errores = errores
+
+
+def guardar_importacion(conexion: sqlite3.Connection, filas: dict[int, Fila], pais: str = "AR") -> tuple[int, int]:
+    """Agrega las clientas nuevas y completa el teléfono de las que ya estaban. Devuelve (nuevas, teléfonos).
+
+    Primero revisa todas: si alguna tiene algo para corregir, no agrega ninguna (ImportacionInvalidaError).
+    """
+    existentes = listar_clientas(conexion)
+    errores: dict[int, str] = {}
+    vistos: dict[str, int] = {}
+    for i, f in sorted(filas.items()):
+        if f.clienta_id is None and (not limpiar_nombre(f.nombre) or not limpiar_nombre(f.apellido)):
+            errores[i] = "Falta el nombre o el apellido."
+            continue
+        try:
+            telefono = normalizar_telefono(f.telefono, pais)
+        except TelefonoInvalidoError:
+            errores[i] = "El teléfono no se puede leer: revisá que tenga la característica (por ejemplo 11 2233-4455)."
+            continue
+        if f.clienta_id is not None and not telefono:
+            errores[i] = "Falta el teléfono."
+            continue
+        if telefono:
+            duena = buscar_duplicado_telefono(telefono, existentes, excluir_clienta_id=f.clienta_id)
+            if duena is not None:
+                errores[i] = f"Ese teléfono ya es de {duena.nombre_completo}."
+                continue
+            if telefono in vistos:
+                errores[i] = f"Ese teléfono está repetido (fila {vistos[telefono] + 1})."
+                continue
+            vistos[telefono] = i
+    if errores:
+        raise ImportacionInvalidaError(errores)
+    nuevas = telefonos = 0
+    for i, f in sorted(filas.items()):
+        if f.clienta_id is None:
+            guardar_clienta(conexion, nombre=f.nombre, apellido=f.apellido, telefono=f.telefono, pais=pais)
+            nuevas += 1
+        else:
+            try:
+                clienta = obtener_clienta(conexion, f.clienta_id)
+            except ClientaNoEncontradaError:
+                continue
+            guardar_clienta(conexion, nombre=clienta.nombre, apellido=clienta.apellido, telefono=f.telefono,
+                            pais=pais, clienta_id=clienta.id)
+            telefonos += 1
+    return nuevas, telefonos

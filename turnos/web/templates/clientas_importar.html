@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block titulo %}Importar clientas · Sistema de turnos{% endblock %}
+{% block contenido %}
+<a href="{{ url_for('lista_clientas') }}" class="volver">‹ Volver a Clientas</a>
+<h1>Importar clientas del Calendar</h1>
+
+{% if paso == 'buscar' %}
+<div class="tarjeta importar">
+  <p class="texto-suave">Busca en los turnos del Calendar a las clientas que no están en la lista, con el teléfono si el título lo trae. Antes de agregarlas te las muestra para revisar. El Calendar no se cambia.</p>
+  {% if error %}<p class="error-campo" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" enctype="multipart/form-data" class="form-importar">
+    <input type="hidden" name="csrf" value="{{ token_csrf }}">
+    <label class="fila-semanas">Turnos de las últimas
+      <input type="number" name="semanas" min="1" max="26" value="{{ semanas }}" inputmode="numeric" aria-label="Semanas para atrás">
+      semanas</label>
+    <label class="check"><input type="checkbox" name="futuras" value="1" checked> y los que ya están agendados, hasta dentro de {{ semanas_adelante }} semanas</label>
+    <label class="archivo">Lista de contactos <span class="opcional">(opcional: .vcf del celular o .csv de Google Contactos)</span>
+      <input type="file" name="contactos" accept=".vcf,.vcard,.csv,.txt"></label>
+    <p class="ayuda">Sirve para completar el teléfono de las que no lo tienen en el turno. De la lista solo se usan las clientas que aparecen en los turnos, y el archivo no se guarda.</p>
+    <button type="submit" class="boton">Buscar clientas</button>
+  </form>
+</div>
+
+{% else %}
+<form method="post" action="{{ url_for('importar_clientas_guardar') }}" class="tarjeta importar revision" id="form-importar">
+  <input type="hidden" name="csrf" value="{{ token_csrf }}">
+  <input type="hidden" name="total" value="{{ filas|length }}">
+  <input type="hidden" name="resumen" value="{{ resumen }}">
+  <p>{{ resumen }}</p>
+  {% if error %}<p class="error-campo" role="alert">{{ error }}</p>{% endif %}
+  {% if filas %}
+  <p class="ayuda">Revisá nombre, apellido y teléfono, y destildá lo que no es una clienta (por ejemplo «tengo médico»). Las que tienen algo para resolver quedaron sin tildar.</p>
+  <label class="elegir-todas"><input type="checkbox" id="elegir-todas"> Elegir todas</label>
+  <div class="filas-importar">
+    {% for f in filas %}{% set i = loop.index0 %}{% set err = errores.get(i) %}
+    <div class="fila-importar{% if err %} con-error{% endif %}{% if f.clienta_id %} ya-esta{% endif %}">
+      <input type="checkbox" class="elegir" name="f{{ i }}-elegida" value="1"{% if f.elegida %} checked{% endif %} aria-label="Agregar a {{ f.nombre }} {{ f.apellido }}">
+      <input type="hidden" name="f{{ i }}-clienta_id" value="{{ f.clienta_id }}">
+      {% for k in ("nota", "info", "ejemplo") %}<input type="hidden" name="f{{ i }}-{{ k }}" value="{{ f[k] }}">{% endfor %}
+      {% if f.clienta_id %}
+      <span class="ya">{{ f.nombre }} {{ f.apellido }} <small>ya está en la lista: guardarle el teléfono</small></span>
+      <input type="hidden" name="f{{ i }}-nombre" value="{{ f.nombre }}"><input type="hidden" name="f{{ i }}-apellido" value="{{ f.apellido }}">
+      {% else %}
+      <input name="f{{ i }}-nombre" value="{{ f.nombre }}" placeholder="Nombre" aria-label="Nombre" autocomplete="off">
+      <input name="f{{ i }}-apellido" value="{{ f.apellido }}" placeholder="Apellido" aria-label="Apellido" autocomplete="off">
+      {% endif %}
+      <input name="f{{ i }}-telefono" value="{{ f.telefono }}" placeholder="Sin teléfono" type="tel" inputmode="tel" aria-label="Teléfono" autocomplete="off">
+      <span class="info">{{ f.info }}{% if f.ejemplo %} · «{{ f.ejemplo }}»{% endif %}</span>
+      {% if f.nota %}<span class="nota">{{ f.nota }}</span>{% endif %}
+      {% if err %}<span class="error-campo">{{ err }}</span>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <div class="pie-importar">
+    <button type="submit" class="boton" id="boton-importar">Agregar las elegidas</button>
+    <a class="boton-secundario" href="{{ url_for('importar_clientas') }}">Buscar de nuevo</a>
+  </div>
+  {% else %}
+  <p class="vacio">No encontré clientas nuevas en esos turnos.</p>
+  <a class="boton-secundario" href="{{ url_for('importar_clientas') }}">Buscar de nuevo</a>
+  {% endif %}
+</form>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='importar.js') }}"></script>{% endblock %}

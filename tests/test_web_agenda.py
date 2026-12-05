@@ -574,3 +574,61 @@ def test_turnos_encimados_en_el_panel(entorno):
     assert respuesta.status_code == 302
     assert entorno["repo"].verificaciones(motivo=MotivoVerificacion.TURNOS_SUPERPUESTOS) == []
     assert "los turnos quedan como están" in _texto(entorno["navegador"].get(respuesta.headers["Location"]))
+
+
+# --- Importar clientas del Calendar y LIBRE para adelante ------------------------------------
+
+
+def test_importar_clientas_del_calendar(entorno):
+    import io
+    from turnos.proceso_sync import CLAVE_PEDIDO
+    navegador = entorno["navegador"]
+    assert 'href="/clientas/importar"' in _texto(navegador.get("/clientas"))
+    texto = _texto(navegador.get("/clientas/importar"))
+    assert "Importar clientas del Calendar" in texto and "Buscar clientas" in texto and 'value="3"' in texto
+    hace_una_semana = datetime.now(TZ).date() - timedelta(days=7)
+    inicio = datetime.combine(hace_una_semana, datetime.min.time(), tzinfo=TZ).replace(hour=12)
+    for titulo, desde in (("Bea Sosa - Lara", inicio), ("Cami Díaz - Lara", inicio + timedelta(days=9))):
+        entorno["servicio"].agregar_evento(summary=titulo, colorId="4", start={"dateTime": desde.isoformat()},
+                                           end={"dateTime": (desde + timedelta(hours=1)).isoformat()})
+    vcf = b"BEGIN:VCARD\nVERSION:3.0\nFN:Bea Sosa\nTEL:11 5566 7788\nEND:VCARD\n"
+    respuesta = navegador.post("/clientas/importar", data={
+        "semanas": "3", "futuras": "1", "contactos": (io.BytesIO(vcf), "contactos.vcf"), "csrf": _csrf(navegador)},
+        content_type="multipart/form-data")
+    texto = _texto(respuesta)
+    assert respuesta.status_code == 200 and "2 clientas que no están en la lista" in texto
+    assert 'name="f0-nombre" value="Bea"' in texto and 'value="+54 9 11 5566-7788"' in texto
+    assert "teléfono de la lista de contactos" in texto and "Agregar las elegidas" in texto
+
+    filas = {"total": "2", "f0-elegida": "1", "f0-nombre": "Bea", "f0-apellido": "Sosa", "f0-telefono": "+54 9 11 5566-7788",
+             "f1-elegida": "1", "f1-nombre": "Cami", "f1-apellido": "Díaz", "f1-telefono": "15 4445",
+             "csrf": _csrf(navegador)}
+    respuesta = navegador.post("/clientas/importar/guardar", data=filas)
+    assert respuesta.status_code == 422 and "característica" in _texto(respuesta)
+    assert len(entorno["repo"].clientas()) == 1  # no se agregó ninguna
+    filas["f1-telefono"] = ""
+    respuesta = navegador.post("/clientas/importar/guardar", data=filas)
+    assert respuesta.status_code == 302 and respuesta.headers["Location"] == "/clientas"
+    assert {c.nombre_completo for c in entorno["repo"].clientas()} == {"Ana Ruiz", "Bea Sosa", "Cami Díaz"}
+    assert entorno["repo"].leer_estado(CLAVE_PEDIDO)  # la sincronización vincula sus turnos enseguida
+    assert "se agregaron 2 clientas" in _texto(navegador.get("/clientas"))
+
+
+def test_un_archivo_de_contactos_que_no_sirve_se_explica(entorno):
+    import io
+    respuesta = entorno["navegador"].post("/clientas/importar", data={
+        "semanas": "3", "contactos": (io.BytesIO(b"PK"), "lista.xlsx"), "csrf": _csrf(entorno["navegador"])},
+        content_type="multipart/form-data")
+    assert respuesta.status_code == 422 and "guardala como CSV" in _texto(respuesta)
+
+
+def test_libres_hasta_dentro_de_dos_meses(entorno):
+    navegador = entorno["navegador"]
+    texto = _texto(navegador.get("/nosotras"))
+    assert "LIBRE en el Calendar" in texto and '<option value="9">9 semanas (2 meses)</option>' in texto
+    respuesta = navegador.post("/nosotras/libres-adelante", data={"semanas": "9", "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302 and cargar_config(entorno["ruta"]).semanas_libre_adelante == 9
+    texto = _texto(navegador.get("/nosotras"))
+    assert '<option value="9" selected>9 semanas (2 meses)</option>' in texto and "hasta dentro de 9 semanas" in texto
+    navegador.post("/nosotras/libres-adelante", data={"semanas": "40", "csrf": _csrf(navegador)})
+    assert cargar_config(entorno["ruta"]).semanas_libre_adelante == 9

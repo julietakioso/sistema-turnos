@@ -1,0 +1,213 @@
+"""Importar clientas de los turnos del Calendar, con la lista de contactos opcional (Etapa 5)."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from turnos.base_datos import conectar
+from turnos.calendario_google import ClienteCalendar
+from turnos.clientas import guardar_clienta, listar_clientas
+from turnos.config import cargar_config_desde_dict
+from turnos.importar import (
+    ArchivoDeContactosError,
+    Fila,
+    ImportacionInvalidaError,
+    buscar_en_calendar,
+    guardar_importacion,
+    leer_contactos,
+)
+from turnos.modelos import EstadoTurno, Turno
+from turnos.repositorio import Repositorio
+
+TZ = ZoneInfo("America/Argentina/Buenos_Aires")
+AHORA = datetime(2026, 12, 1, 15, 30, tzinfo=TZ)  # martes
+LARA = "4"
+CONFIG = cargar_config_desde_dict({
+    "zona_horaria": "America/Argentina/Buenos_Aires", "fecha_implementacion": "2026-12-01",
+    "modo_solo_lectura": False, "calendario_id": "cal-prueba", "password_local": "x", "semanas_libre_adelante": 9,
+    "empleadas": [{"id": 1, "nombre": "Lara", "color_id": LARA, "bloque_habitual_min": 60,
+                   "horarios_por_dia": {"miercoles": {"inicio": "10:00", "fin": "19:00"}}}],
+})
+
+VCF = """BEGIN:VCARD
+VERSION:2.1
+N;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Mart=C3=ADnez;Julieta;;;
+FN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Julieta Mart=C3=ADnez
+TEL;CELL:+54 9 11 4445-5676
+TEL;HOME:4444-5555
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+FN:Ana Ruiz uñas
+item1.TEL;type=CELL:11 2233 4455
+END:VCARD
+BEGIN:VCARD
+VERSION:4.0
+FN:Da
+ na Paz
+TEL;VALUE=uri;TYPE=cell:tel:+54-9-11-3333-4444
+END:VCARD
+"""
+
+
+# --- Lista de contactos ----------------------------------------------------------------------
+
+
+def test_lee_contactos_exportados_del_celular():
+    contactos = leer_contactos("contactos.vcf", VCF.encode())
+    assert [(c.nombre, c.telefonos) for c in contactos] == [
+        ("Julieta Martínez", ("5491144455676",)),  # el fijo sin característica no se puede leer: queda afuera
+        ("Ana Ruiz uñas", ("5491122334455",)),
+        ("Dana Paz", ("5491133334444",)),  # línea doblada y teléfono como «tel:»
+    ]
+
+
+def test_lee_el_csv_de_google_contactos_y_uno_hecho_en_excel():
+    google = ("First Name,Middle Name,Last Name,Phone 1 - Label,Phone 1 - Value\n"
+              "Carla,,Gómez,Mobile,+54 9 11 6666 7777 ::: 11 8888 9999\n").encode("utf-8-sig")
+    assert [(c.nombre, c.telefonos) for c in leer_contactos("contacts.csv", google)] == [
+        ("Carla Gómez", ("5491166667777", "5491188889999"))]
+    excel = "Nombre;Apellido;Celular\nDana;Paz;1133334444\n".encode("cp1252")
+    assert [(c.nombre, c.telefonos) for c in leer_contactos("lista.csv", excel)] == [("Dana Paz", ("5491133334444",))]
+
+
+def test_archivos_de_contactos_que_no_se_pueden_usar():
+    with pytest.raises(ArchivoDeContactosError, match="guardala como CSV"):
+        leer_contactos("lista.xlsx", b"PK...")
+    with pytest.raises(ArchivoDeContactosError, match="vacío"):
+        leer_contactos("lista.csv", b"")
+    with pytest.raises(ArchivoDeContactosError, match="columnas"):
+        leer_contactos("lista.csv", b"Fecha,Monto\n1/12,500\n")
+
+
+# --- Buscar en el Calendar -------------------------------------------------------------------
+
+
+@pytest.fixture
+def e(tmp_path, servicio_falso):
+    conexion = conectar(tmp_path / "turnos.db")
+    repo = Repositorio(conexion, TZ)
+    repo.sincronizar_empleadas(CONFIG.empleadas)
+    cliente = ClienteCalendar(servicio_falso, "cal-prueba", TZ, solo_lectura=False)
+
+    def evento(titulo: str, dia: date, hora: str = "15:00", color: str | None = LARA, **extra) -> str:  # noqa: ANN003
+        inicio = datetime.combine(dia, time.fromisoformat(hora), tzinfo=TZ)
+        campos = {"summary": titulo, "start": {"dateTime": inicio.isoformat()},
+                  "end": {"dateTime": (inicio + timedelta(hours=1)).isoformat()}, **extra}
+        if color:
+            campos["colorId"] = color
+        return servicio_falso.agregar_evento(**campos)["id"]
+
+    yield {"repo": repo, "cliente": cliente, "evento": evento, "servicio": servicio_falso, "conexion": conexion}
+    conexion.close()
+
+
+def _buscar(e, **kw):  # noqa: ANN001, ANN003, ANN202
+    return buscar_en_calendar(e["repo"], e["cliente"], CONFIG, ahora=AHORA, **kw)
+
+
+def test_encuentra_a_las_clientas_de_las_ultimas_semanas_y_las_agendadas(e):
+    ana = guardar_clienta(e["conexion"], nombre="Ana", apellido="Ruiz", telefono=None)
+    guardar_clienta(e["conexion"], nombre="Bea", apellido="Sosa", telefono="1155667788")
+    ev = e["evento"]
+    ev("Jorgelina Lopez manos", date(2026, 11, 20))
+    ev("jorgelina lopez", date(2026, 11, 25))  # la misma, escrita de otra forma
+    ev("Ana Ruiz - Lara", date(2026, 11, 27))
+    ev("Cami Díaz 1166778899 - Lara", date(2026, 11, 28))
+    ev("Fer Gil 15 4445 5676", date(2026, 11, 26))
+    ev("Gise Ortiz 1155667788", date(2026, 11, 24))  # el teléfono es de Bea
+    ev("Bea Sosa - Lara", date(2026, 11, 23))
+    ev("Dana Paz - Lara", date(2026, 12, 2))  # agendada para adelante
+    ev("mica", date(2026, 12, 3))
+    ev("María José Pérez - Lara", date(2026, 11, 29))  # ¿María José / Pérez o María / José Pérez?
+    ev("Bea Sossa - Lara", date(2026, 11, 22))  # Bea, escrita con un error
+    ev("Pau Ríos - Lara", date(2026, 11, 21))
+    ev("Pau Ríos - Lara", date(2026, 11, 28))
+    ev("Paula Ríos - Lara", date(2026, 11, 14))  # ¿la misma?
+    ev("Ana Ríos - Lara", date(2026, 11, 15))  # otra: no se parece tanto a Ana Ruiz
+    ev("Sofi Benítez - Lara", date(2026, 11, 16))
+    ev("Sofi Benítez - Lara", date(2026, 11, 17))
+    ev("Sofía Benítez 1155443322 - Lara", date(2026, 11, 18))  # la que tiene teléfono queda tildada
+    ev("Vieja Clienta - Lara", date(2026, 10, 1))  # hace más de 3 semanas
+    ev("LIBRE", date(2026, 12, 2), "11:00")
+    ev("NO DISPONIBLE - Lara", date(2026, 11, 30))
+    e["servicio"].agregar_evento(summary="Cumple Sofi", start={"date": "2026-11-30"}, end={"date": "2026-12-01"})
+    ignorado = ev("Reunión del local - Lara", date(2026, 12, 4))
+    e["repo"].insertar_turno(Turno(datetime(2026, 12, 4, 15, tzinfo=TZ), datetime(2026, 12, 4, 16, tzinfo=TZ),
+                                   evento_google_id=ignorado, estado=EstadoTurno.IGNORADO), "Reunión del local - Lara",
+                             LARA, "calendar")
+    contactos = leer_contactos("contactos.vcf", VCF.encode())
+
+    b = _buscar(e, contactos=contactos)
+    filas = {(c.nombre, c.apellido): c for c in b.candidatas}
+    assert set(filas) == {("Jorgelina", "Lopez"), ("Ana", "Ruiz"), ("Cami", "Díaz"), ("Fer", "Gil"), ("Gise", "Ortiz"),
+                          ("Dana", "Paz"), ("Mica", ""), ("María", "José Pérez"), ("Bea", "Sossa"), ("Pau", "Ríos"),
+                          ("Paula", "Ríos"), ("Ana", "Ríos"), ("Sofi", "Benítez"), ("Sofía", "Benítez")}
+    assert b.ya_estaban == 1 and b.desde == date(2026, 11, 10) and b.contactos == 3
+
+    jorge = filas[("Jorgelina", "Lopez")]
+    assert (jorge.turnos, jorge.ultimo, jorge.proximo, jorge.elegida, jorge.telefono) == (2, date(2026, 11, 25), None, True, "")
+    cami = filas[("Cami", "Díaz")]
+    assert (cami.telefono, cami.origen, cami.elegida) == ("+54 9 11 6677-8899", "turno", True)
+    dana = filas[("Dana", "Paz")]
+    assert (dana.telefono, dana.origen, dana.proximo, dana.ultimo) == ("+54 9 11 3333-4444", "contactos", date(2026, 12, 2), None)
+    # Ana ya está, sin teléfono: se propone completárselo con el de la lista (avisando de qué contacto salió).
+    assert (filas[("Ana", "Ruiz")].clienta_id, filas[("Ana", "Ruiz")].telefono) == (ana.id, "+54 9 11 2233-4455")
+    assert "Ana Ruiz uñas" in filas[("Ana", "Ruiz")].nota
+    # Lo que hay que revisar queda sin tildar.
+    assert not filas[("Mica", "")].elegida and "apellido" in filas[("Mica", "")].nota
+    assert not filas[("Gise", "Ortiz")].elegida and "Bea Sosa" in filas[("Gise", "Ortiz")].nota
+    fer = filas[("Fer", "Gil")]
+    assert (fer.telefono, fer.elegida) == ("15 4445 5676", False) and "característica" in fer.nota
+    assert jorge.ejemplo == "jorgelina lopez"
+    maria = filas[("María", "José Pérez")]
+    assert maria.elegida and "nombre y qué en apellido" in maria.nota and jorge.nota == ""
+    # Nombres casi iguales: uno escrito con un error no se agrega solo como otra clienta.
+    assert not filas[("Bea", "Sossa")].elegida and "Se parece a Bea Sosa, que ya está" in filas[("Bea", "Sossa")].nota
+    assert filas[("Pau", "Ríos")].elegida and not filas[("Paula", "Ríos")].elegida
+    assert "Se parece a Pau Ríos, también de esta lista" in filas[("Paula", "Ríos")].nota
+    assert filas[("Ana", "Ríos")].elegida and filas[("Ana", "Ríos")].nota == ""
+    assert filas[("Sofía", "Benítez")].elegida and not filas[("Sofi", "Benítez")].elegida
+    assert "Se parece a Sofía Benítez" in filas[("Sofi", "Benítez")].nota
+    # El Calendar solo se leyó.
+    assert e["servicio"].llamadas_de("insert") == [] and e["servicio"].llamadas_de("patch") == []
+    assert e["servicio"].llamadas_de("delete") == []
+
+
+def test_solo_las_ultimas_semanas_sin_las_agendadas(e):
+    e["evento"]("Dana Paz - Lara", date(2026, 12, 2))
+    e["evento"]("Cami Díaz - Lara", date(2026, 11, 28))
+    b = _buscar(e, futuras=False)
+    assert [(c.nombre, c.apellido) for c in b.candidatas] == [("Cami", "Díaz")] and b.hasta == date(2026, 12, 1)
+
+
+# --- Agregar las elegidas --------------------------------------------------------------------
+
+
+def test_agrega_las_elegidas_y_completa_telefonos(e):
+    ana = guardar_clienta(e["conexion"], nombre="Ana", apellido="Ruiz", telefono=None)
+    nuevas, telefonos = guardar_importacion(e["conexion"], {
+        0: Fila("Jorgelina", "Lopez", ""),
+        2: Fila("Cami", "Díaz", "+54 9 11 6677-8899"),
+        5: Fila("Ana", "Ruiz", "+54 9 11 2233-4455", clienta_id=ana.id),
+    })
+    assert (nuevas, telefonos) == (2, 1)
+    assert {(c.nombre_completo, c.telefono) for c in listar_clientas(e["conexion"])} == {
+        ("Jorgelina Lopez", None), ("Cami Díaz", "5491166778899"), ("Ana Ruiz", "5491122334455")}
+
+
+def test_si_hay_algo_para_corregir_no_agrega_ninguna(e):
+    with pytest.raises(ImportacionInvalidaError) as error:
+        guardar_importacion(e["conexion"], {
+            0: Fila("Jorgelina", "Lopez", ""),
+            1: Fila("Fer", "Gil", "15 4445 5676"),
+            2: Fila("Cami", "Díaz", "11 6677 8899"),
+            3: Fila("Otra", "Cami", "1166778899"),
+            4: Fila("Mica", "", ""),
+        })
+    assert set(error.value.errores) == {1, 3, 4}
+    assert "característica" in error.value.errores[1] and "repetido" in error.value.errores[3]
+    assert listar_clientas(e["conexion"]) == []
