@@ -7,10 +7,9 @@ from datetime import date
 
 from turnos.modelos import Clienta, ordenar_clientas_alfabeticamente
 from turnos.telefonos import TelefonoInvalidoError, buscar_duplicado_telefono, normalizar_telefono
+from turnos.titulos import PARTICULAS_DE_NOMBRE as _PARTICULAS
 from turnos.titulos import normalizar_texto_busqueda
 
-# Palabras que quedan en minúscula al corregir mayúsculas ("maria de la fuente" -> "Maria de la Fuente").
-_PARTICULAS = {"de", "del", "la", "las", "los", "y", "da", "das", "do", "dos", "di", "van", "von"}
 MINIMO_DIGITOS_BUSQUEDA_TELEFONO = 3
 
 

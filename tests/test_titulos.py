@@ -300,3 +300,24 @@ def test_titulo_dado_vuelta_no_se_adivina() -> None:
 def test_clienta_con_nombre_de_empleada_y_servicio_no_toma_a_la_empleada_del_principio() -> None:
     r = interpretar_evento_calendar("Juli Gómez - Uñas", "1", _con_juli(), [])
     assert r.empleada.nombre == "Elena" and r.nombre_clienta_detectado == "Juli Gómez" and r.servicio == "Uñas"
+
+
+@pytest.mark.parametrize("texto, esperado", [
+    ("Jorgelina Lopez manos", ("Jorgelina Lopez", "manos")),
+    ("Bea Sosa uñas y cejas", ("Bea Sosa", "uñas y cejas")),
+    ("María del Carmen Pérez pies", ("María del Carmen Pérez", "pies")),
+    ("Jorgelina lopez manos", ("Jorgelina lopez manos", "")),  # como lo escribe el celular: no se sabe
+    ("Bea Sosa Uñas", ("Bea Sosa Uñas", "")),
+    ("Mica manos", ("Mica manos", "")),
+    ("Ana Ruiz", ("Ana Ruiz", "")),
+])
+def test_separar_la_observacion_pegada_al_nombre(texto, esperado):
+    from turnos.titulos import separar_observacion
+    assert separar_observacion(texto)[:2] == esperado
+
+
+def test_separar_la_observacion_con_la_lista_de_clientas():
+    from turnos.titulos import separar_observacion
+    jorge, ana = Clienta(1, "Jorgelina", "López"), Clienta(2, "Ana", "Ruiz Gómez")
+    assert separar_observacion("jorgelina lopez manos", [jorge, ana]) == ("jorgelina lopez", "manos", jorge)
+    assert separar_observacion("Ana Ruiz Gómez", [jorge, ana]) == ("Ana Ruiz Gómez", "", ana)  # el nombre entero

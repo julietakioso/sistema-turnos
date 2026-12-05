@@ -78,6 +78,10 @@ class Entorno:
         return vincular_clienta(self.repo, self.cliente, CONFIG, verificacion_id=v.id, clienta_id=clienta_id,
                                 ahora=ahora)
 
+    def vincular_con(self, v, clienta_id: int, **kw: Any):  # noqa: ANN001, ANN201
+        return vincular_clienta(self.repo, self.cliente, CONFIG, verificacion_id=v.id, clienta_id=clienta_id,
+                                ahora=AHORA, **kw)
+
     def agregar(self, v, ahora: datetime = AHORA, **datos: Any):  # noqa: ANN001, ANN201
         return agregar_clienta(self.repo, self.cliente, CONFIG, verificacion_id=v.id, ahora=ahora,
                                **{"telefono": "", **datos})
@@ -377,3 +381,67 @@ def test_bloqueo_de_todo_el_local_y_datos_para_corregir(e):
     e.sync(AHORA + timedelta(seconds=15))
     [b] = e.repo.bloqueos_entre(h("00:00"), h("23:59"))
     assert b.bloqueo.empleada_id is None
+
+
+# --- Observación del turno (lo que va en el título entre la clienta y la empleada) ----------
+
+
+def test_la_observacion_pegada_al_nombre_se_propone_y_queda_en_el_titulo(e):
+    evento = e.evento("Jorgelina Lopez manos", h("15:00"), h("16:30"))
+    e.sync()
+    v = e.pendiente(MotivoVerificacion.NOMBRE_COMPUESTO)
+    datos = clienta_del_pendiente(e.repo, CONFIG, v)
+    assert (datos.nombre, datos.apellido, datos.observacion) == ("Jorgelina", "Lopez", "manos")
+
+    r = e.agregar(v, nombre="Jorgelina", apellido="Lopez", observacion="manos")
+    assert e.titulo(evento) == "Jorgelina Lopez - manos - Lara"
+    assert r.turno.turno.servicio == "manos" and r.turno.turno.clienta_id == r.clienta.id
+    assert e.repo.verificaciones() == []
+    assert e.sync(AHORA + timedelta(seconds=15)).verificaciones_nuevas == 0
+
+
+def test_al_elegir_una_de_la_lista_lo_que_sigue_a_su_nombre_es_la_observacion(e):
+    jorge = guardar_clienta(e.repo.conexion, nombre="Jorgelina", apellido="López", telefono=None)
+    # Por parecido iría primero esta; pero el título empieza justo con el nombre de la otra.
+    guardar_clienta(e.repo.conexion, nombre="Jorgelina", apellido="Lopez Manes", telefono=None)
+    evento = e.evento("jorgelina lopez manos", h("15:00"), h("16:30"))
+    e.sync()
+    v = e.pendiente(MotivoVerificacion.NOMBRE_COMPUESTO)
+    datos = clienta_del_pendiente(e.repo, CONFIG, v)
+    assert datos.sugeridas[0].id == jorge.id and datos.observacion_otra == "manos"
+    assert datos.observacion == ""  # todo en minúscula: para una clienta nueva no se sabe qué es el nombre
+
+    e.vincular_con(v, jorge.id, observacion="manos")
+    assert e.titulo(evento) == "Jorgelina López - manos - Lara"
+    assert e.repo.obtener_turno(v.turno_ids[0]).turno.servicio == "manos"
+
+
+def test_sin_observacion_se_deja_la_que_tenia(e):
+    ana = guardar_clienta(e.repo.conexion, nombre="Ana", apellido="Ruiz", telefono=None)
+    evento = e.evento("Ana R - uñas - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    v = e.pendiente()
+    assert clienta_del_pendiente(e.repo, CONFIG, v).observacion == "uñas"
+    e.vincular(v, ana.id)  # el botón de la clienta duplicada no manda la observación
+    assert e.titulo(evento) == "Ana Ruiz - uñas - Lara"
+
+
+def test_una_observacion_con_guion_no_crea_a_la_clienta(e):
+    e.evento("Bea Sosa - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    with pytest.raises(DatosClientaInvalidosError) as error:
+        e.agregar(e.pendiente(), nombre="Bea", apellido="Sosa", observacion="manos - pies")
+    assert "sin guiones" in error.value.errores["observacion"]
+    assert e.repo.clientas() == []
+
+
+def test_sin_observacion_nueva_vale_la_del_titulo_y_no_una_copia_vieja(e):
+    bea = guardar_clienta(e.repo.conexion, nombre="Bea", apellido="Sosa", telefono=None)
+    evento = e.evento("Bea S - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    v = e.pendiente()
+    e.repo.conexion.execute("UPDATE turnos SET servicio = 'Lara' WHERE id = ?", (v.turno_ids[0],))
+    e.repo.commit()
+    assert clienta_del_pendiente(e.repo, CONFIG, v).observacion == ""
+    e.vincular(v, bea.id)
+    assert e.titulo(evento) == "Bea Sosa - Lara"

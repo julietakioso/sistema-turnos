@@ -51,6 +51,7 @@ from turnos.clientas import (
     obtener_clienta,
 )
 from turnos.config import ConfigError, cargar_config, empleadas_de_ejemplo, guardar_config
+from turnos.editar import TurnoEditado, TurnoParaEditar, editar_turno, turno_para_editar
 from turnos.empleadas import (
     BLOQUES,
     DIAS,
@@ -263,6 +264,7 @@ def _opciones_de_clienta(c: ClientaDelPendiente | None) -> dict | None:
         "telefono_titulo": _tel(c.telefono_titulo),
         "sugeridas": [{"id": s.id, "nombre": s.nombre_completo, "telefono": _tel(s.telefono)} for s in c.sugeridas],
         "duena": {"id": c.duena_telefono.id, "nombre": c.duena_telefono.nombre_completo} if c.duena_telefono else None,
+        "observacion": c.observacion, "observacion_otra": c.observacion_otra,
     }
 
 
@@ -475,7 +477,8 @@ def crear_app(
             return ahora().date()
 
     def mostrar_agenda(fecha: date, *, seleccion: dict | None = None, avisos: list[str] | None = None,
-                       resaltar: set[int] | None = None, error_verif: dict | None = None):  # noqa: ANN202
+                       resaltar: set[int] | None = None, error_verif: dict | None = None,
+                       editando: TurnoParaEditar | None = None):  # noqa: ANN202
         cfg = config_vigente()
         repo = repositorio()
         fondos = fondos_de_color()
@@ -546,11 +549,15 @@ def crear_app(
                 "grupo": " y ".join(f"{nombres.get(o.turno.empleada_id, 'otra empleada')} {texto_hora(o.turno.inicio.time())}–"
                                     f"{texto_hora(o.turno.fin.time())}" for o in otros) or None,
                 "cancelable": b.inicio >= ahora(),
+                "editar": url_for("agenda", fecha=fecha.isoformat(), editar=b.turno_id),
             }
         clientas = [{"id": c.id, "nombre": c.nombre_completo,
                      "telefono": formatear_telefono_visual(c.telefono) if c.telefono else "",
                      "digitos": c.telefono or ""} for c in listar_clientas(repo.conexion)]
         hoy = ahora().date()
+        duraciones = [(d, texto_duracion(d)) for d in DURACIONES]
+        if editando is not None and editando.duracion_rara:  # cargado a mano con otra duración: se puede dejar así
+            duraciones = sorted([*duraciones, (editando.duracion_min, texto_duracion(editando.duracion_min))])
         return render_template(
             "agenda.html",
             pestana_activa="agenda",
@@ -563,7 +570,7 @@ def crear_app(
             en_3_semanas=(hoy + timedelta(weeks=3)).isoformat(),
             en_3_semanas_texto=_fecha_larga(hoy + timedelta(weeks=3), hoy).lower(),
             empleadas=empleadas,
-            duraciones=[(d, texto_duracion(d)) for d in DURACIONES],
+            duraciones=duraciones,
             bloques=bloques,
             horas=[h for h in range(dia.desde.hour, 24) if h * 60 <= minutos_hasta],
             minutos_desde=minutos_desde,
@@ -577,23 +584,103 @@ def crear_app(
             ultimo_turno=texto_hora(ultimo_inicio_del_dia(cfg, fecha)),
             cerrado=dia.cerrado,
             error_verif=error_verif,
+            editando=_editando(editando, nombres),
         )
+
+    def _editando(e: TurnoParaEditar | None, nombres: dict[int, str]) -> dict | None:
+        """El turno que se está cambiando: arriba se avisa cuál es y cómo salir sin cambiar nada."""
+        if e is None:
+            return None
+        t = e.guardado.turno
+        return {
+            "id": t.id, "titulo": e.guardado.titulo, "seguido": e.seguido, "dur_rara": e.duracion_min if e.duracion_rara else None,
+            "cuando": _cuando(t.inicio, t.fin) + (f" · {nombres[t.empleada_id]}" if t.empleada_id in nombres else ""),
+            "volver": url_for("agenda", fecha=e.fecha.isoformat(), resaltar=t.id, _anchor="vista-dia"),
+        }
+
+    def _seleccion_del_turno(e: TurnoParaEditar) -> dict[str, str]:
+        """Lo que va arriba al empezar a cambiar un turno: lo que tiene ahora."""
+        return {"clienta_id": str(e.clienta_id or ""), "clienta_nombre": e.clienta_nombre, "servicio": e.observacion,
+                "empleada": str(e.empleada_id or ""), "dur": str(e.duracion_min), "inicio": e.inicio,
+                "manual": "1" if e.manual else "", "modo": "uno"}
 
     @app.get("/agenda")
     def agenda():  # noqa: ANN202
         resaltar = {int(x) for x in request.args.get("resaltar", "").split(",") if x.strip().isdigit()}
-        return mostrar_agenda(fecha_pedida(request.args.get("fecha")), seleccion=_seleccion(request.args),
-                              resaltar=resaltar)
+        seleccion = _seleccion(request.args)
+        editando = None
+        if request.args.get("editar", "").isdigit():
+            try:
+                editando = turno_para_editar(repositorio(), config_vigente(), int(request.args["editar"]), ahora())
+            except NoSePuedeAgendar as exc:
+                flash(str(exc), "error")
+            else:
+                if not seleccion:  # recién tocó «Editar»: lo que tiene el turno
+                    seleccion = _seleccion_del_turno(editando)
+                seleccion["modo"] = "uno"
+        fecha = fecha_pedida(request.args.get("fecha") or (editando.fecha.isoformat() if editando else None))
+        return mostrar_agenda(fecha, seleccion=seleccion, resaltar=resaltar, editando=editando)
 
     @app.get("/agenda/horarios")
     def agenda_horarios():  # noqa: ANN202
         try:
             sugeridos, otros = opciones_de_horario(
                 repositorio(), config_vigente(), request.args.get("empleada", type=int) or 0,
-                fecha_pedida(request.args.get("fecha")), request.args.get("dur", type=int) or 0, ahora())
+                fecha_pedida(request.args.get("fecha")), request.args.get("dur", type=int) or 0, ahora(),
+                excluir=request.args.get("excluir", type=int))
         except (NoSePuedeAgendar, ValueError) as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify({"sugeridos": sugeridos, "otros": otros})
+
+    @app.post("/agenda/turno/<int:turno_id>/editar")
+    def agenda_editar(turno_id: int):  # noqa: ANN202
+        f = request.form
+        fecha = fecha_pedida(f.get("fecha"))
+        seleccion = {k: f.get(k, "") for k in ("clienta_id", "clienta_nombre", "empleada", "dur", "inicio", "manual",
+                                                "servicio")}
+        seleccion["modo"] = "uno"
+        cfg, repo = config_vigente(), repositorio()
+        try:
+            editando = turno_para_editar(repo, cfg, turno_id, ahora())
+        except NoSePuedeAgendar as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("agenda", fecha=fecha.isoformat(), _anchor="vista-dia"))
+        hora = leer_hora(f.get("inicio"))
+        try:
+            if hora is None:
+                raise NoSePuedeAgendar("Elegí un horario.")
+            r = editar_turno(
+                repo, cliente_google(), cfg, turno_id=turno_id, **_clienta_del_formulario(f),
+                empleada_id=int(f.get("empleada") or 0), inicio=datetime.combine(fecha, hora, tzinfo=cfg.zona_horaria),
+                duracion_min=int(f.get("dur") or 0), ahora=ahora(), confirmado=f.get("confirmar") == "1",
+                observacion=f.get("servicio"),
+            )
+        except AvisosAlAgendar as exc:
+            return mostrar_agenda(fecha, seleccion=seleccion, avisos=exc.avisos, editando=editando), 409
+        except (NoSePuedeAgendar, ValueError) as exc:
+            flash(str(exc), "error")
+            return mostrar_agenda(fecha, seleccion=seleccion, editando=editando), 422
+        flash(_mensaje_edicion(r, cfg), "exito")
+        t = r.despues.turno
+        return redirect(url_for("agenda", fecha=t.inicio.date().isoformat(), resaltar=t.id, _anchor="vista-dia"))
+
+    def _mensaje_edicion(r: TurnoEditado, cfg: ConfigSistema) -> str:
+        if r.sin_cambios:
+            return "No había nada para cambiar: el turno quedó como estaba."
+        t = r.despues.turno
+        empleada = next((e.nombre for e in cfg.empleadas if e.id == t.empleada_id), "")
+        texto = (f"Turno cambiado: {r.nombre} con {empleada}, {_fecha_larga(t.inicio.date(), ahora().date()).lower()} "
+                 f"de {texto_hora(t.inicio.time())} a {texto_hora(t.fin.time())}.")
+        if r.despues.titulo != r.antes.titulo:
+            texto += f" En el Calendar dice «{r.despues.titulo}»."
+        if r.seguido:
+            texto += f" El otro turno seguido ({r.seguido}) quedó como estaba."
+        if r.telefono_guardado:
+            texto += " Se guardó el teléfono del turno en su ficha."
+        if r.falta_cargar:
+            texto += (f" {r.nombre} no está en Clientas: quedó en Verificación para cargarla cuando quieras "
+                      "(hace falta para el recordatorio por WhatsApp).")
+        return texto
 
     @app.get("/agenda/seguidos")
     def agenda_seguidos():  # noqa: ANN202
@@ -722,7 +809,8 @@ def crear_app(
     def verificacion_clienta(verificacion_id: int):  # noqa: ANN202
         try:
             r = vincular_clienta(repositorio(), cliente_google(), config_vigente(), verificacion_id=verificacion_id,
-                                 clienta_id=request.form.get("clienta_id", type=int) or 0, ahora=ahora())
+                                 clienta_id=request.form.get("clienta_id", type=int) or 0, ahora=ahora(),
+                                 observacion=request.form.get("observacion"))
         except NoSePuedeResolver as exc:
             flash(str(exc), "verif-error")
             return redirect(volver_a_la_agenda())
@@ -732,7 +820,8 @@ def crear_app(
     @app.post("/verificacion/<int:verificacion_id>/clienta-nueva")
     def verificacion_clienta_nueva(verificacion_id: int):  # noqa: ANN202
         f = request.form
-        datos = {"nombre": f.get("nombre", ""), "apellido": f.get("apellido", ""), "telefono": f.get("telefono", "")}
+        datos = {"nombre": f.get("nombre", ""), "apellido": f.get("apellido", ""), "telefono": f.get("telefono", ""),
+                 "observacion": f.get("observacion", "")}
         pais = f.get("pais", "AR") if f.get("pais", "AR") in PREFIJOS else "AR"
         try:
             r = agregar_clienta(repositorio(), cliente_google(), config_vigente(), verificacion_id=verificacion_id,
