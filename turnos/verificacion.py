@@ -17,18 +17,24 @@ import sqlite3
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 
-from turnos.agendar import NoSePuedeAgendar, _Google
+from turnos.agendar import NoSePuedeAgendar, _Google, limpiar_observacion, titulo_del_turno
 from turnos.calendario_google import ClienteCalendar, EventoCambiadoError, EventoNoEncontradoError
-from turnos.clientas import ClientaNoEncontradaError, guardar_clienta, limpiar_nombre, obtener_clienta
+from turnos.clientas import (
+    ClientaNoEncontradaError,
+    DatosClientaInvalidosError,
+    guardar_clienta,
+    limpiar_nombre,
+    obtener_clienta,
+)
 from turnos.modelos import Clienta, ConfigSistema, EstadoTurno, EstadoVerificacion, MotivoVerificacion
 from turnos.proceso_sync import pedir_sincronizacion
 from turnos.repositorio import LibreGuardado, Repositorio, TurnoGuardado, VerificacionGuardada
 from turnos.telefonos import buscar_duplicado_telefono, separar_telefono_para_formulario
 from turnos.titulos import (
-    formatear_titulo_estandar,
     interpretar_evento_calendar,
     normalizar_texto_busqueda,
     separar_nombre_apellido,
+    separar_observacion,
 )
 
 NoSePuedeResolver = NoSePuedeAgendar  # mismos mensajes y mismo manejo en la pantalla
@@ -59,29 +65,44 @@ class ClientaDelPendiente:
     telefono_titulo: str | None  # normalizado, para completar la ficha al elegir una clienta sin teléfono
     sugeridas: tuple[Clienta, ...]
     duena_telefono: Clienta | None  # el teléfono del título ya es de esta clienta
+    observacion: str = ""  # para el turno al agregarla («manos» de «Jorgelina Lopez manos»)
+    observacion_otra: str = ""  # al elegir una de la lista: lo que sigue a su nombre en el título
 
 
 def clienta_del_pendiente(repo: Repositorio, config: ConfigSistema,
                           v: VerificacionGuardada) -> ClientaDelPendiente | None:
-    """Datos para las opciones de un pendiente de clienta (None si el pendiente es de otro tipo)."""
+    """Datos para las opciones de un pendiente de clienta (None si el pendiente es de otro tipo).
+
+    Si el título no separa la observación con guion («Jorgelina Lopez manos»), se propone igual: lo que
+    sigue al nombre de una clienta de la lista, o lo que va en minúscula después de un nombre con mayúscula.
+    """
     if v.motivo not in MOTIVOS_DE_CLIENTA or len(v.turno_ids) != 1:
         return None
     try:
         g = repo.obtener_turno(v.turno_ids[0])
     except KeyError:
         return None
-    interp = interpretar_evento_calendar(g.titulo or v.titulo_original, g.color, config.empleadas, repo.clientas())
+    clientas = repo.clientas()
+    interp = interpretar_evento_calendar(g.titulo or v.titulo_original, g.color, config.empleadas, clientas)
     nombre, apellido = interp.nombre_sugerido, interp.apellido_sugerido
     if nombre is None and apellido is None:
         nombre, apellido, _ = separar_nombre_apellido(interp.nombre_clienta_detectado or "")
-    pais, numero = separar_telefono_para_formulario(interp.telefono_extraido)
     sugeridas = interp.clientas_sugeridas
+    observacion = observacion_otra = interp.servicio or ""  # lo que dice el título ahora
+    if not observacion:
+        solo_nombre, observacion, _ = separar_observacion(interp.nombre_clienta_detectado or "")
+        if observacion:
+            nombre, apellido, _ = separar_nombre_apellido(solo_nombre)
+        _, observacion_otra, de_la_lista = separar_observacion(interp.nombre_clienta_detectado or "", clientas)
+        if de_la_lista is not None:  # «Jorgelina López» está en la lista: va primera
+            sugeridas = (de_la_lista, *(c for c in sugeridas if c.id != de_la_lista.id))
+    pais, numero = separar_telefono_para_formulario(interp.telefono_extraido)
     if interp.clienta_por_telefono is not None and interp.clienta_por_telefono not in sugeridas:
         sugeridas = (interp.clienta_por_telefono, *sugeridas)
     return ClientaDelPendiente(
         nombre=limpiar_nombre(nombre), apellido=limpiar_nombre(apellido), telefono=numero, pais=pais,
         telefono_titulo=interp.telefono_extraido, sugeridas=tuple(sugeridas[:4]),
-        duena_telefono=interp.clienta_por_telefono,
+        duena_telefono=interp.clienta_por_telefono, observacion=observacion, observacion_otra=observacion_otra,
     )
 
 
@@ -104,14 +125,21 @@ def _turno_activo(repo: Repositorio, turno_id: int) -> TurnoGuardado:
     return g
 
 
-def _titulo_con_clienta(repo: Repositorio, config: ConfigSistema, g: TurnoGuardado, clienta: Clienta) -> str | None:
-    """Título estándar con el nombre de la clienta, o None si la empleada del turno no está clara."""
+def _empleada_clara(repo: Repositorio, config: ConfigSistema, g: TurnoGuardado):  # noqa: ANN202
+    """La empleada del turno, o None si no está clara (color y título no coinciden, sin color…)."""
     emp = next((e for e in config.empleadas if e.id == g.turno.empleada_id), None)
     if emp is None or g.turno.empleada_conflicto_id is not None:
         return None
     if any(p.motivo in _EMPLEADA_SIN_CONFIRMAR for p in repo.verificaciones_de_turno(g.turno.id)):
         return None
-    return formatear_titulo_estandar(clienta.nombre_completo, emp.nombre, g.turno.servicio)
+    return emp
+
+
+def _titulo_con_clienta(repo: Repositorio, config: ConfigSistema, g: TurnoGuardado, clienta: Clienta,
+                        observacion: str | None) -> str | None:
+    """Título estándar con el nombre de la clienta, o None si la empleada del turno no está clara."""
+    emp = _empleada_clara(repo, config, g)
+    return titulo_del_turno(config, emp, clienta.nombre_completo, observacion) if emp else None
 
 
 def _cambiar_titulo(cliente: ClienteCalendar | None, g: TurnoGuardado, titulo: str) -> TurnoGuardado:
@@ -157,31 +185,39 @@ class Vinculado:
 
 def vincular_clienta(repo: Repositorio, cliente: ClienteCalendar | None, config: ConfigSistema, *,
                      verificacion_id: int, clienta_id: int, ahora: datetime,
-                     completar_telefono: bool = True) -> Vinculado:
+                     completar_telefono: bool = True, observacion: str | None = None) -> Vinculado:
     """El turno es de una clienta que ya está en la lista: queda a su nombre (también en el Calendar).
 
     Con ``completar_telefono``, si la clienta no tiene teléfono y el título traía uno, se le guarda.
+    ``observacion`` («manos») queda en el turno y en el título; None deja la que tenía.
     """
     v, g = _pendiente_de_clienta(repo, verificacion_id)
     try:
         clienta = obtener_clienta(repo.conexion, clienta_id)
     except ClientaNoEncontradaError as exc:
         raise NoSePuedeResolver("Elegí una clienta de la lista.") from exc
+    nueva_observacion = limpiar_observacion(observacion) if observacion is not None else None
     datos = clienta_del_pendiente(repo, config, v)
 
     # Dos juntos es de una sola clienta: el otro turno, si todavía no tiene clienta, queda con la misma.
     seguidos = [o for o in repo.turnos_del_grupo(g.turno.grupo_id)
                 if o.turno.id != g.turno.id and o.turno.clienta_id is None] if g.turno.grupo_id else []
+    turnos = [g, *seguidos]
+    # Sin observación nueva queda la que dice el título (la copia en la base puede ser de cómo se leía antes).
+    servicios = {t.turno.id: nueva_observacion if observacion is not None else
+                 interpretar_evento_calendar(t.titulo, t.color, config.empleadas, ()).servicio for t in turnos}
+    titulos = {t.turno.id: _titulo_con_clienta(repo, config, t, clienta, servicios[t.turno.id]) for t in turnos}
     listos: list[TurnoGuardado] = []
     cambiado = False
-    for i, t in enumerate([g, *seguidos]):
-        titulo = _titulo_con_clienta(repo, config, t, clienta)
+    for i, t in enumerate(turnos):
+        titulo = titulos[t.turno.id]
         if titulo and titulo != t.titulo and t.turno.inicio >= ahora and t.turno.evento_google_id:
             t = _cambiar_titulo(cliente, t, titulo)  # primero el Calendar: si falla, no cambia nada en la base
             cambiado = cambiado or i == 0
         listos.append(t)
     for t in listos:
-        repo.actualizar_turno(replace(t.turno, clienta_id=clienta.id), t.titulo, t.color, t.origen)
+        repo.actualizar_turno(replace(t.turno, clienta_id=clienta.id, servicio=servicios[t.turno.id]),
+                              t.titulo, t.color, t.origen)
         for p in repo.verificaciones_de_turno(t.turno.id):
             if p.motivo in MOTIVOS_DE_CLIENTA:
                 repo.cambiar_estado_verificacion(p.id, EstadoVerificacion.RESUELTA)
@@ -194,18 +230,26 @@ def vincular_clienta(repo: Repositorio, cliente: ClienteCalendar | None, config:
 
 def agregar_clienta(repo: Repositorio, cliente: ClienteCalendar | None, config: ConfigSistema, *,
                     verificacion_id: int, nombre: str, apellido: str, telefono: str | None, pais: str = "AR",
-                    ahora: datetime) -> Vinculado:
+                    ahora: datetime, observacion: str | None = None) -> Vinculado:
     """Da de alta a la clienta (mismas validaciones que la pestaña Clientas) y le vincula el turno.
 
-    Errores de los datos: DatosClientaInvalidosError, sin crear nada. Si la clienta se crea pero el
-    turno no se puede vincular (por ejemplo, sin conexión), la clienta queda en la lista igual.
+    Errores de los datos (también de la observación): DatosClientaInvalidosError, sin crear nada. Si la
+    clienta se crea pero el turno no se puede vincular (por ejemplo, sin conexión), la clienta queda en la
+    lista igual.
     """
-    _pendiente_de_clienta(repo, verificacion_id)  # antes de crear nada
+    _, g = _pendiente_de_clienta(repo, verificacion_id)  # antes de crear nada
+    try:
+        limpia = limpiar_observacion(observacion)
+        emp = _empleada_clara(repo, config, g)
+        if limpia and emp and limpiar_nombre(nombre) and limpiar_nombre(apellido):
+            titulo_del_turno(config, emp, f"{limpiar_nombre(nombre)} {limpiar_nombre(apellido)}", limpia)
+    except NoSePuedeResolver as exc:
+        raise DatosClientaInvalidosError({"observacion": str(exc)}) from exc
     nueva = guardar_clienta(repo.conexion, nombre=nombre, apellido=apellido, telefono=telefono, pais=pais)
     try:
         # El teléfono es el que quedó en el formulario: si lo borró, no se vuelve a tomar del título.
         return vincular_clienta(repo, cliente, config, verificacion_id=verificacion_id, clienta_id=nueva.id,
-                                ahora=ahora, completar_telefono=False)
+                                ahora=ahora, completar_telefono=False, observacion=observacion)
     except NoSePuedeResolver as exc:
         raise NoSePuedeResolver(f"Se agregó a {nueva.nombre_completo}, pero el turno no quedó a su nombre: {exc} "
                                 "Después elegila con «Es otra clienta».") from exc

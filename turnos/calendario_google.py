@@ -622,10 +622,12 @@ class ClienteCalendar:
         descripcion: str | None = None,
         sin_avisos: bool = False,
         etag_esperado: str | None = None,
+        propiedades: Mapping[str, str] | None = None,
     ) -> EventoCalendar:
         """Cambia solo los campos indicados (los demás quedan como están).
 
         ``sin_avisos`` le saca las notificaciones (las del calendario y cualquier otra).
+        ``propiedades``: todas las extendedProperties privadas como tienen que quedar.
 
         ``color_id`` puede ser un colorId clásico o el ID de una etiqueta. Si no se cambia el
         color, no se manda ``eventLabelVersion`` y Google conserva la etiqueta que tenga.
@@ -653,6 +655,8 @@ class ClienteCalendar:
             cambios["description"] = descripcion
         if sin_avisos:
             cambios["reminders"] = dict(SIN_AVISOS)
+        if propiedades is not None:
+            cambios["extendedProperties"] = {"private": {str(k): str(v) for k, v in propiedades.items()}}
         if not cambios:
             raise ValueError("No se indicó ningún cambio para el evento.")
 

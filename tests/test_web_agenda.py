@@ -394,3 +394,108 @@ def test_dejar_asi_y_pasar_a_bloqueo_desde_el_panel(entorno):
     assert bloqueo["summary"] == "NO DISPONIBLE - Tengo médico - Lara"
     texto = _texto(navegador.get(respuesta.headers["Location"]))
     assert "quedó el bloqueo «NO DISPONIBLE - Tengo médico - Lara»" in texto and "Nada para revisar." in texto
+
+
+# --- Cambiar un turno: tocarlo en la vista del día y «Editar» --------------------------------
+
+
+def _datos_de_la_pagina(texto: str) -> dict:
+    inicio = texto.index('<script id="datos-agenda" type="application/json">') + len('<script id="datos-agenda" type="application/json">')
+    return json.loads(texto[inicio:texto.index("</script>", inicio)])
+
+
+def _agendado(entorno, **campos):
+    assert _agendar(entorno, **campos).status_code == 302
+    return next(iter(entorno["repo"].turnos_con_evento().values()))
+
+
+def test_tocar_un_turno_lleva_a_cambiarlo_con_lo_que_tiene(entorno):
+    g = _agendado(entorno, servicio="manos")
+    datos = _datos_de_la_pagina(_texto(entorno["navegador"].get(f"/agenda?fecha={FECHA.isoformat()}")))
+    url = datos["turnos"][str(g.turno.id)]["editar"]
+    assert url == f"/agenda?fecha={FECHA.isoformat()}&editar={g.turno.id}"
+
+    texto = _texto(entorno["navegador"].get(url))
+    assert "Cambiando el turno «Ana Ruiz - manos - Lara»" in texto and "Salir sin cambiar" in texto
+    assert f'action="/agenda/turno/{g.turno.id}/editar"' in texto and "Guardar cambios" in texto
+    assert "evento turno" in texto and " editado" in texto  # el lugar de antes se ve marcado
+    datos = _datos_de_la_pagina(texto)
+    assert datos["editando"] == g.turno.id
+    assert datos["seleccion"] == {"clienta_id": str(entorno["ana"].id), "clienta_nombre": "Ana Ruiz", "servicio": "manos",
+                                  "empleada": "1", "dur": "60", "inicio": "10:00", "manual": "", "modo": "uno"}
+
+
+def test_guardar_los_cambios_del_turno(entorno):
+    g = _agendado(entorno)
+    datos = {"fecha": FECHA.isoformat(), "clienta_id": str(entorno["ana"].id), "clienta_nombre": "Ana Ruiz",
+             "empleada": "1", "dur": "90", "inicio": "11:00", "servicio": "manos", "csrf": _csrf(entorno["navegador"])}
+    respuesta = entorno["navegador"].post(f"/agenda/turno/{g.turno.id}/editar", data=datos)
+    assert respuesta.status_code == 302 and f"resaltar={g.turno.id}" in respuesta.headers["Location"]
+    [evento] = entorno["servicio"].eventos_activos()
+    assert evento["summary"] == "Ana Ruiz - manos - Lara" and evento["start"]["dateTime"][11:16] == "11:00"
+    assert evento["end"]["dateTime"][11:16] == "12:30"
+    texto = _texto(entorno["navegador"].get(respuesta.headers["Location"]))
+    assert "Turno cambiado: Ana Ruiz con Lara" in texto and "de 11:00 a 12:30" in texto
+    assert "En el Calendar dice «Ana Ruiz - manos - Lara»" in texto
+
+
+def test_cambiar_con_avisos_pide_guardar_igual(entorno):
+    g = _agendado(entorno)
+    _agendar(entorno, inicio="12:00")
+    datos = {"fecha": FECHA.isoformat(), "clienta_id": str(entorno["ana"].id), "empleada": "1", "dur": "60",
+             "inicio": "11:30", "manual": "1", "csrf": _csrf(entorno["navegador"])}
+    respuesta = entorno["navegador"].post(f"/agenda/turno/{g.turno.id}/editar", data=datos)
+    texto = _texto(respuesta)
+    assert respuesta.status_code == 409 and "Antes de guardar, revisá esto:" in texto and "Guardar igual" in texto
+    assert "se pisan 30 min, de 12:00 a 12:30" in texto and "Cambiando el turno" in texto
+    assert entorno["repo"].obtener_turno(g.turno.id).turno.inicio.hour == 10
+    datos["confirmar"] = "1"
+    assert entorno["navegador"].post(f"/agenda/turno/{g.turno.id}/editar", data=datos).status_code == 302
+    assert entorno["repo"].obtener_turno(g.turno.id).turno.inicio.strftime("%H:%M") == "11:30"
+
+
+def test_los_horarios_no_cuentan_el_turno_que_se_cambia(entorno):
+    g = _agendado(entorno)
+    url = f"/agenda/horarios?empleada=1&fecha={FECHA.isoformat()}&dur=60"
+    sin = entorno["navegador"].get(url).get_json()
+    con = entorno["navegador"].get(f"{url}&excluir={g.turno.id}").get_json()
+    assert "10:00" not in {o["inicio"] for o in sin["sugeridos"] + sin["otros"]}
+    assert "10:00" in {o["inicio"] for o in con["sugeridos"] + con["otros"]}
+
+
+def test_un_turno_que_ya_paso_no_se_cambia(entorno):
+    from turnos.modelos import Turno
+    ayer = datetime.now(TZ).replace(microsecond=0) - timedelta(days=1)
+    entorno["repo"].sincronizar_empleadas(cargar_config(entorno["ruta"]).empleadas)
+    g = entorno["repo"].insertar_turno(Turno(ayer, ayer + timedelta(hours=1), clienta_id=entorno["ana"].id, empleada_id=1,
+                                             evento_google_id="viejo"), "Ana Ruiz - Lara", "4", "sistema")
+    entorno["repo"].commit()
+    texto = _texto(entorno["navegador"].get(f"/agenda?editar={g.turno.id}"))
+    assert "Ese turno ya empezó: no se cambia desde el sistema." in texto and "Cambiando el turno" not in texto
+    respuesta = entorno["navegador"].post(f"/agenda/turno/{g.turno.id}/editar", data={
+        "fecha": FECHA.isoformat(), "clienta_id": str(entorno["ana"].id), "empleada": "1", "dur": "60", "inicio": "10:00",
+        "csrf": _csrf(entorno["navegador"])})
+    assert respuesta.status_code == 302 and entorno["repo"].obtener_turno(g.turno.id).turno.inicio == ayer
+
+
+def test_el_panel_ofrece_la_observacion_del_turno(entorno):
+    v, evento = _pendiente(entorno, titulo="Jorgelina Lopez manos")
+    texto = _texto(entorno["navegador"].get("/agenda"))
+    assert 'name="nombre" value="Jorgelina"' in texto and 'name="apellido" value="Lopez"' in texto
+    assert texto.count('name="observacion"') == 2 and 'value="manos"' in texto  # al agregarla y al elegir otra
+    respuesta = entorno["navegador"].post(f"/verificacion/{v.id}/clienta-nueva", data={
+        "nombre": "Jorgelina", "apellido": "Lopez", "telefono": "", "pais": "AR", "observacion": "manos",
+        "volver": _volver(), "csrf": _csrf(entorno["navegador"])})
+    assert respuesta.status_code == 302
+    assert entorno["servicio"].eventos[evento]["summary"] == "Jorgelina Lopez - manos - Lara"
+
+
+def test_una_observacion_invalida_en_el_panel_se_marca_en_el_formulario(entorno):
+    v, _ = _pendiente(entorno)
+    respuesta = entorno["navegador"].post(f"/verificacion/{v.id}/clienta-nueva", data={
+        "nombre": "Bea", "apellido": "Sosa", "telefono": "", "pais": "AR", "observacion": "manos - pies",
+        "volver": _volver(), "csrf": _csrf(entorno["navegador"])})
+    texto = _texto(respuesta)
+    assert respuesta.status_code == 422 and "La observación va sin guiones" in texto
+    assert 'value="manos - pies"' in texto and 'aria-invalid="true"' in texto
+    assert len(entorno["repo"].clientas()) == 1  # no se creó

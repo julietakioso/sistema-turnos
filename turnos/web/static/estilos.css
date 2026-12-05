@@ -411,6 +411,14 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .rotulo { display: block; font-weight: 600; font-size: 0.85rem; color: var(--texto-suave); }
 .ayuda-chips { color: var(--texto-suave); font-size: 0.9rem; padding: 6px 0; }
 .agendar { padding: 14px 20px 16px; display: grid; gap: 12px; position: relative; }
+/* Cambiando un turno: el mismo formulario, con una barra arriba que dice cuál es y cómo salir sin cambiar nada. */
+.agendar.editando { box-shadow: 0 0 0 2px var(--rosa-pastel), var(--sombra); }
+.barra-editando { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; background: var(--acento-suave); border: 1px solid var(--rosa-pastel); border-radius: 12px; padding: 8px 10px 8px 14px; }
+.barra-editando p { margin: 0; display: grid; gap: 1px; min-width: 0; }
+.barra-editando b { color: var(--acento-oscuro); overflow-wrap: anywhere; }
+.barra-editando .cuando { color: var(--texto-suave); font-size: 0.88rem; }
+.barra-editando .ayuda { font-size: 0.82rem; }
+.barra-editando .boton-secundario { background: var(--superficie); }
 .grupo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; align-content: start; }
 .fila-agendar { display: grid; grid-template-columns: minmax(300px, 420px) minmax(0, 1fr); gap: 16px; align-items: start; }
 .selector-fecha { display: flex; align-items: center; gap: 6px; border: 1px solid var(--borde); border-radius: 10px; padding: 4px; background: var(--superficie); }
@@ -543,6 +551,7 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .evento.bloqueo { z-index: 1; color: var(--texto-suave); border: 1px solid #e8cfda; background: repeating-linear-gradient(-45deg, #f6e8ee 0 7px, #fdf6f9 7px 14px); }
 .evento.alerta { z-index: 3; box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--error); }
 .evento.nuevo { z-index: 3; animation: latido 2.4s ease-out 2; }
+.evento.editado { opacity: 0.45; outline: 2px dashed var(--acento-oscuro); outline-offset: -2px; }
 @keyframes latido {
   0% { box-shadow: 0 0 0 0 rgba(193, 63, 119, 0.85); }
   60% { box-shadow: 0 0 0 12px rgba(193, 63, 119, 0); }
@@ -577,6 +586,8 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .verif-campos label.ancho { grid-column: 1 / -1; }
 .verif-campos input:not([type="radio"]), .buscar-clienta { font: inherit; font-weight: 400; width: 100%; padding: 0.45rem 0.6rem; border: 1px solid var(--borde); border-radius: 8px; background: var(--superficie); min-height: 38px; }
 .verif-campos input[aria-invalid="true"] { border-color: var(--error); }
+.campo-obs { display: grid; gap: 3px; font-size: 0.82rem; font-weight: 600; margin-bottom: 4px; }
+.campo-obs input { font: inherit; font-weight: 400; width: 100%; padding: 0.45rem 0.6rem; border: 1px solid var(--borde); border-radius: 8px; background: var(--superficie); min-height: 38px; }
 .verif-campos select { font: inherit; font-weight: 400; width: 100%; padding: 0.4rem 0.5rem; border: 1px solid var(--borde); border-radius: 8px; background: var(--superficie); min-height: 38px; }
 .opciones-bloqueo { display: flex; gap: 14px; flex-wrap: wrap; font-weight: 500; }
 .opciones-bloqueo label { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: 0.88rem; white-space: nowrap; }

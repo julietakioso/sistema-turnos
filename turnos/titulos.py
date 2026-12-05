@@ -13,6 +13,10 @@ from turnos.modelos import Clienta, Empleada, MotivoVerificacion
 from turnos.telefonos import buscar_duplicado_telefono, extraer_telefono_de_texto
 
 
+# Palabras de un nombre que van en minúscula ("Maria de la Fuente").
+PARTICULAS_DE_NOMBRE = frozenset({"de", "del", "la", "las", "los", "y", "da", "das", "do", "dos", "di", "van", "von"})
+
+
 class TipoEventoCalendar(str, Enum):
     LIBRE = "libre"
     BLOQUEO = "bloqueo"
@@ -101,6 +105,39 @@ def separar_nombre_apellido(nombre_completo: str) -> tuple[str, str, bool]:
     if len(palabras) == 3:
         return palabras[0], " ".join(palabras[1:]), True
     return " ".join(palabras[:2]), " ".join(palabras[2:]), True
+
+
+def separar_observacion(texto: str, clientas: Sequence[Clienta] = ()) -> tuple[str, str, Clienta | None]:
+    """Separa a la clienta de una observación escrita a continuación, sin guion («Jorgelina Lopez manos»).
+
+    Devuelve (nombre, observación, clienta de la lista o None). Se reconoce la observación:
+    - si el principio es justo el nombre de una clienta de la lista: lo que sigue es la observación;
+    - si el nombre viene con mayúscula (al menos dos palabras, como «Jorgelina Lopez» o «María del Carmen») y lo
+      que sigue, todo en minúscula («manos»).
+    Si no se puede saber (por ejemplo «Jorgelina lopez manos» y no está en la lista), todo es el nombre.
+    Es solo para proponer: lo confirma una persona en Verificación.
+    """
+    palabras = texto.split()
+    for k in range(len(palabras), 1, -1):  # primero el nombre más largo: «Ana Ruiz Gómez» antes que «Ana Ruiz»
+        clave = normalizar_texto_busqueda(" ".join(palabras[:k]))
+        iguales = [c for c in clientas if normalizar_texto_busqueda(c.nombre_completo) == clave]
+        if iguales:
+            return " ".join(palabras[:k]), " ".join(palabras[k:]), iguales[0] if len(iguales) == 1 else None
+    i, mayusculas = 0, 0
+    while i < len(palabras):
+        if palabras[i][:1].isupper():
+            i, mayusculas = i + 1, mayusculas + 1
+            continue
+        j = i
+        while j < len(palabras) and palabras[j].lower() in PARTICULAS_DE_NOMBRE:
+            j += 1
+        if i > 0 and j > i and j < len(palabras) and palabras[j][:1].isupper():
+            i = j  # «del» en «María del Carmen»: sigue el nombre
+            continue
+        break
+    if mayusculas >= 2 and 0 < i < len(palabras) and not any(p[:1].isupper() for p in palabras[i:]):
+        return " ".join(palabras[:i]), " ".join(palabras[i:]), None
+    return " ".join(palabras), "", None
 
 
 def buscar_clientas_parecidas(

@@ -69,7 +69,13 @@ from turnos.repositorio import (
     TurnoGuardado,
 )
 from turnos.sesion_google import SesionRequeridaError, SinConexionError
-from turnos.titulos import formatear_titulo_estandar, interpretar_evento_calendar, normalizar_texto_busqueda
+from turnos.telefonos import extraer_telefono_de_texto
+from turnos.titulos import (
+    TipoEventoCalendar,
+    formatear_titulo_estandar,
+    interpretar_evento_calendar,
+    normalizar_texto_busqueda,
+)
 
 DURACIONES = (15, 30, 45, 60, 75, 90, 105, 120)
 HORA_DESDE, HORA_HASTA = time(9), time(19, 30)  # la vista del día se amplía si hace falta (RF7)
@@ -259,15 +265,16 @@ def _ubicar(dia: DiaAgenda, orden: list[int]) -> None:
 
 # ==================================================================== horarios para elegir
 def opciones_de_horario(repo: Repositorio, config: ConfigSistema, empleada_id: int, fecha: date,
-                        duracion_min: int, ahora: datetime) -> tuple[list[dict], list[dict]]:
+                        duracion_min: int, ahora: datetime, excluir: int | None = None) -> tuple[list[dict], list[dict]]:
     """Horarios sugeridos (RF2, pegados al inicio o al turno anterior) y los otros cada 15 min (RF3).
 
     Solo dentro del horario del local y hasta el último turno del día: lo demás es sobreturno.
+    ``excluir``: el turno que se está cambiando, que no ocupa su propio lugar.
     """
     emp = _empleada(config, empleada_id)
     validar_duracion_min(duracion_min)
     desde, hasta = _medianoche(fecha, config), _medianoche(fecha + timedelta(days=1), config)
-    turnos = [g.turno for g in repo.turnos_entre(desde, hasta)]
+    turnos = [g.turno for g in repo.turnos_entre(desde, hasta) if g.turno.id != excluir]
     tz, ultimo = config.zona_horaria, ultimo_inicio_del_dia(config, fecha)
     bloqueos = [b.bloqueo for b in repo.bloqueos_entre(desde, hasta)] + cierres_del_local(config, fecha, tz)
     sugeridos = sugerir_horarios(emp, fecha, duracion_min, turnos, bloqueos, tz, ahora=ahora, ultimo_inicio=ultimo)
@@ -335,6 +342,61 @@ def para_quien(repo: Repositorio, clienta_id: int | None, nombre: str | None) ->
     return ParaQuien(None, limpio)
 
 
+MAX_OBSERVACION = 60
+
+
+def limpiar_observacion(texto: str | None) -> str | None:
+    """La observación del turno («manos», «trae su esmalte»): va en el título, entre la clienta y la empleada.
+
+    Sin espacios de más; vacía es None. Sin guiones, porque en el Calendar separan las partes del título.
+    """
+    limpio = " ".join((texto or "").split())
+    if not limpio:
+        return None
+    if re.search(r"[-–—]", limpio):
+        raise NoSePuedeAgendar("La observación va sin guiones: en el Calendar el guion separa las partes del título.")
+    if len(limpio) > MAX_OBSERVACION:
+        raise NoSePuedeAgendar(f"La observación es muy larga: como mucho {MAX_OBSERVACION} letras.")
+    return limpio
+
+
+def _problema_del_titulo(config: ConfigSistema, emp: Empleada, titulo: str, observacion: str | None) -> str | None:
+    """Qué entendería la sincronización distinto de lo que se quiso poner (None si lo lee igual)."""
+    interp = interpretar_evento_calendar(titulo, emp.color_id, config.empleadas, ())
+    if interp.tipo != TipoEventoCalendar.TURNO:
+        return "bloqueo"
+    if (interp.empleada is None or interp.empleada.id != emp.id or interp.empleada_conflicto is not None
+            or MotivoVerificacion.TITULO_INVALIDO in interp.motivos_verificacion):
+        return "empleada"
+    if normalizar_texto_busqueda(interp.servicio or "") != normalizar_texto_busqueda(observacion or ""):
+        return "observacion"
+    return None
+
+
+def titulo_del_turno(config: ConfigSistema, emp: Empleada, nombre: str, observacion: str | None) -> str:
+    """Título estándar (RF14) que la sincronización va a leer igual: misma empleada y misma observación.
+
+    Si no (por ejemplo, una observación que se parece al nombre de una empleada, o una clienta que se llama
+    como un bloqueo), NoSePuedeAgendar con qué cambiar, para no dejar en el Calendar algo que después se
+    interprete mal.
+    """
+    titulo = formatear_titulo_estandar(nombre, emp.nombre, observacion)
+    problema = _problema_del_titulo(config, emp, titulo, observacion)
+    if problema is None:
+        return titulo
+    if observacion and _problema_del_titulo(config, emp, formatear_titulo_estandar(nombre, emp.nombre), None) is None:
+        if extraer_telefono_de_texto(observacion)[0]:
+            raise NoSePuedeAgendar("La observación no puede llevar un teléfono: el sistema lo tomaría como el de la "
+                                   "clienta.")
+        raise NoSePuedeAgendar(f"«{observacion}» se confunde con el nombre de una empleada: escribí la observación "
+                               "de otra forma.")
+    if problema == "bloqueo":
+        raise NoSePuedeAgendar(f"«{titulo}» en el Calendar se tomaría como LIBRE o como un bloqueo: escribí la "
+                               "clienta con nombre y apellido.")
+    raise NoSePuedeAgendar(f"«{nombre}» se confunde con el nombre de una empleada: escribí la clienta con nombre y "
+                           "apellido.")
+
+
 def _pedir_que_se_cargue(repo: Repositorio, config: ConfigSistema, g: TurnoGuardado, ahora: datetime) -> None:
     """Turno de una clienta que no está en la lista: queda en Verificación para cargarla cuando se pueda
     (hace falta para el recordatorio), igual que si se hubiera agendado desde el celular (RF16)."""
@@ -351,7 +413,7 @@ def _pedir_que_se_cargue(repo: Repositorio, config: ConfigSistema, g: TurnoGuard
 # ==================================================================== agendar
 def revisar_turno(repo: Repositorio, config: ConfigSistema, *, clienta_id: int | None, empleada_id: int,
                   inicio: datetime, fin: datetime, controlar_ultimo: bool = True,
-                  en_sobreturno: bool = False) -> list[str]:
+                  en_sobreturno: bool = False, excluir: int | None = None, solo_clienta: bool = False) -> list[str]:
     """Avisos que hay que confirmar antes de agendar (RF5, RF6). Si no se puede, NoSePuedeAgendar.
 
     Sobreturno es solo lo que queda fuera del horario del local. Que la empleada no trabaje a esa
@@ -360,13 +422,17 @@ def revisar_turno(repo: Repositorio, config: ConfigSistema, *, clienta_id: int |
     ``controlar_ultimo``: avisar si arranca fuera del horario del local o después del último turno
     del día (sobreturno). En dos turnos seguidos solo se controla el 1°, que es cuando llega la clienta.
     ``en_sobreturno``: el 2° de dos turnos seguidos cuando el 1° ya es sobreturno.
+    ``excluir``: el turno que se está cambiando (no se pisa consigo mismo).
+    ``solo_clienta``: el horario no cambia (ya estaba así): solo se mira que la clienta no tenga otro turno a la vez.
     """
     emp = _empleada(config, empleada_id)
     tz = config.zona_horaria
     dia = inicio.astimezone(tz).date()
     desde, hasta = _medianoche(dia, config), _medianoche(dia + timedelta(days=1), config)
-    guardados = repo.turnos_entre(desde, hasta)
+    guardados = [g for g in repo.turnos_entre(desde, hasta) if g.turno.id != excluir]
     turnos = [g.turno for g in guardados]
+    if solo_clienta:
+        return _avisos_de_la_clienta(config, clienta_id, inicio, fin, turnos)
     titulos = {g.turno.id: g.titulo for g in guardados}
     bloqueos_g = repo.bloqueos_entre(desde, hasta)
     avisos: list[str] = []
@@ -392,15 +458,19 @@ def revisar_turno(repo: Repositorio, config: ConfigSistema, *, clienta_id: int |
         if b.bloqueo in choque.bloqueos_en_conflicto:
             avisos.append(f"{emp.nombre} tiene un bloqueo «{b.titulo}» de "
                           f"{texto_hora(max(b.bloqueo.inicio, desde).time())} a {texto_hora(min(b.bloqueo.fin, hasta).time())}.")
+    return avisos + _avisos_de_la_clienta(config, clienta_id, inicio, fin, turnos)
+
+
+def _avisos_de_la_clienta(config: ConfigSistema, clienta_id: int | None, inicio: datetime, fin: datetime,
+                          turnos: list[Turno]) -> list[str]:
+    """La clienta ya tiene otro turno a esa hora (RF6): hasta 2 a la vez, con aviso; 3, no."""
     simultaneos = verificar_simultaneos_clienta(clienta_id, inicio, fin, turnos)
     if not simultaneos.permitido:
         raise NoSePuedeAgendar("La clienta ya tiene 2 servicios a esa hora: es el máximo al mismo tiempo.")
     nombres = {e.id: e.nombre for e in config.empleadas}
-    for t in simultaneos.turnos_superpuestos:
-        con = nombres.get(t.empleada_id, "otra empleada")
-        avisos.append(f"La clienta ya tiene un turno con {con} de {texto_hora(t.inicio.time())} a "
-                      f"{texto_hora(t.fin.time())}: {_superposicion(inicio, fin, t.inicio, t.fin)}.")
-    return avisos
+    return [f"La clienta ya tiene un turno con {nombres.get(t.empleada_id, 'otra empleada')} de "
+            f"{texto_hora(t.inicio.time())} a {texto_hora(t.fin.time())}: {_superposicion(inicio, fin, t.inicio, t.fin)}."
+            for t in simultaneos.turnos_superpuestos]
 
 
 def agendar_turno(
@@ -428,8 +498,8 @@ def agendar_turno(
     emp = _empleada(config, empleada_id)
     para = para_quien(repo, clienta_id, nombre_clienta)
     fin = inicio + timedelta(minutes=duracion_min)
-    if servicio and re.search(r"[-–—]", servicio):
-        raise NoSePuedeAgendar("El servicio va sin guiones: en el Calendar el guion separa las partes del título.")
+    servicio = limpiar_observacion(servicio)
+    titulo_del_turno(config, emp, para.nombre, servicio)  # que la sincronización lo lea igual
     if inicio < ahora - timedelta(minutes=5):
         raise NoSePuedeAgendar("Ese horario ya pasó.")
     avisos = revisar_turno(repo, config, clienta_id=para.clienta_id, empleada_id=emp.id, inicio=inicio, fin=fin)
@@ -577,8 +647,9 @@ def agendar_turnos_seguidos(
             raise NoSePuedeAgendar("Elegí la duración de cada turno (de 15 min a 2 h).") from exc
     emp_a, emp_b = _empleada(config, empleada_a), _empleada(config, empleada_b)
     para = para_quien(repo, clienta_id, nombre_clienta)
-    if servicio and re.search(r"[-–—]", servicio):
-        raise NoSePuedeAgendar("El servicio va sin guiones: en el Calendar el guion separa las partes del título.")
+    servicio = limpiar_observacion(servicio)
+    for emp in (emp_a, emp_b):
+        titulo_del_turno(config, emp, para.nombre, servicio)
     fin_a = inicio_a + timedelta(minutes=duracion_a)
     inicio_b, fin_b = fin_a, fin_a + timedelta(minutes=duracion_b)
     if inicio_a < ahora - timedelta(minutes=5):

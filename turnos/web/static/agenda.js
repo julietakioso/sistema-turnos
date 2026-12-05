@@ -1,6 +1,7 @@
 // Agenda: fecha con calendario del mes, clienta con sugerencias y alta rápida, turno Simple o Dos juntos,
 // horarios (sugeridos, otros c/15 min, fuera de su horario y sobreturno), la vista del día (alto fijo, con zoom),
-// tocar un LIBRE para precargarlo, tocar un turno para cancelarlo (RF1-RF7) y el panel de Verificación (RF16).
+// tocar un LIBRE para precargarlo, tocar un turno para cambiarlo o cancelarlo (RF1-RF7) y el panel de
+// Verificación (RF16). Al cambiar un turno, el mismo formulario de arriba queda en modo «Guardar cambios».
 (function () {
   "use strict";
   const $ = (id) => document.getElementById(id);
@@ -24,17 +25,21 @@
   const verHora = (t) => t.replace(/^0(?=\d:)/, ""); // "09:30" → "9:30"
   const grupoDos = (k) => document.querySelector(`#bloque-dos [data-campo="${k}"]`);
   const horarioEmp = Object.fromEntries(datos.empleadas.map((e) => [e.id, e.horario]));
+  const editando = datos.editando; // el turno que se está cambiando (o null)
+  const verbo = editando ? "guardar" : "agendar";
   // Sobreturno es solo lo que queda fuera del horario del local. Que la empleada no trabaje a esa hora no es
   // sobreturno: al agendar se avisa aparte y se confirma igual.
   const ayudaFuera = (id) => (horarioEmp[id]
     ? `Una hora en que ${nombreEmp[id]} no trabaja (ese día está ${horarioEmp[id]})` : `${nombreEmp[id]} no trabaja este día`) +
-    ", con el local abierto. No es sobreturno: al agendar te avisa y te pide confirmar.";
+    `, con el local abierto. No es sobreturno: al ${verbo} te avisa y te pide confirmar.`;
   const AYUDA_SOBRETURNO = `Fuera del horario del local: antes de que abra, después del último turno (${datos.ultimo_turno}) ` +
-    "o un día que no abre. También sirve para dar un turno encima de otro. Al agendar te avisa y te pide confirmar.";
+    `o un día que no abre. También sirve para dar un turno encima de otro. Al ${verbo} te avisa y te pide confirmar.`;
+  const AYUDA_A_ESA_HORA = `Al ${verbo} te avisa lo que pasa a esa hora y te pide confirmar.`;
 
   // ---------------------------------------------------------------- lo elegido viaja al cambiar de día
   function parametrosSeleccion() {
     const p = new URLSearchParams();
+    if (editando) p.set("editar", editando);
     if ($("clienta_id").value) p.set("clienta_id", $("clienta_id").value);
     else if (campo.value.trim()) p.set("clienta_nombre", campo.value.trim());
     if ($("servicio").value.trim()) p.set("servicio", $("servicio").value.trim());
@@ -172,7 +177,7 @@
     const iguales = mismoNombre(texto);
     $("clienta-libre-texto").textContent = iguales.length > 1 ?
       `Hay ${iguales.length} clientas que se llaman así: elegí la que es de la lista.` :
-      "No está en la lista: se agenda con este nombre y queda en Verificación para cargarla después.";
+      `No está en la lista: se ${editando ? "guarda" : "agenda"} con este nombre y queda en Verificación para cargarla después.`;
     $("cargar-ahora").hidden = iguales.length > 1;
   }
   $("cargar-ahora").addEventListener("click", () => abrirNueva(campo.value.trim()));
@@ -379,7 +384,14 @@
     $("hora-manual").hidden = true;
     $("nota-hora").hidden = true;
     if (!estado.empleada || !estado.dur) { ayuda(cont, "Elegí empleada y duración para ver los horarios."); return; }
-    const r = await traer(`/agenda/horarios?empleada=${estado.empleada}&fecha=${datos.fecha}&dur=${estado.dur}`);
+    if (editando && estado.dur === datos.dur_rara) {
+      // Cargado a mano con una duración que no está entre las de siempre: se deja y se escribe la hora.
+      ayuda(cont, "Con esa duración no hay horarios para elegir: escribí la hora, o elegí otra duración para verlos.");
+      abrirManual(AYUDA_A_ESA_HORA, estado.deseado, false);
+      return;
+    }
+    const excluir = editando ? `&excluir=${editando}` : ""; // el turno que se cambia no ocupa su propio lugar
+    const r = await traer(`/agenda/horarios?empleada=${estado.empleada}&fecha=${datos.fecha}&dur=${estado.dur}${excluir}`);
     if (pedido !== pedidoHorarios) return; // mientras tanto se eligió otra cosa
     if (r.error) { ayuda(cont, r.error); return; }
     if (!r.sugeridos.length) {
@@ -401,7 +413,7 @@
   function volverALaHora() {
     const hora = estado.deseado;
     if (!hora) return;
-    if (estado.manual) { abrirManual("Al agendar te avisa lo que pasa a esa hora y te pide confirmar.", hora, false); return; }
+    if (estado.manual) { abrirManual(AYUDA_A_ESA_HORA, hora, false); return; }
     const chip = document.querySelector(`#horarios .chip-hora[data-inicio="${hora}"], #otros .chip-hora[data-inicio="${hora}"]`);
     if (chip) {
       if (chip.parentNode.id === "otros") {
@@ -416,7 +428,7 @@
     $("nota-hora").hidden = false;
   }
   $("usar-igual").addEventListener("click", () => {
-    abrirManual("Al agendar te avisa lo que pasa a esa hora y te pide confirmar.", estado.deseado);
+    abrirManual(AYUDA_A_ESA_HORA, estado.deseado);
   });
 
   function abrirManual(texto, hora = null, enfocar = true) {
@@ -590,9 +602,9 @@
     $("f-manual").value = estado.manual ? "1" : "";
     ["a", "da", "b", "db"].forEach((k) => { $(`f-${k}`).value = estado[k] || ""; });
     $("f-inicio_a").value = estado.opcion ? estado.opcion.inicio_a : "";
-    let texto = "Agendar", listo = false;
+    let texto = editando ? "Guardar cambios" : "Agendar", listo = false;
     if (estado.modo === "uno" && estado.inicio) {
-      texto = `Agendar ${verHora(estado.inicio)}–${verHora(estado.fin)}`;
+      if (!editando) texto = `Agendar ${verHora(estado.inicio)}–${verHora(estado.fin)}`;
       listo = hayClienta && Boolean(estado.empleada && estado.dur);
     }
     if (estado.modo === "dos" && estado.opcion && estado.opcion.fin_b) {
@@ -648,7 +660,8 @@
     $("dt-grupo").hidden = !info.grupo;
     $("dt-grupo").textContent = info.grupo ? `Turno seguido con ${info.grupo}` : "";
     $("dt-nota").hidden = info.cancelable;
-    $("dt-nota").textContent = info.cancelable ? "" : "Ya empezó: no se cancela desde el sistema.";
+    $("dt-nota").textContent = info.cancelable ? "" : "Ya empezó: no se cambia ni se cancela desde el sistema.";
+    $("dt-editar").href = info.editar;
     $("dt-acciones").hidden = !info.cancelable || datos.solo_lectura;
     $("dt-confirmar").hidden = true;
     $("dt-confirmar").action = `/agenda/turno/${el.dataset.turno}/cancelar`;
@@ -761,7 +774,7 @@
   });
   aplicarZoom(zoom);
   (function lugarInicial() {
-    const nuevo = linea.querySelector(".evento.nuevo");
+    const nuevo = linea.querySelector(".evento.nuevo") || linea.querySelector(".evento.editado");
     if (nuevo) { mostrarEnCaja(nuevo, false); return; }
     if (datos.fecha === datos.hoy) {
       const ahora = new Date();
@@ -786,6 +799,10 @@
       if (b) abrir(b.getAttribute("aria-expanded") === "true" ? null : b.dataset.abrir);
     });
     v.querySelectorAll("[data-cerrar]").forEach((x) => x.addEventListener("click", () => abrir(null)));
+    // En «Es otra clienta», Enter en la observación no puede elegir a la primera de la lista.
+    v.querySelectorAll('[data-panel="otra"] input[name="observacion"]').forEach((x) => x.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") ev.preventDefault();
+    }));
     const buscador = v.querySelector(".buscar-clienta");
     if (!buscador) return;
     const resultados = v.querySelector(".resultados-clienta");
@@ -840,7 +857,7 @@
     ["empleada", "dur", "a", "da", "b", "db"].forEach((k) => {
       if (sel[k] && Number(sel[k]) > 0) estado[k] = Number(sel[k]);
     });
-    const modo = sel.modo === "dos" ? "dos" : "uno";
+    const modo = sel.modo === "dos" && !editando ? "dos" : "uno";
     const hora = ordenarHora((modo === "dos" ? (sel.inicio_a || sel.inicio) : (sel.inicio || sel.inicio_a)) || "");
     estado.deseado = hora;
     estado.manual = Boolean(hora && sel.manual && modo === "uno");
