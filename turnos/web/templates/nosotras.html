@@ -62,6 +62,19 @@
   </form>
 </section>
 
+<section class="tarjeta libres-adelante" id="libres-adelante">
+  <h2>LIBRE en el Calendar</h2>
+  <p class="texto-suave">Hasta cuándo el sistema deja los LIBRE de cada una en el Calendar, para agendar desde el celular. Desde el sistema se puede agendar cualquier día, sin límite.</p>
+  <form method="post" action="{{ url_for('guardar_libres_adelante') }}" class="fila-adelante">
+    <input type="hidden" name="csrf" value="{{ token_csrf }}">
+    <label for="semanas-adelante">Desde hoy hasta dentro de</label>
+    <select id="semanas-adelante" name="semanas">
+      {% for n, texto in opciones_adelante %}<option value="{{ n }}"{% if n == semanas_adelante %} selected{% endif %}>{{ texto }}</option>{% endfor %}
+    </select>
+    <button type="submit" class="boton">Guardar</button>
+  </form>
+</section>
+
 <section class="tarjeta dias-cerrados" id="dias-cerrados">
   <h2>Feriados y días sin trabajar</h2>
   <p class="texto-suave">Esos días no se ofrecen turnos ni LIBRE, y en el Calendar aparece «FERIADO - …» o «CERRADO - …» para que lo vean todas. Los turnos que ya estaban no se borran: quedan en Verificación.</p>

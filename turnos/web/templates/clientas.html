@@ -3,7 +3,10 @@
 {% block contenido %}
 <div class="encabezado">
   <h1>Clientas</h1>
-  <a class="boton" href="{{ url_for('nueva_clienta') }}">+ Nueva clienta</a>
+  <div class="acciones-encabezado">
+    <a class="boton-secundario" href="{{ url_for('importar_clientas') }}">Importar del Calendar</a>
+    <a class="boton" href="{{ url_for('nueva_clienta') }}">+ Nueva clienta</a>
+  </div>
 </div>
 
 {% if recien %}
