@@ -114,6 +114,10 @@ class Repositorio:
             if fila["id"] not in ids:
                 c.execute("UPDATE empleadas SET color_id = ? WHERE id = ?", (f"~baja-{fila['id']}", fila["id"]))
 
+    def nombres_de_empleadas(self) -> dict[int, str]:
+        """Todas las que tuvieron turnos, también las que se borraron en Nosotras."""
+        return {f["id"]: f["nombre"] for f in self.conexion.execute("SELECT id, nombre FROM empleadas")}
+
     def clientas(self) -> list[Clienta]:
         return listar_clientas(self.conexion)
 
@@ -254,6 +258,10 @@ class Repositorio:
             motivo=fila["motivo"],
         )
         return BloqueoGuardado(bloqueo=bloqueo, titulo=fila["titulo"], color=fila["color"])
+
+    def obtener_bloqueo(self, bloqueo_id: int) -> BloqueoGuardado | None:
+        fila = self.conexion.execute("SELECT * FROM bloqueos WHERE id = ?", (bloqueo_id,)).fetchone()
+        return None if fila is None else self._bloqueo(fila)
 
     def bloqueos_con_evento(self) -> dict[str, BloqueoGuardado]:
         filas = self.conexion.execute("SELECT * FROM bloqueos WHERE evento_google_id IS NOT NULL")

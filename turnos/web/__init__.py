@@ -82,6 +82,10 @@ from turnos.local import (
     turnos_fuera_del_horario,
 )
 from turnos.modelos import ConfigSistema, DiaCerrado, Empleada
+from turnos.pendientes import OpcionesDelPendiente, opciones_del_pendiente
+from turnos.pendientes import cancelar as cancelar_del_pendiente
+from turnos.pendientes import dejar_asi as dejar_asi_los_turnos
+from turnos.pendientes import elegir_empleada
 from turnos.proceso_sync import (
     AVISO_SESION,
     AVISO_SIN_CONEXION,
@@ -102,6 +106,7 @@ from turnos.telefonos import (
 )
 from turnos.titulos import normalizar_texto_busqueda
 from turnos.verificacion import (
+    MOTIVOS_DEL_TITULO,
     BloqueoPropuesto,
     ClientaDelPendiente,
     DatosBloqueoInvalidosError,
@@ -250,7 +255,8 @@ def _bloqueo_propuesto(b: BloqueoPropuesto | None) -> dict | None:
     """Lo que el panel precarga para pasar el evento a bloqueo (lo que dice el evento)."""
     if b is None:
         return None
-    return {"empleada": str(b.empleada_id) if b.empleada_id is not None else "local", "todo_el_dia": False,
+    # Si no se sabe de quién es, se elige: «todo el local» de entrada podría cerrar el día por error.
+    return {"empleada": str(b.empleada_id) if b.empleada_id is not None else "", "todo_el_dia": False,
             "fecha": b.fecha.isoformat(), "fecha_hasta": b.fecha.isoformat(), "desde": texto_hora(b.desde),
             "hasta": texto_hora(b.hasta), "motivo": b.motivo}
 
@@ -524,10 +530,13 @@ def crear_app(
                     "fecha": libre.bloque.inicio.date().isoformat(), "turno_id": None, "orden": libre.bloque.inicio,
                 })
                 continue
+            opciones = opciones_del_pendiente(repo, cfg, v, momento)
             pendientes.append({
                 "id": v.id,
                 "clave": v.motivo.value,
                 "clienta": _opciones_de_clienta(clienta_del_pendiente(repo, cfg, v)) if turno else None,
+                "opciones": _opciones_de_turnos(opciones, v, fondos, momento) if opciones else None,
+                "ignorar": v.motivo in MOTIVOS_DEL_TITULO and len(v.turno_ids) == 1 and turno is not None,
                 # Pasar a bloqueo borra el evento original: solo si todavía no empezó (lo que pasó no se borra).
                 "bloqueo": _bloqueo_propuesto(bloqueo_del_pendiente(repo, cfg, v)) if turno and turno.inicio >= momento else None,
                 "motivo": MOTIVOS_TEXTO.get(v.motivo, v.motivo.value),
@@ -587,6 +596,25 @@ def crear_app(
             error_verif=error_verif,
             editando=_editando(editando, nombres),
         )
+
+    def _opciones_de_turnos(o: OpcionesDelPendiente, v, fondos: dict[str, str], momento: datetime) -> dict:  # noqa: ANN001
+        """Lo que el panel ofrece para un pendiente de turnos: elegir la empleada, pasarlo, cambiarlo, cancelarlo…"""
+        nombres = repositorio().nombres_de_empleadas()
+
+        def emp(e: Empleada) -> dict:
+            return {"id": e.id, "nombre": e.nombre, "color": fondos.get(e.color_id, COLOR_DESCONOCIDO)}
+
+        return {
+            "nota": o.nota, "empezado": o.empezado, "dejar_asi": o.dejar_asi, "cancelar": o.cancelar,
+            "elegir": [emp(e) for e in o.elegir], "pasar": [emp(e) for e in o.pasar],
+            "sin_pasar": v.motivo.value in ("conflicto_bloqueo", "empleada_de_baja") and not o.pasar and not o.empezado,
+            "turnos": [{
+                "id": g.turno.id, "titulo": g.titulo, "cuando": _cuando(g.turno.inicio, g.turno.fin),
+                "empleada": nombres.get(g.turno.empleada_id, ""),
+                "editar": url_for("agenda", fecha=g.turno.inicio.date().isoformat(), editar=g.turno.id)
+                if g.turno.inicio >= momento else None,
+            } for g in o.turnos],
+        }
 
     def _editando(e: TurnoParaEditar | None, nombres: dict[int, str]) -> dict | None:
         """El turno que se está cambiando: arriba se avisa cuál es y cómo salir sin cambiar nada."""
@@ -884,6 +912,53 @@ def crear_app(
             texto += (f" Ojo: en ese rato hay {r.turnos_debajo} turno{'s' if r.turnos_debajo > 1 else ''} de clientas: "
                       "no se borran y quedan en Verificación para pasarlos a otra o cambiarlos.")
         flash(texto, "verif-exito")
+        return redirect(volver_a_la_agenda())
+
+    @app.post("/verificacion/<int:verificacion_id>/empleada")
+    def verificacion_empleada(verificacion_id: int):  # noqa: ANN202
+        """«Es de Juli» / «Pasar a Nico»: el turno queda con esa empleada a la misma hora."""
+        empleada_id = request.form.get("empleada_id", type=int) or 0
+        cfg, repo = config_vigente(), repositorio()
+        try:
+            r = elegir_empleada(repo, cliente_google(), cfg, verificacion_id=verificacion_id, empleada_id=empleada_id,
+                                ahora=ahora())
+        except AvisosAlAgendar as exc:
+            # Hay algo para avisar (por ejemplo, no trabaja a esa hora): se confirma cambiando el turno.
+            v = next(x for x in repo.verificaciones() if x.id == verificacion_id)
+            editando = turno_para_editar(repo, cfg, v.turno_ids[0], ahora())
+            seleccion = {**_seleccion_del_turno(editando), "empleada": str(empleada_id), "manual": "1"}
+            return mostrar_agenda(editando.fecha, seleccion=seleccion, avisos=exc.avisos, editando=editando), 409
+        except NoSePuedeAgendar as exc:
+            flash(str(exc), "verif-error")
+            return redirect(volver_a_la_agenda())
+        if r.sin_cambios:
+            flash("Listo: el turno ya estaba así.", "verif-exito")
+        else:
+            empleada = next((e.nombre for e in cfg.empleadas if e.id == r.despues.turno.empleada_id), "")
+            flash(f"Listo: el {_que_turno(r.despues)} quedó con {empleada}. En el Calendar dice «{r.despues.titulo}».",
+                  "verif-exito")
+        return redirect(volver_a_la_agenda())
+
+    @app.post("/verificacion/<int:verificacion_id>/dejar-turnos")
+    def verificacion_dejar_turnos(verificacion_id: int):  # noqa: ANN202
+        try:
+            dejar_asi_los_turnos(repositorio(), verificacion_id=verificacion_id)
+        except NoSePuedeAgendar as exc:
+            flash(str(exc), "verif-error")
+            return redirect(volver_a_la_agenda())
+        flash("Listo: los turnos quedan como están.", "verif-exito")
+        return redirect(volver_a_la_agenda())
+
+    @app.post("/verificacion/<int:verificacion_id>/cancelar")
+    def verificacion_cancelar(verificacion_id: int):  # noqa: ANN202
+        try:
+            g = cancelar_del_pendiente(repositorio(), cliente_google(), verificacion_id=verificacion_id,
+                                       turno_id=request.form.get("turno_id", type=int) or 0, ahora=ahora())
+        except NoSePuedeAgendar as exc:
+            flash(str(exc), "verif-error")
+            return redirect(volver_a_la_agenda())
+        flash(f"Listo: se canceló «{g.titulo}» ({_cuando(g.turno.inicio, g.turno.fin)}). Se borró del Calendar.",
+              "verif-exito")
         return redirect(volver_a_la_agenda())
 
     @app.post("/verificacion/<int:verificacion_id>/ignorar")

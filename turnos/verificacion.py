@@ -52,6 +52,8 @@ _EMPLEADA_SIN_CONFIRMAR = frozenset({
     MotivoVerificacion.SIN_COLOR,
     MotivoVerificacion.TITULO_INVALIDO,
 })
+# Lo que dice el título de un turno: se puede pasar a bloqueo o ignorar si no es un turno de una clienta.
+MOTIVOS_DEL_TITULO = MOTIVOS_DE_CLIENTA | _EMPLEADA_SIN_CONFIRMAR
 _CAMBIO_EN_EL_CALENDAR = ("Ese turno cambió en el Calendar hace un momento: esperá unos segundos a que se "
                           "actualice y probá de nuevo.")
 
@@ -392,7 +394,7 @@ class BloqueoPropuesto:
 
 
 def bloqueo_del_pendiente(repo: Repositorio, config: ConfigSistema, v: VerificacionGuardada) -> BloqueoPropuesto | None:
-    if v.motivo not in MOTIVOS_DE_CLIENTA or len(v.turno_ids) != 1:
+    if v.motivo not in MOTIVOS_DEL_TITULO or len(v.turno_ids) != 1:
         return None
     try:
         g = repo.obtener_turno(v.turno_ids[0])
@@ -435,7 +437,12 @@ def pasar_a_bloqueo(repo: Repositorio, cliente: ClienteCalendar | None, config: 
 
     Si el evento ya empezó no se hace: lo que ya pasó nunca se borra del Calendar (RNF9).
     """
-    _, g = _pendiente_de_clienta(repo, verificacion_id)
+    v = next((x for x in repo.verificaciones() if x.id == verificacion_id), None)
+    if v is None:
+        raise NoSePuedeResolver("Ese pendiente ya se resolvió.")
+    if v.motivo not in MOTIVOS_DEL_TITULO or len(v.turno_ids) != 1:
+        raise NoSePuedeResolver("Ese pendiente no se pasa a bloqueo.")
+    g = _turno_activo(repo, v.turno_ids[0])
     if g.turno.inicio < ahora:
         raise NoSePuedeResolver(f"«{g.titulo}» ya empezó, y lo que ya pasó no se borra del Calendar: "
                                 "usá «Dejar así» o «Ignorar».")
