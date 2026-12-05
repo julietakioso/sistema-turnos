@@ -122,7 +122,7 @@ def _del_titulo(repo: Repositorio, config: ConfigSistema, g: TurnoGuardado) -> _
     """
     interp = interpretar_evento_calendar(g.titulo, g.color, config.empleadas, repo.clientas())
     # Lo que dice el título ahora (la copia en la base puede ser de cómo se leía el título antes).
-    observacion = interp.servicio or ""
+    observacion = _observacion_posible(repo, config, interp.servicio or "")
     original = interp.nombre_clienta_detectado or ""
     clienta = None
     if g.turno.clienta_id is not None:
@@ -136,6 +136,23 @@ def _del_titulo(repo: Repositorio, config: ConfigSistema, g: TurnoGuardado) -> _
     if not observacion:
         nombre, observacion, _ = separar_observacion(nombre)
     return _DelTitulo(None, nombre, observacion, interp.telefono_extraido, original, numero)
+
+
+def _observacion_posible(repo: Repositorio, config: ConfigSistema, observacion: str) -> str:
+    """La observación del título, salvo que sea (o se parezca a) el nombre de una empleada: «Ana Ruiz - Sofi»
+    con Sofi borrada en Nosotras, o «Ana Ruiz - Juli» con el color de otra. Eso no se precarga."""
+    if not observacion:
+        return ""
+    clave = normalizar_texto_busqueda(observacion)
+    nombres = [*repo.nombres_de_empleadas().values(), *(n for e in config.empleadas for n in (e.nombre, *e.nombres_anteriores))]
+    if any(normalizar_texto_busqueda(n) == clave for n in nombres):
+        return ""
+    if config.empleadas:
+        try:
+            titulo_del_turno(config, config.empleadas[0], "Clienta Prueba", observacion)
+        except NoSePuedeAgendar:
+            return ""
+    return observacion
 
 
 def _seguido(repo: Repositorio, config: ConfigSistema, g: TurnoGuardado) -> str | None:
@@ -261,6 +278,11 @@ def editar_turno(
             cerrar = True  # la empleada, el color y el título quedaron claros
         if cerrar:
             repo.cambiar_estado_verificacion(p.id, EstadoVerificacion.RESUELTA)
+    if t.grupo_id:  # Dos juntos: al cambiar uno, ya se revisó el par
+        for otro in repo.turnos_del_grupo(t.grupo_id):
+            for p in repo.verificaciones_de_turno(otro.turno.id):
+                if p.motivo == MotivoVerificacion.CAMBIO_TURNO_SEGUIDO:
+                    repo.cambiar_estado_verificacion(p.id, EstadoVerificacion.RESUELTA)
     # Elegida de la lista para un turno sin cargar: si no tiene teléfono, se le guarda el del título (RF15).
     telefono_guardado = (para.clienta is not None and t.clienta_id is None
                          and _completar_telefono(repo, para.clienta, antes.telefono))

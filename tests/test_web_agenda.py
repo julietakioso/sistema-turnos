@@ -518,3 +518,59 @@ def test_es_ella_guarda_el_telefono_que_trae_el_turno(entorno):
     assert "Se guardó el teléfono del turno en su ficha." in texto
     from turnos.clientas import obtener_clienta
     assert obtener_clienta(entorno["repo"].conexion, julieta.id).telefono == "5491144455676"
+
+
+# --- Verificación: pendientes de turnos (empleada, encimados) --------------------------------
+
+
+def _sync(entorno):
+    from turnos.sincronizacion import Sincronizador
+    cliente = ClienteCalendar(entorno["servicio"], "cal-prueba", TZ, solo_lectura=False)
+    return Sincronizador(entorno["repo"], cliente, cargar_config(entorno["ruta"])).sincronizar()
+
+
+def _a_mano(entorno, titulo: str, desde: str, hasta: str, color: str | None = "4") -> str:
+    def instante(hhmm: str) -> str:
+        return datetime.combine(FECHA, datetime.strptime(hhmm, "%H:%M").time(), tzinfo=TZ).isoformat()
+    campos = {"summary": titulo, "start": {"dateTime": instante(desde)}, "end": {"dateTime": instante(hasta)}}
+    if color:
+        campos["colorId"] = color
+    return entorno["servicio"].agregar_evento(**campos)["id"]
+
+
+def test_de_quien_es_desde_el_panel(entorno):
+    evento = _a_mano(entorno, "Ana Ruiz - Nati", "12:00", "13:00", color="4")  # color de Lara, título de Nati
+    _sync(entorno)
+    [v] = entorno["repo"].verificaciones()
+    texto = _texto(entorno["navegador"].get(f"/agenda?fecha={FECHA.isoformat()}"))
+    assert "No queda claro si es de Lara o de Nati." in texto and "¿De quién es?" in texto
+    assert texto.count(f'action="/verificacion/{v.id}/empleada"') == 2 and "Otra: cambiar turno" in texto
+
+    navegador = entorno["navegador"]
+    if FECHA.weekday() != 0:  # Nati trabaja solo los lunes: elegirla pide confirmar cambiando el turno
+        respuesta = navegador.post(f"/verificacion/{v.id}/empleada", data={"empleada_id": "2", "volver": _volver(),
+                                                                         "csrf": _csrf(navegador)})
+        texto = _texto(respuesta)
+        assert respuesta.status_code == 409 and "Cambiando el turno «Ana Ruiz - Nati»" in texto
+        assert "Nati no trabaja los" in texto and "Guardar igual" in texto
+    respuesta = navegador.post(f"/verificacion/{v.id}/empleada", data={"empleada_id": "1", "volver": _volver(),
+                                                                     "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302 and entorno["servicio"].eventos[evento]["summary"] == "Ana Ruiz - Lara"
+    assert "quedó con Lara" in _texto(navegador.get(respuesta.headers["Location"]))
+    assert entorno["repo"].verificaciones() == []
+
+
+def test_turnos_encimados_en_el_panel(entorno):
+    _a_mano(entorno, "Ana Ruiz - Lara", "12:00", "13:00")
+    _a_mano(entorno, "Bea Sosa - Lara", "12:30", "13:30")
+    _sync(entorno)
+    from turnos.modelos import MotivoVerificacion
+    [v] = entorno["repo"].verificaciones(motivo=MotivoVerificacion.TURNOS_SUPERPUESTOS)
+    texto = _texto(entorno["navegador"].get(f"/agenda?fecha={FECHA.isoformat()}"))
+    assert "Se pisan 30 min, de 12:30 a 13:00." in texto and texto.count("&amp;editar=") >= 2
+    assert f'action="/verificacion/{v.id}/cancelar"' in texto and f'action="/verificacion/{v.id}/dejar-turnos"' in texto
+    respuesta = entorno["navegador"].post(f"/verificacion/{v.id}/dejar-turnos", data={
+        "volver": _volver(), "csrf": _csrf(entorno["navegador"])})
+    assert respuesta.status_code == 302
+    assert entorno["repo"].verificaciones(motivo=MotivoVerificacion.TURNOS_SUPERPUESTOS) == []
+    assert "los turnos quedan como están" in _texto(entorno["navegador"].get(respuesta.headers["Location"]))

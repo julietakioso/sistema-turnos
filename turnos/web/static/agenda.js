@@ -785,16 +785,16 @@
   // ---------------------------------------------------------------- panel de Verificación (RF16)
   const enCelular = window.matchMedia("(max-width: 600px)");
   document.querySelectorAll(".verif").forEach((v) => {
-    const acciones = v.querySelector(".verif-acciones");
-    if (!acciones) return;
+    if (!v.querySelector("[data-abrir]")) return;
     const paneles = [...v.querySelectorAll(".verif-panel[data-panel]")];
+    // Los botones que abren un panel pueden estar en la fila de acciones o en la lista de turnos (Cancelar).
     const abrir = (cual) => {
       paneles.forEach((f) => { f.hidden = f.dataset.panel !== cual; });
-      acciones.querySelectorAll("[data-abrir]").forEach((b) => b.setAttribute("aria-expanded", String(b.dataset.abrir === cual)));
+      v.querySelectorAll("[data-abrir]").forEach((b) => b.setAttribute("aria-expanded", String(b.dataset.abrir === cual)));
       const panel = paneles.find((f) => f.dataset.panel === cual);
       if (panel) panel.scrollIntoView({ block: "nearest", behavior: "smooth" });
     };
-    acciones.addEventListener("click", (ev) => {
+    v.addEventListener("click", (ev) => {
       const b = ev.target.closest("[data-abrir]");
       if (b) abrir(b.getAttribute("aria-expanded") === "true" ? null : b.dataset.abrir);
     });

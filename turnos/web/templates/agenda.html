@@ -284,6 +284,71 @@
             </div>
           </form>
 
+        {% endif %}
+        {% if p.opciones and not solo_lectura %}
+          {% set o = p.opciones %}
+          <p class="verif-nota">{{ o.nota }}</p>
+          {% if o.turnos|length > 1 %}
+          <ul class="verif-turnos">
+            {% for t in o.turnos %}
+            <li>
+              <span><b>{{ t.titulo }}</b> {{ t.cuando }}{% if t.empleada %} · {{ t.empleada }}{% endif %}</span>
+              <span class="acciones-turno">
+                {% if t.editar %}<a class="boton-texto chico" href="{{ t.editar }}">Cambiar</a>{% endif %}
+                {% if o.cancelar and t.editar %}<button type="button" class="boton-texto chico peligro" data-abrir="cancelar-{{ t.id }}" aria-expanded="false">Cancelar</button>{% endif %}
+              </span>
+            </li>
+            {% endfor %}
+          </ul>
+          {% endif %}
+          {% for rotulo, lista in (("¿De quién es?", o.elegir), ("Pasar a", o.pasar)) if lista %}
+          <div class="verif-elegir">
+            <span class="rotulo">{{ rotulo }}</span>
+            <div class="chips">
+              {% for e in lista %}
+              <form class="verif-rapido" method="post" action="{{ url_for('verificacion_empleada', verificacion_id=p.id) }}">
+                <input type="hidden" name="csrf" value="{{ token_csrf }}">
+                <input type="hidden" name="volver" value="">
+                <button type="submit" class="chip chip-empleada" name="empleada_id" value="{{ e.id }}"><span class="punto" style="background-color: {{ e.color }}"></span>{{ e.nombre }}</button>
+              </form>
+              {% endfor %}
+            </div>
+          </div>
+          {% endfor %}
+          {% if o.sin_pasar %}<p class="ayuda">Nadie más está libre justo a esa hora: cambialo de horario o cancelalo.</p>{% endif %}
+          {% if o.empezado %}<p class="ayuda">Ya empezó: no se cambia ni se cancela desde el sistema.</p>{% endif %}
+          <div class="verif-acciones">
+            {% if o.turnos|length == 1 and o.turnos[0].editar %}<a class="boton-secundario chico" href="{{ o.turnos[0].editar }}">{{ 'Otra: cambiar turno' if o.elegir else 'Cambiar turno' }}</a>{% endif %}
+            {% if o.dejar_asi %}<button type="button" class="boton-secundario chico" data-abrir="dejar-turnos" aria-expanded="false">Dejar así</button>{% endif %}
+            {% if o.cancelar and o.turnos|length == 1 %}<button type="button" class="boton-secundario chico peligro" data-abrir="cancelar-{{ o.turnos[0].id }}" aria-expanded="false">Cancelar turno</button>{% endif %}
+            {% if p.bloqueo %}<button type="button" class="boton-secundario chico" data-abrir="bloqueo" aria-expanded="{{ 'true' if err_b else 'false' }}" title="No es un turno: alguien no está">Es un bloqueo</button>{% endif %}
+            {% if p.ignorar %}<button type="button" class="boton-texto chico" data-abrir="ignorar" aria-expanded="false" title="No ocupa a nadie (por ejemplo, un cumpleaños)">Ignorar</button>{% endif %}
+          </div>
+          {% if o.dejar_asi %}
+          <form class="verif-panel" data-panel="dejar-turnos" method="post" action="{{ url_for('verificacion_dejar_turnos', verificacion_id=p.id) }}" hidden>
+            <input type="hidden" name="csrf" value="{{ token_csrf }}">
+            <input type="hidden" name="volver" value="">
+            <p>Los turnos quedan como están y siguen ocupando el horario. No vuelve a aparecer, salvo que cambie el horario, la empleada o la clienta de alguno.</p>
+            <div class="verif-botones">
+              <button type="submit" class="boton chico">Sí, dejar así</button>
+              <button type="button" class="boton-secundario chico" data-cerrar>No</button>
+            </div>
+          </form>
+          {% endif %}
+          {% if o.cancelar %}{% for t in o.turnos if t.editar %}
+          <form class="verif-panel" data-panel="cancelar-{{ t.id }}" method="post" action="{{ url_for('verificacion_cancelar', verificacion_id=p.id) }}" hidden>
+            <input type="hidden" name="csrf" value="{{ token_csrf }}">
+            <input type="hidden" name="volver" value="">
+            <input type="hidden" name="turno_id" value="{{ t.id }}">
+            <p>Se cancela «{{ t.titulo }}» ({{ t.cuando }}) y se borra del Calendar. ¿Seguro?</p>
+            <div class="verif-botones">
+              <button type="submit" class="boton chico boton-peligro">Sí, cancelar</button>
+              <button type="button" class="boton-secundario chico" data-cerrar>No</button>
+            </div>
+          </form>
+          {% endfor %}{% endif %}
+        {% endif %}
+        {% if not solo_lectura %}
           {% if p.bloqueo %}
           {% set b = err_b.datos if err_b else p.bloqueo %}
           <form class="verif-panel form-bloqueo" data-panel="bloqueo" method="post" action="{{ url_for('verificacion_bloqueo', verificacion_id=p.id) }}"{% if not err_b %} hidden{% endif %}>
@@ -292,7 +357,8 @@
             <p>No es una clienta: alguien no está (por ejemplo «tengo médico» o «no estoy»). Queda como bloqueo en el Calendar y el turno se saca.</p>
             <div class="verif-campos">
               <label class="ancho">Quién no está
-                <select name="empleada">
+                <select name="empleada"{% if err_b and err_b.errores.empleada %} aria-invalid="true"{% endif %}>
+                  {% if not b.empleada %}<option value="" selected disabled>Elegí quién</option>{% endif %}
                   {% for e in empleadas %}<option value="{{ e.id }}"{% if b.empleada == e.id|string %} selected{% endif %}>{{ e.nombre }}</option>{% endfor %}
                   <option value="local"{% if b.empleada == 'local' %} selected{% endif %}>Todo el local (cerrado)</option>
                 </select>
@@ -316,6 +382,7 @@
           </form>
           {% endif %}
 
+          {% if p.clienta or p.ignorar %}
           <form class="verif-panel" data-panel="ignorar" method="post" action="{{ url_for('verificacion_ignorar', verificacion_id=p.id) }}" hidden>
             <input type="hidden" name="csrf" value="{{ token_csrf }}">
             <input type="hidden" name="volver" value="">
@@ -325,6 +392,7 @@
               <button type="button" class="boton-secundario chico" data-cerrar>No</button>
             </div>
           </form>
+          {% endif %}
         {% endif %}
         {% if p.libre and not solo_lectura %}
           <p class="verif-nota">{{ p.empleada or 'La empleada' }} normalmente no trabaja a esa hora: ¿va a estar?</p>

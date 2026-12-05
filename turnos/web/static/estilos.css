@@ -586,6 +586,15 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .verif-campos label.ancho { grid-column: 1 / -1; }
 .verif-campos input:not([type="radio"]), .buscar-clienta { font: inherit; font-weight: 400; width: 100%; padding: 0.45rem 0.6rem; border: 1px solid var(--borde); border-radius: 8px; background: var(--superficie); min-height: 38px; }
 .verif-campos input[aria-invalid="true"] { border-color: var(--error); }
+.verif-turnos { list-style: none; margin: 4px 0 6px; padding: 0; display: grid; gap: 6px; }
+.verif-turnos li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 8px; font-size: 0.86rem; background: var(--fondo); border-radius: 10px; padding: 6px 10px; }
+.verif-turnos li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.verif-turnos .acciones-turno { display: flex; gap: 2px; }
+.verif-turnos .boton-texto { padding: 0.3rem 0.45rem; color: var(--acento-oscuro); text-decoration: underline; }
+.verif-turnos .boton-texto.peligro { color: var(--error); }
+.verif-elegir { display: grid; gap: 4px; margin: 2px 0 6px; }
+.verif-elegir .chips { gap: 6px; }
+.verif-elegir .chip { cursor: pointer; }
 .campo-obs { display: grid; gap: 3px; font-size: 0.82rem; font-weight: 600; margin-bottom: 4px; }
 .campo-obs input { font: inherit; font-weight: 400; width: 100%; padding: 0.45rem 0.6rem; border: 1px solid var(--borde); border-radius: 8px; background: var(--superficie); min-height: 38px; }
 .verif-campos select { font: inherit; font-weight: 400; width: 100%; padding: 0.4rem 0.5rem; border: 1px solid var(--borde); border-radius: 8px; background: var(--superficie); min-height: 38px; }
