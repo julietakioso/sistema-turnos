@@ -213,8 +213,19 @@
         {% if p.clienta and not solo_lectura %}
           {% set c = p.clienta %}
           {% if c.duena %}<p class="verif-nota">El teléfono del turno es de <b>{{ c.duena.nombre }}</b>.</p>{% endif %}
+          {% if c.misma %}<p class="verif-nota"><b>{{ c.misma.nombre }}</b> ya está en la lista {{ ('con el ' ~ c.misma.telefono) if c.misma.telefono else 'sin teléfono' }}, y el turno trae el {{ c.telefono_titulo }}. ¿Es ella?</p>{% endif %}
           <div class="verif-acciones">
-            <button type="button" class="boton chico" data-abrir="nueva" aria-expanded="{{ 'true' if err else 'false' }}">Agregar clienta</button>
+            {% if c.misma %}
+            <form class="verif-rapido" method="post" action="{{ url_for('verificacion_clienta', verificacion_id=p.id) }}">
+              <input type="hidden" name="csrf" value="{{ token_csrf }}">
+              <input type="hidden" name="volver" value="">
+              <input type="hidden" name="clienta_id" value="{{ c.misma.id }}">
+              <input type="hidden" name="reemplazar_telefono" value="1">
+              <input type="hidden" name="observacion" value="{{ c.observacion_otra }}">
+              <button type="submit" class="boton chico">{{ 'Es ella: cambiarle el teléfono' if c.misma.telefono else 'Es ella: guardar el teléfono' }}</button>
+            </form>
+            {% endif %}
+            <button type="button" class="{{ 'boton-secundario' if c.misma else 'boton' }} chico" data-abrir="nueva" aria-expanded="{{ 'true' if err else 'false' }}"{% if c.misma %} title="Es otra persona que se llama igual"{% endif %}>Agregar clienta</button>
             <button type="button" class="boton-secundario chico" data-abrir="otra" aria-expanded="false">Es otra clienta</button>
             <button type="button" class="boton-secundario chico" data-abrir="dejar" aria-expanded="false" title="Es una clienta que no vamos a cargar">Dejar así</button>
             {% if p.bloqueo %}<button type="button" class="boton-secundario chico" data-abrir="bloqueo" aria-expanded="{{ 'true' if err_b else 'false' }}" title="No es una clienta: alguien no está">Es un bloqueo</button>{% endif %}

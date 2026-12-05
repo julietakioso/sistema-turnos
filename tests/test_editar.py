@@ -288,3 +288,13 @@ def test_la_observacion_sale_del_titulo_y_no_de_una_copia_vieja(e):
     e.editar(g.turno.id, h("16:00"))
     assert e.evento(g.turno.evento_google_id)["summary"] == "Ana Ruiz - Lara"
     assert e.repo.obtener_turno(g.turno.id).turno.servicio is None
+
+
+def test_un_numero_que_no_se_pudo_leer_queda_en_el_titulo(e):
+    evento = e.a_mano("Cami R 15 4445 5676 - Lara", h("16:00"), h("17:00"))
+    e.sync()
+    g = e.turno_de(evento)
+    p = turno_para_editar(e.repo, CONFIG, g.turno.id, AHORA)
+    assert (p.clienta_nombre, p.observacion) == ("Cami R", "")  # el número no va en el campo Clienta
+    e.editar(g.turno.id, h("17:00"), nombre_clienta="Cami R")
+    assert e.evento(evento)["summary"] == "Cami R 15 4445 5676 - Lara"

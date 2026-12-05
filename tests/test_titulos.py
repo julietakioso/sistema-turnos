@@ -310,6 +310,7 @@ def test_clienta_con_nombre_de_empleada_y_servicio_no_toma_a_la_empleada_del_pri
     ("Bea Sosa Uñas", ("Bea Sosa Uñas", "")),
     ("Mica manos", ("Mica manos", "")),
     ("Ana Ruiz", ("Ana Ruiz", "")),
+    ("Bea Sosa 4455", ("Bea Sosa 4455", "")),  # solo números no es una observación (puede ser parte de un teléfono)
 ])
 def test_separar_la_observacion_pegada_al_nombre(texto, esperado):
     from turnos.titulos import separar_observacion
@@ -321,3 +322,22 @@ def test_separar_la_observacion_con_la_lista_de_clientas():
     jorge, ana = Clienta(1, "Jorgelina", "López"), Clienta(2, "Ana", "Ruiz Gómez")
     assert separar_observacion("jorgelina lopez manos", [jorge, ana]) == ("jorgelina lopez", "manos", jorge)
     assert separar_observacion("Ana Ruiz Gómez", [jorge, ana]) == ("Ana Ruiz Gómez", "", ana)  # el nombre entero
+
+
+def test_telefono_que_no_esta_en_la_ficha_de_la_clienta_se_confirma() -> None:
+    # Lucía está en la lista sin teléfono; Camila, con otro: puede ser su número nuevo u otra que se llama igual.
+    for titulo in ("Lucía Gómez 11 6677 8899", "Camila Peralta 1166778899 - Elena"):
+        res = interpretar_evento_calendar(titulo, "1", _empleadas(), _clientas())
+        assert res.clienta_exacta is not None and res.telefono_extraido == "5491166778899"
+        assert res.motivos_verificacion == (MotivoVerificacion.TELEFONO_NUEVO,)
+        assert res.titulo_normalizado is None and not res.requiere_normalizar_calendar  # el número no se pierde
+    # Con el mismo número que tiene en la ficha no hay nada que confirmar.
+    res = interpretar_evento_calendar("Camila Peralta 11 4455 6677", "1", _empleadas(), _clientas())
+    assert res.motivos_verificacion == () and res.titulo_normalizado == "Camila Peralta - Elena"
+
+
+def test_separar_un_numero_que_no_es_un_telefono_valido() -> None:
+    from turnos.titulos import separar_numero
+    assert separar_numero("Julieta Martinez 15 4445 5676") == ("Julieta Martinez", "15 4445 5676")
+    assert separar_numero("Bea Sosa (15) 4445-5676 manos") == ("Bea Sosa manos", "(15) 4445-5676")
+    assert separar_numero("Ana 2 turnos") == ("Ana 2 turnos", "")  # pocas cifras: no es un teléfono

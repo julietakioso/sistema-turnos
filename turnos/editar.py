@@ -33,7 +33,7 @@ from turnos.modelos import Clienta, ConfigSistema, EstadoTurno, EstadoVerificaci
 from turnos.proceso_sync import pedir_sincronizacion
 from turnos.repositorio import ORIGEN_SISTEMA, PROP_CLIENTA, PROP_ORIGEN, Repositorio, TurnoGuardado
 from turnos.telefonos import formatear_telefono_visual
-from turnos.titulos import interpretar_evento_calendar, normalizar_texto_busqueda, separar_observacion
+from turnos.titulos import interpretar_evento_calendar, normalizar_texto_busqueda, separar_numero, separar_observacion
 from turnos.verificacion import MOTIVOS_DE_CLIENTA, _completar_telefono
 
 _CAMBIO_EN_EL_CALENDAR = ("Ese turno cambió en el Calendar hace un momento: esperá unos segundos a que se "
@@ -111,6 +111,7 @@ class _DelTitulo:
     observacion: str
     telefono: str | None  # el que trae el título, si trae
     nombre_original: str  # el nombre tal como está en el título (con la observación pegada, si la hay)
+    numero: str = ""  # un número que no se pudo leer como teléfono («15 4445 5676»): no va en el campo Clienta
 
 
 def _del_titulo(repo: Repositorio, config: ConfigSistema, g: TurnoGuardado) -> _DelTitulo:
@@ -131,10 +132,10 @@ def _del_titulo(repo: Repositorio, config: ConfigSistema, g: TurnoGuardado) -> _
             clienta = None
     if clienta is not None:
         return _DelTitulo(clienta, clienta.nombre_completo, observacion, interp.telefono_extraido, original)
-    nombre = original
+    nombre, numero = (original, "") if interp.telefono_extraido else separar_numero(original)
     if not observacion:
-        nombre, observacion, _ = separar_observacion(original)
-    return _DelTitulo(None, nombre, observacion, interp.telefono_extraido, original)
+        nombre, observacion, _ = separar_observacion(nombre)
+    return _DelTitulo(None, nombre, observacion, interp.telefono_extraido, original, numero)
 
 
 def _seguido(repo: Repositorio, config: ConfigSistema, g: TurnoGuardado) -> str | None:
@@ -203,10 +204,10 @@ def editar_turno(
     else:  # sin cargar: es la misma si el nombre no cambió (con o sin la observación pegada)
         misma_persona = para.clienta is None and normalizar_texto_busqueda(para.nombre) in {
             normalizar_texto_busqueda(antes.nombre), normalizar_texto_busqueda(antes.nombre_original)}
-    # Sin cargar, el teléfono que traía el título queda, para cargárselo después en Verificación.
+    # Sin cargar, el teléfono que traía el título queda (aunque no se haya podido leer), para cargárselo después.
     nombre_en_titulo = para.nombre
-    if para.clienta is None and misma_persona and antes.telefono:
-        nombre_en_titulo = f"{para.nombre} {formatear_telefono_visual(antes.telefono)}"
+    if para.clienta is None and misma_persona and (antes.telefono or antes.numero):
+        nombre_en_titulo = f"{para.nombre} {formatear_telefono_visual(antes.telefono) if antes.telefono else antes.numero}"
     titulo = titulo_del_turno(config, emp, nombre_en_titulo, servicio)
     cambio_clienta = not misma_persona
     color = emp.id != t.empleada_id or t.empleada_conflicto_id is not None or not g.color

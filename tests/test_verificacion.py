@@ -445,3 +445,65 @@ def test_sin_observacion_nueva_vale_la_del_titulo_y_no_una_copia_vieja(e):
     assert clienta_del_pendiente(e.repo, CONFIG, v).observacion == ""
     e.vincular(v, bea.id)
     assert e.titulo(evento) == "Bea Sosa - Lara"
+
+
+# --- Teléfono en el título que no está en la ficha de la clienta ---------------------------
+
+
+def test_clienta_de_la_lista_con_un_telefono_nuevo_va_a_verificacion(e):
+    julieta = guardar_clienta(e.repo.conexion, nombre="Julieta", apellido="Martínez", telefono=None)
+    evento = e.evento("Julieta Martinez 1144455676", h("15:00"), h("16:30"))
+    r = e.sync()
+    assert r.verificaciones_nuevas == 1 and e.titulo(evento) == "Julieta Martinez 1144455676"  # no se pierde el número
+    v = e.pendiente(MotivoVerificacion.TELEFONO_NUEVO)
+    datos = clienta_del_pendiente(e.repo, CONFIG, v)
+    assert datos.misma.id == julieta.id and datos.sugeridas[0].id == julieta.id
+    assert (datos.nombre, datos.apellido, datos.telefono) == ("Julieta", "Martinez", "11 4445-5676")  # por si es otra
+
+    r = e.vincular_con(v, julieta.id, reemplazar_telefono=True)
+    assert r.telefono_guardado and obtener_clienta(e.repo.conexion, julieta.id).telefono == "5491144455676"
+    assert e.titulo(evento) == "Julieta Martínez - Lara" and e.repo.verificaciones() == []
+    assert e.sync(AHORA + timedelta(seconds=15)).verificaciones_nuevas == 0
+
+
+def test_es_ella_con_otro_numero_se_lo_cambia(e):
+    julieta = guardar_clienta(e.repo.conexion, nombre="Julieta", apellido="Martínez", telefono="1122334455")
+    e.evento("Julieta Martinez 1144455676", h("15:00"), h("16:30"))
+    e.sync()
+    v = e.pendiente(MotivoVerificacion.TELEFONO_NUEVO)
+    # Eligiéndola en «Es otra clienta» se queda con el número que tenía; con «Es ella: cambiarle…», el nuevo.
+    e.vincular_con(v, julieta.id, reemplazar_telefono=True)
+    assert obtener_clienta(e.repo.conexion, julieta.id).telefono == "5491144455676"
+
+
+def test_si_le_cargan_el_numero_en_clientas_el_pendiente_se_cierra_solo(e):
+    julieta = guardar_clienta(e.repo.conexion, nombre="Julieta", apellido="Martínez", telefono=None)
+    evento = e.evento("Julieta Martinez 1144455676", h("15:00"), h("16:30"))
+    e.sync()
+    guardar_clienta(e.repo.conexion, nombre="Julieta", apellido="Martínez", telefono="11 4445 5676",
+                    clienta_id=julieta.id)
+    e.sync(AHORA + timedelta(seconds=15))
+    assert e.repo.verificaciones() == [] and e.titulo(evento) == "Julieta Martínez - Lara"
+
+
+def test_es_otra_persona_que_se_llama_igual(e):
+    guardar_clienta(e.repo.conexion, nombre="Julieta", apellido="Martínez", telefono="1122334455")
+    evento = e.evento("Julieta Martinez 1144455676", h("15:00"), h("16:30"))
+    e.sync()
+    r = e.agregar(e.pendiente(MotivoVerificacion.TELEFONO_NUEVO), nombre="Julieta", apellido="Martinez",
+                  telefono="11 4445-5676")
+    assert r.clienta.telefono == "5491144455676" and len(e.repo.clientas()) == 2
+    assert e.titulo(evento) == "Julieta Martinez - Lara" and e.repo.verificaciones() == []
+
+
+def test_un_numero_sin_caracteristica_va_al_telefono_y_pide_corregirlo(e):
+    e.evento("Julieta Martinez 15 4445 5676", h("15:00"), h("16:30"))
+    e.sync()
+    v = e.pendiente(None)
+    datos = clienta_del_pendiente(e.repo, CONFIG, v)
+    assert (datos.nombre, datos.apellido, datos.telefono, datos.observacion) == ("Julieta", "Martinez", "15 4445 5676", "")
+    with pytest.raises(DatosClientaInvalidosError) as error:
+        e.agregar(v, nombre="Julieta", apellido="Martinez", telefono=datos.telefono)
+    assert "característica" in error.value.errores["telefono"]
+    r = e.agregar(v, nombre="Julieta", apellido="Martinez", telefono="11 4445 5676")
+    assert r.clienta.telefono == "5491144455676"
