@@ -34,6 +34,7 @@ from turnos.titulos import (
     interpretar_evento_calendar,
     normalizar_texto_busqueda,
     separar_nombre_apellido,
+    separar_numero,
     separar_observacion,
 )
 
@@ -43,6 +44,7 @@ MOTIVOS_DE_CLIENTA = frozenset({
     MotivoVerificacion.NOMBRE_DESCONOCIDO,
     MotivoVerificacion.NOMBRE_COMPUESTO,
     MotivoVerificacion.TELEFONO_EXISTENTE,
+    MotivoVerificacion.TELEFONO_NUEVO,
 })
 # Mientras alguno de estos siga abierto, la empleada del turno no está clara: el título no se toca.
 _EMPLEADA_SIN_CONFIRMAR = frozenset({
@@ -67,6 +69,7 @@ class ClientaDelPendiente:
     duena_telefono: Clienta | None  # el teléfono del título ya es de esta clienta
     observacion: str = ""  # para el turno al agregarla («manos» de «Jorgelina Lopez manos»)
     observacion_otra: str = ""  # al elegir una de la lista: lo que sigue a su nombre en el título
+    misma: Clienta | None = None  # se llama así y está en la lista, pero sin este teléfono: ¿es ella?
 
 
 def clienta_del_pendiente(repo: Repositorio, config: ConfigSistema,
@@ -84,25 +87,37 @@ def clienta_del_pendiente(repo: Repositorio, config: ConfigSistema,
         return None
     clientas = repo.clientas()
     interp = interpretar_evento_calendar(g.titulo or v.titulo_original, g.color, config.empleadas, clientas)
+    detectado, suelto = interp.nombre_clienta_detectado or "", ""
+    if not interp.telefono_extraido:  # un número que no se pudo leer («15 4445 5676») va al teléfono, no al nombre
+        detectado, suelto = separar_numero(detectado)
     nombre, apellido = interp.nombre_sugerido, interp.apellido_sugerido
-    if nombre is None and apellido is None:
-        nombre, apellido, _ = separar_nombre_apellido(interp.nombre_clienta_detectado or "")
+    if suelto or (nombre is None and apellido is None):
+        nombre, apellido, _ = separar_nombre_apellido(detectado)
     sugeridas = interp.clientas_sugeridas
+    misma = interp.clienta_exacta if MotivoVerificacion.TELEFONO_NUEVO in interp.motivos_verificacion else None
     observacion = observacion_otra = interp.servicio or ""  # lo que dice el título ahora
     if not observacion:
-        solo_nombre, observacion, _ = separar_observacion(interp.nombre_clienta_detectado or "")
+        solo_nombre, observacion, _ = separar_observacion(detectado)
         if observacion:
             nombre, apellido, _ = separar_nombre_apellido(solo_nombre)
-        _, observacion_otra, de_la_lista = separar_observacion(interp.nombre_clienta_detectado or "", clientas)
+        _, observacion_otra, de_la_lista = separar_observacion(detectado, clientas)
         if de_la_lista is not None:  # «Jorgelina López» está en la lista: va primera
             sugeridas = (de_la_lista, *(c for c in sugeridas if c.id != de_la_lista.id))
+            if (interp.telefono_extraido and interp.clienta_por_telefono is None
+                    and de_la_lista.telefono != interp.telefono_extraido):
+                misma = de_la_lista  # «Jorgelina Lopez 1144455676 manos»: ¿es ella con este número?
+    if misma is not None:
+        sugeridas = (misma, *(c for c in sugeridas if c.id != misma.id))
     pais, numero = separar_telefono_para_formulario(interp.telefono_extraido)
+    if suelto and not numero:
+        numero = suelto  # sin la característica no se puede leer: al guardar pide corregirlo
     if interp.clienta_por_telefono is not None and interp.clienta_por_telefono not in sugeridas:
         sugeridas = (interp.clienta_por_telefono, *sugeridas)
     return ClientaDelPendiente(
         nombre=limpiar_nombre(nombre), apellido=limpiar_nombre(apellido), telefono=numero, pais=pais,
         telefono_titulo=interp.telefono_extraido, sugeridas=tuple(sugeridas[:4]),
         duena_telefono=interp.clienta_por_telefono, observacion=observacion, observacion_otra=observacion_otra,
+        misma=misma,
     )
 
 
@@ -162,16 +177,21 @@ def _cambiar_titulo(cliente: ClienteCalendar | None, g: TurnoGuardado, titulo: s
     return replace(g, titulo=nuevo.titulo, color=nuevo.color)
 
 
-def _completar_telefono(repo: Repositorio, clienta: Clienta, telefono: str | None) -> bool:
-    """Si la ficha no tiene teléfono y el turno traía uno que no es de nadie, queda guardado (RF15)."""
-    if not telefono or clienta.telefono or buscar_duplicado_telefono(telefono, repo.clientas()) is not None:
+def _completar_telefono(repo: Repositorio, clienta: Clienta, telefono: str | None, *, reemplazar: bool = False) -> bool:
+    """Si la ficha no tiene teléfono y el turno traía uno que no es de nadie, queda guardado (RF15).
+
+    Con ``reemplazar`` (confirmó que es su número nuevo) también si tenía otro.
+    """
+    if not telefono or telefono == clienta.telefono or (clienta.telefono and not reemplazar):
         return False
+    if buscar_duplicado_telefono(telefono, repo.clientas(), excluir_clienta_id=clienta.id) is not None:
+        return False
+    consulta = "UPDATE clientas SET telefono = ? WHERE id = ?" + ("" if reemplazar else " AND telefono IS NULL")
     try:
-        repo.conexion.execute("UPDATE clientas SET telefono = ? WHERE id = ? AND telefono IS NULL",
-                              (telefono, clienta.id))
+        cursor = repo.conexion.execute(consulta, (telefono, clienta.id))
     except sqlite3.IntegrityError:
         return False
-    return True
+    return cursor.rowcount == 1
 
 
 @dataclass(frozen=True)
@@ -185,10 +205,12 @@ class Vinculado:
 
 def vincular_clienta(repo: Repositorio, cliente: ClienteCalendar | None, config: ConfigSistema, *,
                      verificacion_id: int, clienta_id: int, ahora: datetime,
-                     completar_telefono: bool = True, observacion: str | None = None) -> Vinculado:
+                     completar_telefono: bool = True, observacion: str | None = None,
+                     reemplazar_telefono: bool = False) -> Vinculado:
     """El turno es de una clienta que ya está en la lista: queda a su nombre (también en el Calendar).
 
-    Con ``completar_telefono``, si la clienta no tiene teléfono y el título traía uno, se le guarda.
+    Con ``completar_telefono``, si la clienta no tiene teléfono y el título traía uno, se le guarda; con
+    ``reemplazar_telefono`` («Es ella: cambiarle el teléfono»), aunque tuviera otro.
     ``observacion`` («manos») queda en el turno y en el título; None deja la que tenía.
     """
     v, g = _pendiente_de_clienta(repo, verificacion_id)
@@ -221,7 +243,8 @@ def vincular_clienta(repo: Repositorio, cliente: ClienteCalendar | None, config:
         for p in repo.verificaciones_de_turno(t.turno.id):
             if p.motivo in MOTIVOS_DE_CLIENTA:
                 repo.cambiar_estado_verificacion(p.id, EstadoVerificacion.RESUELTA)
-    telefono = completar_telefono and _completar_telefono(repo, clienta, datos.telefono_titulo if datos else None)
+    telefono = completar_telefono and _completar_telefono(repo, clienta, datos.telefono_titulo if datos else None,
+                                                          reemplazar=reemplazar_telefono)
     repo.commit()
     pedir_sincronizacion(repo, ahora)
     return Vinculado(repo.obtener_turno(g.turno.id), obtener_clienta(repo.conexion, clienta.id), cambiado, telefono,

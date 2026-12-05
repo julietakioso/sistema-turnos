@@ -84,6 +84,7 @@ MOTIVOS_DE_TITULO = frozenset({
     MotivoVerificacion.SIN_COLOR,
     MotivoVerificacion.TITULO_INVALIDO,
     MotivoVerificacion.TELEFONO_EXISTENTE,
+    MotivoVerificacion.TELEFONO_NUEVO,
 })
 
 MOTIVOS_TEXTO = {
@@ -94,6 +95,7 @@ MOTIVOS_TEXTO = {
     MotivoVerificacion.TITULO_INVALIDO: "título que no se puede interpretar",
     MotivoVerificacion.CAMBIO_TURNO_SEGUIDO: "cambió un turno seguido",
     MotivoVerificacion.TELEFONO_EXISTENTE: "el teléfono es de otra clienta",
+    MotivoVerificacion.TELEFONO_NUEVO: "teléfono que no está en su ficha",
     MotivoVerificacion.CONFLICTO_BLOQUEO: "turno bajo un bloqueo",
     MotivoVerificacion.EMPLEADA_DE_BAJA: "empleada dada de baja",
     MotivoVerificacion.TURNOS_SUPERPUESTOS: "turnos superpuestos",

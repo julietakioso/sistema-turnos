@@ -122,7 +122,8 @@ def separar_observacion(texto: str, clientas: Sequence[Clienta] = ()) -> tuple[s
         clave = normalizar_texto_busqueda(" ".join(palabras[:k]))
         iguales = [c for c in clientas if normalizar_texto_busqueda(c.nombre_completo) == clave]
         if iguales:
-            return " ".join(palabras[:k]), " ".join(palabras[k:]), iguales[0] if len(iguales) == 1 else None
+            resto = " ".join(palabras[k:]) if _con_letras(palabras[k:]) else ""
+            return " ".join(palabras[:k]), resto, iguales[0] if len(iguales) == 1 else None
     i, mayusculas = 0, 0
     while i < len(palabras):
         if palabras[i][:1].isupper():
@@ -135,9 +136,30 @@ def separar_observacion(texto: str, clientas: Sequence[Clienta] = ()) -> tuple[s
             i = j  # «del» en «María del Carmen»: sigue el nombre
             continue
         break
-    if mayusculas >= 2 and 0 < i < len(palabras) and not any(p[:1].isupper() for p in palabras[i:]):
+    if (mayusculas >= 2 and 0 < i < len(palabras) and not any(p[:1].isupper() for p in palabras[i:])
+            and _con_letras(palabras[i:])):
         return " ".join(palabras[:i]), " ".join(palabras[i:]), None
     return " ".join(palabras), "", None
+
+
+def _con_letras(palabras: Sequence[str]) -> bool:
+    """Una observación tiene alguna palabra («manos»); solo números es otra cosa (por ejemplo un teléfono)."""
+    return any(c.isalpha() for p in palabras for c in p)
+
+
+_NUMERO_SUELTO = re.compile(r"[(+]*\d[\d\s().-]*\d")
+
+
+def separar_numero(texto: str) -> tuple[str, str]:
+    """Separa del nombre un número que no se pudo leer como teléfono («15 4445 5676», sin característica).
+
+    Devuelve (texto sin el número, el número como estaba escrito). Solo si tiene 6 cifras o más.
+    """
+    for m in sorted(_NUMERO_SUELTO.finditer(texto), key=lambda m: -len(re.sub(r"\D", "", m.group()))):
+        if len(re.sub(r"\D", "", m.group())) >= 6:
+            resto = " ".join((texto[:m.start()] + " " + texto[m.end():]).split())
+            return resto, " ".join(m.group().split())
+    return texto, ""
 
 
 def buscar_clientas_parecidas(
@@ -497,6 +519,10 @@ def interpretar_evento_calendar(
             motivos.append(MotivoVerificacion.TELEFONO_EXISTENTE)
             if clienta_por_tel not in clientas_sugeridas:
                 clientas_sugeridas = (clienta_por_tel, *clientas_sugeridas)
+        elif telefono_extraido and clienta_exacta.telefono != telefono_extraido:
+            # Es una clienta de la lista, pero ese teléfono no está en su ficha (no tiene, o tiene otro): puede ser
+            # su número nuevo u otra persona que se llama igual. Se confirma en Verificación (RF15/RF16).
+            motivos.append(MotivoVerificacion.TELEFONO_NUEVO)
 
     # Normalización automática de formato y color (RF15 / RF16):
     # Solo normaliza cuando la interpretación es inequívoca y nunca adivina ante ambigüedad.
@@ -512,6 +538,7 @@ def interpretar_evento_calendar(
             MotivoVerificacion.TITULO_INVALIDO,
             MotivoVerificacion.NOMBRE_COMPUESTO,
             MotivoVerificacion.TELEFONO_EXISTENTE,
+            MotivoVerificacion.TELEFONO_NUEVO,
         )
     )
     if not bloquea_normalizacion and empleada_final is not None and nombre_clienta is not None:

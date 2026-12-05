@@ -265,6 +265,7 @@ def _opciones_de_clienta(c: ClientaDelPendiente | None) -> dict | None:
         "sugeridas": [{"id": s.id, "nombre": s.nombre_completo, "telefono": _tel(s.telefono)} for s in c.sugeridas],
         "duena": {"id": c.duena_telefono.id, "nombre": c.duena_telefono.nombre_completo} if c.duena_telefono else None,
         "observacion": c.observacion, "observacion_otra": c.observacion_otra,
+        "misma": {"id": c.misma.id, "nombre": c.misma.nombre_completo, "telefono": _tel(c.misma.telefono)} if c.misma else None,
     }
 
 
@@ -810,7 +811,8 @@ def crear_app(
         try:
             r = vincular_clienta(repositorio(), cliente_google(), config_vigente(), verificacion_id=verificacion_id,
                                  clienta_id=request.form.get("clienta_id", type=int) or 0, ahora=ahora(),
-                                 observacion=request.form.get("observacion"))
+                                 observacion=request.form.get("observacion"),
+                                 reemplazar_telefono=request.form.get("reemplazar_telefono") == "1")
         except NoSePuedeResolver as exc:
             flash(str(exc), "verif-error")
             return redirect(volver_a_la_agenda())

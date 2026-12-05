@@ -241,7 +241,7 @@ def test_al_cambiar_de_dia_se_conserva_lo_elegido(entorno):
 # --- Panel de Verificación: agregar la clienta, elegir otra o ignorar (RF16) ----------------
 
 
-def _pendiente(entorno, titulo: str = "Bea Sosa - Lara", dia: date = FECHA):
+def _pendiente(entorno, titulo: str = "Bea Sosa - Lara", dia: date = FECHA, motivo=None):
     from turnos.modelos import MotivoVerificacion, Turno
     repo = entorno["repo"]
     repo.sincronizar_empleadas(cargar_config(entorno["ruta"]).empleadas)
@@ -250,7 +250,7 @@ def _pendiente(entorno, titulo: str = "Bea Sosa - Lara", dia: date = FECHA):
     evento = entorno["servicio"].agregar_evento(summary=titulo, colorId="4", start={"dateTime": inicio.isoformat()},
                                                 end={"dateTime": fin.isoformat()})
     g = repo.insertar_turno(Turno(inicio, fin, empleada_id=1, evento_google_id=evento["id"]), titulo, "4", "calendar")
-    v = repo.crear_verificacion(MotivoVerificacion.NOMBRE_DESCONOCIDO, inicio, turno_ids=[g.turno.id],
+    v = repo.crear_verificacion(motivo or MotivoVerificacion.NOMBRE_DESCONOCIDO, inicio, turno_ids=[g.turno.id],
                                 titulo_original=titulo)
     repo.commit()
     return v, evento["id"]
@@ -499,3 +499,22 @@ def test_una_observacion_invalida_en_el_panel_se_marca_en_el_formulario(entorno)
     assert respuesta.status_code == 422 and "La observación va sin guiones" in texto
     assert 'value="manos - pies"' in texto and 'aria-invalid="true"' in texto
     assert len(entorno["repo"].clientas()) == 1  # no se creó
+
+
+def test_es_ella_guarda_el_telefono_que_trae_el_turno(entorno):
+    from turnos.modelos import MotivoVerificacion
+    julieta = guardar_clienta(entorno["repo"].conexion, nombre="Julieta", apellido="Martínez", telefono=None)
+    v, evento = _pendiente(entorno, titulo="Julieta Martinez 1144455676", motivo=MotivoVerificacion.TELEFONO_NUEVO)
+    texto = _texto(entorno["navegador"].get("/agenda"))
+    assert "teléfono que no está en su ficha" in texto
+    assert "<b>Julieta Martínez</b> ya está en la lista sin teléfono, y el turno trae el +54 9 11 4445-5676." in texto
+    assert "Es ella: guardar el teléfono" in texto
+    respuesta = entorno["navegador"].post(f"/verificacion/{v.id}/clienta", data={
+        "clienta_id": str(julieta.id), "reemplazar_telefono": "1", "observacion": "", "volver": _volver(),
+        "csrf": _csrf(entorno["navegador"])})
+    assert respuesta.status_code == 302
+    assert entorno["servicio"].eventos[evento]["summary"] == "Julieta Martínez - Lara"
+    texto = _texto(entorno["navegador"].get(respuesta.headers["Location"]))
+    assert "Se guardó el teléfono del turno en su ficha." in texto
+    from turnos.clientas import obtener_clienta
+    assert obtener_clienta(entorno["repo"].conexion, julieta.id).telefono == "5491144455676"
