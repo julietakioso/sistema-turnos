@@ -1,0 +1,25 @@
+{# Días y horarios de la semana (con horario cortado). Lo usan «Editar» y «Cambiar horario → Desde una fecha». #}
+{% macro editor_semana(dias, valores, errores) %}
+<div class="dias">
+  {% for nombre_dia in dias %}
+  {% set d = loop.index0 %}
+  {% set dia = valores[d] %}
+  <div class="dia{% if dia.activo %} activo{% endif %}{% if errores['dia_' ~ d] %} con-error{% endif %}" data-dia="{{ d }}">
+    <label class="dia-nombre"><input type="checkbox" name="dia_{{ d }}" value="1"{% if dia.activo %} checked{% endif %}> {{ nombre_dia }}</label>
+    <div class="franjas">
+      <p class="no-atiende">No atiende</p>
+      {% for desde, hasta in dia.franjas %}
+      <div class="franja">
+        <input class="hora" name="desde_{{ d }}" value="{{ desde }}" inputmode="decimal" maxlength="5" placeholder="9:00" autocomplete="off" aria-label="{{ nombre_dia }}: desde">
+        <span>a</span>
+        <input class="hora" name="hasta_{{ d }}" value="{{ hasta }}" inputmode="decimal" maxlength="5" placeholder="13:00" autocomplete="off" aria-label="{{ nombre_dia }}: hasta">
+        <button type="button" class="boton-texto quitar-franja" aria-label="Quitar esta franja" title="Quitar esta franja">✕</button>
+      </div>
+      {% endfor %}
+      <button type="button" class="boton-texto agregar-franja">+ Otra franja (horario cortado)</button>
+      {% if errores['dia_' ~ d] %}<p class="error-campo">{{ errores['dia_' ~ d] }}</p>{% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endmacro %}

@@ -624,11 +624,11 @@ def test_un_archivo_de_contactos_que_no_sirve_se_explica(entorno):
 
 def test_libres_hasta_dentro_de_dos_meses(entorno):
     navegador = entorno["navegador"]
-    texto = _texto(navegador.get("/nosotras"))
+    texto = _texto(navegador.get("/nosotras/avanzados"))
     assert "LIBRE en el Calendar" in texto and '<option value="9">9 semanas (2 meses)</option>' in texto
     respuesta = navegador.post("/nosotras/libres-adelante", data={"semanas": "9", "csrf": _csrf(navegador)})
     assert respuesta.status_code == 302 and cargar_config(entorno["ruta"]).semanas_libre_adelante == 9
-    texto = _texto(navegador.get("/nosotras"))
+    texto = _texto(navegador.get("/nosotras/avanzados"))
     assert '<option value="9" selected>9 semanas (2 meses)</option>' in texto and "hasta dentro de 9 semanas" in texto
     navegador.post("/nosotras/libres-adelante", data={"semanas": "40", "csrf": _csrf(navegador)})
     assert cargar_config(entorno["ruta"]).semanas_libre_adelante == 9

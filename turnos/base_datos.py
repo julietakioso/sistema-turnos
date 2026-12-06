@@ -58,7 +58,10 @@ CREATE TABLE IF NOT EXISTS bloques_libres (
     inicio TEXT NOT NULL,
     fin TEXT NOT NULL,
     titulo TEXT NOT NULL DEFAULT 'LIBRE',
-    color TEXT
+    color TEXT,
+    -- 1: lo arma el sistema (lo creó, o estaba en su horario y lo mantiene). Si cambia el horario y queda
+    -- afuera, se borra. 0: un «Turno libre» puesto a mano fuera de su horario («ese día voy a estar»).
+    del_sistema INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_libres_inicio ON bloques_libres(inicio);
 
@@ -102,8 +105,15 @@ CREATE TABLE IF NOT EXISTS estado_sync (
 """
 
 
+# Columnas que se agregaron después: a una base que ya existía se le suman sin perder nada.
+COLUMNAS_NUEVAS = (("bloques_libres", "del_sistema", "INTEGER NOT NULL DEFAULT 0"),)
+
+
 def crear_esquema(conexion: sqlite3.Connection) -> None:
     conexion.executescript(ESQUEMA)
+    for tabla, columna, definicion in COLUMNAS_NUEVAS:
+        if columna not in {f[1] for f in conexion.execute(f"PRAGMA table_info({tabla})")}:
+            conexion.execute(f"ALTER TABLE {tabla} ADD COLUMN {columna} {definicion}")
     conexion.commit()
 
 

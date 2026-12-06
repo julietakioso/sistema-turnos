@@ -6,6 +6,10 @@ avisa que es sobreturno y pide confirmar.
 
 Para los cálculos, el local cerrado se trata como bloqueos de todo el local que no se guardan
 (``cierres_del_local``); el último turno del día se controla aparte (``ultimo_inicio_del_dia``).
+
+Un día sin trabajar puede ser de todo el local (feriado o cerrado) o de una sola empleada (vacaciones,
+un día libre). El de una empleada saca sus LIBRE y su tiempo libre esos días (también es un bloqueo que
+no se guarda, solo de ella) y en el Calendar se ve como «NO DISPONIBLE - motivo - Empleada».
 """
 
 from __future__ import annotations
@@ -14,7 +18,7 @@ import re
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from turnos.modelos import Bloqueo, ConfigSistema, DiaCerrado, HorarioLocal
+from turnos.modelos import Bloqueo, ConfigSistema, DiaCerrado, Empleada, HorarioLocal, clave_de_nombre
 
 DIAS_PLURAL = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábados", "domingos")
 VISTA_DESDE, VISTA_HASTA = time(9), time(19, 30)  # sin horario cargado
@@ -25,8 +29,13 @@ def _hora(h: time) -> str:
 
 
 def dia_cerrado(config: ConfigSistema, fecha: date) -> DiaCerrado | None:
-    """El feriado o día sin trabajar que cae ese día, si hay."""
-    return next((d for d in config.dias_cerrados if d.incluye(fecha)), None)
+    """El feriado o día sin trabajar de todo el local que cae ese día, si hay."""
+    return next((d for d in config.dias_cerrados if d.empleada_id is None and d.incluye(fecha)), None)
+
+
+def dia_sin_trabajar(config: ConfigSistema, empleada_id: int, fecha: date) -> DiaCerrado | None:
+    """El día sin trabajar de esa empleada (no del local) que cae ese día, si hay."""
+    return next((d for d in config.dias_cerrados if d.empleada_id == empleada_id and d.incluye(fecha)), None)
 
 
 def motivo_cerrado(config: ConfigSistema, fecha: date) -> str | None:
@@ -53,9 +62,19 @@ def ultimo_inicio_del_dia(config: ConfigSistema, fecha: date) -> time:
 
 
 def cierres_del_local(config: ConfigSistema, fecha: date, tz: ZoneInfo) -> list[Bloqueo]:
-    """El local cerrado como bloqueos de todo el local: el día entero, o antes de abrir y después de cerrar."""
+    """El local cerrado como bloqueos de todo el local: el día entero, o antes de abrir y después de cerrar.
+
+    Los días sin trabajar de cada empleada van también, como bloqueos de ella de todo el día.
+    """
     inicio_dia = datetime.combine(fecha, time(0), tzinfo=tz)
     fin_dia = datetime.combine(fecha + timedelta(days=1), time(0), tzinfo=tz)
+    de_ellas = [Bloqueo(inicio_dia, fin_dia, d.empleada_id, motivo=d.motivo or "no trabaja")
+                for d in config.dias_cerrados if d.empleada_id is not None and d.incluye(fecha)]
+    return _cierres_del_local(config, fecha, inicio_dia, fin_dia, tz) + de_ellas
+
+
+def _cierres_del_local(config: ConfigSistema, fecha: date, inicio_dia: datetime, fin_dia: datetime,
+                       tz: ZoneInfo) -> list[Bloqueo]:
     if motivo_cerrado(config, fecha) is not None:
         return [Bloqueo(inicio_dia, fin_dia, None, motivo="local cerrado")]
     h = horario_del_dia(config, fecha)
@@ -181,9 +200,16 @@ MAX_DIAS_CERRADOS = 366
 
 
 def leer_dia_cerrado(*, desde: date | None, hasta: date | None, motivo: str | None, hoy: date,
-                     existentes: tuple[DiaCerrado, ...]) -> tuple[date, date, str]:
-    """Valida un feriado o día sin trabajar. Devuelve (desde, hasta, motivo limpio)."""
+                     existentes: tuple[DiaCerrado, ...], empleada: Empleada | None = None,
+                     empleadas: tuple[Empleada, ...] = ()) -> tuple[date, date, str]:
+    """Valida un feriado o día sin trabajar, del local o de una empleada. Devuelve (desde, hasta, motivo limpio).
+
+    Solo se controla que no se pise con otro del mismo (el local o esa empleada): unas vacaciones de una
+    empleada pueden incluir un feriado del local.
+    """
     errores: dict[str, str] = {}
+    de_quien = empleada.id if empleada is not None else None
+    existentes = tuple(d for d in existentes if d.empleada_id == de_quien)
     hasta = hasta or desde
     limpio = " ".join(re.sub(r"[-–—]", " ", motivo or "").split())[:60]
     limpio = limpio[:1].upper() + limpio[1:]
@@ -200,6 +226,9 @@ def leer_dia_cerrado(*, desde: date | None, hasta: date | None, motivo: str | No
         if pisa is not None:
             errores["desde"] = f"Ya está cargado {describir_dias(pisa.desde, pisa.hasta)}" + \
                 (f" ({pisa.motivo})." if pisa.motivo else ".")
+    if empleada is not None and any(clave_de_nombre(limpio) == clave_de_nombre(e.nombre) for e in empleadas):
+        # En el título («NO DISPONIBLE - motivo - Empleada») se tomaría como el nombre de la que no está.
+        errores["motivo"] = "El motivo no puede ser el nombre de una empleada."
     if errores:
         raise DatosLocalInvalidosError(errores)
     assert desde is not None and hasta is not None
@@ -217,7 +246,10 @@ def describir_dias(desde: date, hasta: date) -> str:
     return f"del {dia} al {_DIAS_CORTOS[hasta.weekday()]} {hasta.day}/{hasta.month}"
 
 
-def titulo_dia_cerrado(feriado: bool, motivo: str) -> str:
-    """Como lo reconoce la sincronización (bloqueo de todo el local): «FERIADO - Navidad», «CERRADO - Vacaciones»."""
+def titulo_dia_cerrado(feriado: bool, motivo: str, empleada: Empleada | None = None) -> str:
+    """Como lo reconoce la sincronización: «FERIADO - Navidad», «CERRADO - Vacaciones» (todo el local) o
+    «NO DISPONIBLE - Vacaciones - Juli» (solo ella)."""
+    if empleada is not None:
+        return f"NO DISPONIBLE - {motivo} - {empleada.nombre}" if motivo else f"NO DISPONIBLE - {empleada.nombre}"
     prefijo = "FERIADO" if feriado else "CERRADO"
     return f"{prefijo} - {motivo}" if motivo else prefijo

@@ -24,7 +24,8 @@ import re
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime, time, timedelta
+from collections.abc import Mapping
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from turnos.config import ConfigError, cargar_config, guardar_config
@@ -88,13 +89,22 @@ def texto_hora(valor: time) -> str:
     return f"{valor.hour}:{valor.minute:02d}"
 
 
-def resumen_horario(empleada: Empleada) -> list[tuple[str, str]]:
-    """[('Lun', '9:00–13:00 y 15:00–19:00'), ...] para mostrar en la lista."""
+def resumen_horario(empleada: Empleada, fecha: date | None = None) -> list[tuple[str, str]]:
+    """[('Lun', '9:00–13:00 y 15:00–19:00'), ...] para mostrar en la lista: el que rige ``fecha`` (si no, el habitual)."""
+    return resumen_semana(empleada.horario_semanal(fecha) if fecha else empleada.horarios_por_dia)
+
+
+def resumen_semana(horarios: Mapping[int, tuple[FranjaHoraria, ...]]) -> list[tuple[str, str]]:
     return [
-        (DIAS_CORTOS[dia], " y ".join(f"{texto_hora(f.inicio)}–{texto_hora(f.fin)}" for f in franjas))
-        for dia, franjas in sorted(empleada.horarios_por_dia.items())
+        (DIAS_CORTOS[dia], texto_franjas(franjas))
+        for dia, franjas in sorted(horarios.items())
         if franjas
     ]
+
+
+def texto_franjas(franjas: tuple[FranjaHoraria, ...]) -> str:
+    """«9:00–13:00 y 15:00–19:00»."""
+    return " y ".join(f"{texto_hora(f.inicio)}–{texto_hora(f.fin)}" for f in franjas)
 
 
 def _leer_horarios(horarios: dict[int, list[tuple[str, str]]], errores: dict[str, str]) -> dict[int, tuple[FranjaHoraria, ...]]:
@@ -293,6 +303,9 @@ def guardar_empleada(
     nombres_viejos = list(existente.nombres_anteriores) if existente else []
     if existente is not None and clave_de_nombre(existente.nombre) != clave_de_nombre(nombre_limpio):
         nombres_viejos.append(existente.nombre)  # los títulos que lo dicen se pasan al nombre nuevo
+    # El horario del formulario es el de hoy en adelante; los cambios por fecha que vienen se conservan.
+    hoy = ahora.astimezone(config.zona_horaria).date()
+    al_dia = existente.al_dia(hoy) if existente else None
     nueva = Empleada(
         id=existente.id if existente else proximo_id(config, repo),
         nombre=nombre_limpio,
@@ -301,6 +314,8 @@ def guardar_empleada(
         horarios_por_dia=horarios_ok,
         colores_anteriores=tuple(anteriores),
         nombres_anteriores=tuple(nombres_viejos),
+        cambios_de_horario=al_dia.cambios_de_horario if al_dia else (),
+        dias_especiales=al_dia.dias_especiales if al_dia else (),
     )
     empleadas = [
         nueva if e.id == nueva.id else replace(

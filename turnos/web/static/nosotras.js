@@ -1,20 +1,7 @@
-// Formulario de empleada: días que atiende, franjas (horario cortado) y vista previa del nombre.
+// Formularios de horario («Editar» una empleada y «Cambiar horario»): días que atiende, franjas
+// (horario cortado), las partes que se ven según lo elegido y la vista previa del nombre.
 (function () {
   "use strict";
-  var form = document.getElementById("form-empleada");
-  if (!form) return;
-
-  var nombre = document.getElementById("nombre");
-  var vista = document.getElementById("vista-nombre");
-  if (nombre && vista) {
-    nombre.addEventListener("input", function () { vista.textContent = nombre.value.trim() || "Nombre"; });
-  }
-
-  function actualizarDia(dia) {
-    var activo = dia.querySelector('input[type="checkbox"]').checked;
-    dia.classList.toggle("activo", activo);
-    dia.querySelectorAll("input.hora").forEach(function (input) { input.disabled = !activo; });
-  }
 
   // "9" → 9:00, "930" → 9:30, "1430" → 14:30, "9.15" → 9:15 (el servidor acepta las mismas formas).
   function ordenarHora(texto) {
@@ -25,47 +12,90 @@
     if (!/^\d{1,2}$/.test(partes[0]) || !/^\d{2}$/.test(partes[1] || "") || horas > 23 || minutos > 59) return texto;
     return horas + ":" + (minutos < 10 ? "0" : "") + minutos;
   }
+  window.ordenarHora = ordenarHora;
 
-  form.addEventListener("focusout", function (evento) {
-    var input = evento.target;
-    if (input.classList && input.classList.contains("hora") && input.value.trim()) input.value = ordenarHora(input.value);
-  });
+  document.querySelectorAll("form.form-horario").forEach(function (form) {
+    var nombre = form.querySelector("#nombre");
+    var vista = document.getElementById("vista-nombre");
+    if (nombre && vista) {
+      nombre.addEventListener("input", function () { vista.textContent = nombre.value.trim() || "Nombre"; });
+    }
 
-  form.querySelectorAll(".dia").forEach(function (dia) {
-    var casilla = dia.querySelector('input[type="checkbox"]');
-    actualizarDia(dia);
-    casilla.addEventListener("change", function () {
+    function actualizarDia(dia) {
+      var activo = dia.querySelector('input[type="checkbox"]').checked;
+      dia.classList.toggle("activo", activo);
+      dia.querySelectorAll("input.hora").forEach(function (input) { input.disabled = !activo; });
+    }
+
+    form.addEventListener("focusout", function (evento) {
+      var input = evento.target;
+      if (input.classList && input.classList.contains("hora") && input.value.trim()) input.value = ordenarHora(input.value);
+    });
+
+    form.querySelectorAll(".dia").forEach(function (dia) {
+      var casilla = dia.querySelector('input[type="checkbox"]');
       actualizarDia(dia);
-      if (casilla.checked) {
-        var primera = dia.querySelector("input.hora");
-        if (primera && !primera.value) primera.focus();
-      }
-    });
-
-    dia.addEventListener("click", function (evento) {
-      var boton = evento.target.closest("button");
-      if (!boton) return;
-      var franjas = dia.querySelectorAll(".franja");
-      if (boton.classList.contains("agregar-franja")) {
-        var nueva = franjas[franjas.length - 1].cloneNode(true);
-        nueva.querySelectorAll("input").forEach(function (input) { input.value = ""; });
-        franjas[franjas.length - 1].after(nueva);
-        nueva.querySelector("input").focus();
-      } else if (boton.classList.contains("quitar-franja")) {
-        var franja = boton.closest(".franja");
-        if (franjas.length > 1) {
-          franja.remove();
-        } else {
-          franja.querySelectorAll("input").forEach(function (input) { input.value = ""; });
+      casilla.addEventListener("change", function () {
+        actualizarDia(dia);
+        if (casilla.checked) {
+          var primera = dia.querySelector("input.hora");
+          if (primera && !primera.value) primera.focus();
         }
+      });
+    });
+
+    // + Otra franja / ✕ en cualquier lista de franjas (un día de la semana o el día distinto).
+    form.addEventListener("click", function (evento) {
+      var boton = evento.target.closest("button.agregar-franja, button.quitar-franja");
+      if (!boton) return;
+      var franjas = boton.closest(".franjas").querySelectorAll(".franja");
+      if (boton.classList.contains("agregar-franja")) {
+        var ultima = franjas[franjas.length - 1];
+        var nueva = ultima.cloneNode(true);
+        nueva.querySelectorAll("input").forEach(function (input) { input.value = ""; });
+        ultima.after(nueva);
+        nueva.querySelector("input").focus();
+      } else if (franjas.length > 1) {
+        boton.closest(".franja").remove();
+      } else {
+        boton.closest(".franja").querySelectorAll("input").forEach(function (input) { input.value = ""; });
       }
     });
-  });
 
-  // Los días sin marcar no mandan sus horas (los campos deshabilitados no se envían).
-  form.addEventListener("submit", function () {
-    form.querySelectorAll(".dia").forEach(actualizarDia);
+    // Partes que dependen de una elección: «¿Qué cambia?» (un día o desde una fecha) y «Ese día».
+    form.querySelectorAll("[data-muestra]").forEach(function (grupo) {
+      var clave = grupo.getAttribute("data-muestra");
+      function mostrar() {
+        var elegido = form.querySelector('input[name="' + clave + '"]:checked');
+        form.querySelectorAll(".parte[data-" + clave + "]").forEach(function (parte) {
+          parte.hidden = !elegido || parte.getAttribute("data-" + clave) !== elegido.value;
+        });
+      }
+      grupo.addEventListener("change", mostrar);
+      mostrar();
+    });
+
+    // Los días sin marcar no mandan sus horas (los campos deshabilitados no se envían).
+    form.addEventListener("submit", function () {
+      form.querySelectorAll(".dia").forEach(actualizarDia);
+    });
   });
+})();
+
+// Feriados y días sin trabajar: «Feriado / Cerrado» es solo cuando no trabaja ninguna (cierra el local).
+(function () {
+  "use strict";
+  var form = document.getElementById("form-cerrado");
+  if (!form) return;
+  var tipo = form.querySelector(".tipo-cerrado");
+  function mostrar() {
+    var elegido = form.querySelector('input[name="quien"]:checked');
+    tipo.hidden = !!elegido && elegido.value !== "local";
+  }
+  form.addEventListener("change", function (evento) {
+    if (evento.target.name === "quien") mostrar();
+  });
+  mostrar();
 })();
 
 // Horario del local: «No abre» apaga ese día; las horas se ordenan al salir del campo.
@@ -73,17 +103,9 @@
   "use strict";
   var form = document.getElementById("form-horario-local");
   if (!form) return;
-  function ordenarHora(texto) {
-    var limpio = texto.trim().replace(".", ":");
-    var partes = limpio.indexOf(":") >= 0 ? limpio.split(":") :
-      (limpio.length > 2 ? [limpio.slice(0, -2), limpio.slice(-2)] : [limpio, "00"]);
-    var horas = parseInt(partes[0], 10), minutos = parseInt(partes[1] || "0", 10);
-    if (!/^\d{1,2}$/.test(partes[0]) || !/^\d{2}$/.test(partes[1] || "") || horas > 23 || minutos > 59) return texto;
-    return horas + ":" + (minutos < 10 ? "0" : "") + minutos;
-  }
   form.addEventListener("focusout", function (evento) {
     var input = evento.target;
-    if (input.classList && input.classList.contains("hora") && input.value.trim()) input.value = ordenarHora(input.value);
+    if (input.classList && input.classList.contains("hora") && input.value.trim()) input.value = window.ordenarHora(input.value);
   });
   form.querySelectorAll("tbody tr:not(.fila-error)").forEach(function (fila) {
     var casilla = fila.querySelector('input[type="checkbox"]');

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time
 from enum import Enum
 import unicodedata
@@ -49,6 +49,60 @@ class FranjaHoraria:
             )
 
 
+def _unir_franjas(nombre: str, contexto: str, valor: object) -> tuple[FranjaHoraria, ...]:
+    """Ordena las franjas de un día, une las que se tocan y rechaza las que se pisan."""
+    lista = [valor] if isinstance(valor, FranjaHoraria) else list(valor)  # type: ignore[call-overload]
+    if not lista:
+        return ()
+    lista.sort(key=lambda f: (f.inicio, f.fin))
+    unidas: list[FranjaHoraria] = [lista[0]]
+    for curr in lista[1:]:
+        prev = unidas[-1]
+        if curr.inicio < prev.fin:
+            raise ValueError(
+                f"Franjas superpuestas para '{nombre}' {contexto}: "
+                f"{prev.inicio.strftime('%H:%M')}-{prev.fin.strftime('%H:%M')} y "
+                f"{curr.inicio.strftime('%H:%M')}-{curr.fin.strftime('%H:%M')}."
+            )
+        if curr.inicio == prev.fin:
+            # Franjas contiguas sin pausa se fusionan en un único tramo continuo
+            unidas[-1] = FranjaHoraria(inicio=prev.inicio, fin=curr.fin)
+        else:
+            unidas.append(curr)
+    return tuple(unidas)
+
+
+def _normalizar_semana(nombre: str, horarios: Mapping[int, object]) -> dict[int, tuple[FranjaHoraria, ...]]:
+    normalizados: dict[int, tuple[FranjaHoraria, ...]] = {}
+    for dia_idx, valor in horarios.items():
+        if isinstance(dia_idx, bool) or not isinstance(dia_idx, int) or not (0 <= dia_idx <= 6):
+            raise ValueError(
+                f"Día de semana inválido ({dia_idx!r}) para '{nombre}' (debe estar entre 0 y 6)."
+            )
+        franjas = _unir_franjas(nombre, f"en día {dia_idx}", valor)
+        if franjas:
+            normalizados[dia_idx] = franjas
+    return normalizados
+
+
+@dataclass(frozen=True)
+class CambioDeHorario:
+    """Su horario de la semana desde una fecha (por ejemplo, cuando termina o empieza la facultad)."""
+
+    desde: date
+    horarios_por_dia: Mapping[int, tuple[FranjaHoraria, ...]]
+
+
+@dataclass(frozen=True)
+class DiaEspecial:
+    """Otro horario un día puntual (por ejemplo, Nochebuena de 9 a 14). Para un día que no trabaja
+    está el día sin trabajar (``DiaCerrado`` con ``empleada_id``), que se ve en el Calendar."""
+
+    fecha: date
+    franjas: tuple[FranjaHoraria, ...]
+    motivo: str = ""
+
+
 @dataclass(frozen=True)
 class Intervalo:
     inicio: datetime
@@ -89,6 +143,10 @@ class Empleada:
     colores_anteriores: tuple[str, ...] = ()
     # Nombres que tuvo antes: los títulos que todavía los dicen se reconocen y se pasan al nombre nuevo.
     nombres_anteriores: tuple[str, ...] = ()
+    # Horario nuevo desde una fecha (ordenados): hasta esa fecha rige el de arriba.
+    cambios_de_horario: tuple[CambioDeHorario, ...] = ()
+    # Otro horario un día puntual: ese día manda sobre el de la semana.
+    dias_especiales: tuple[DiaEspecial, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.nombre.strip():
@@ -99,35 +157,25 @@ class Empleada:
             raise ValueError(
                 f"bloque_habitual_min debe ser múltiplo positivo de 15 (recibido: {self.bloque_habitual_min})."
             )
-        normalizados: dict[int, tuple[FranjaHoraria, ...]] = {}
-        for dia_idx, valor in self.horarios_por_dia.items():
-            if isinstance(dia_idx, bool) or not isinstance(dia_idx, int) or not (0 <= dia_idx <= 6):
-                raise ValueError(
-                    f"Día de semana inválido ({dia_idx!r}) para '{self.nombre}' (debe estar entre 0 y 6)."
-                )
-            if isinstance(valor, FranjaHoraria):
-                lista = [valor]
-            else:
-                lista = list(valor)
-            if not lista:
-                continue
-            lista.sort(key=lambda f: (f.inicio, f.fin))
-            unidas: list[FranjaHoraria] = [lista[0]]
-            for curr in lista[1:]:
-                prev = unidas[-1]
-                if curr.inicio < prev.fin:
-                    raise ValueError(
-                        f"Franjas superpuestas para '{self.nombre}' en día {dia_idx}: "
-                        f"{prev.inicio.strftime('%H:%M')}-{prev.fin.strftime('%H:%M')} y "
-                        f"{curr.inicio.strftime('%H:%M')}-{curr.fin.strftime('%H:%M')}."
-                    )
-                if curr.inicio == prev.fin:
-                    # Franjas contiguas sin pausa se fusionan en un único tramo continuo
-                    unidas[-1] = FranjaHoraria(inicio=prev.inicio, fin=curr.fin)
-                else:
-                    unidas.append(curr)
-            normalizados[dia_idx] = tuple(unidas)
-        object.__setattr__(self, "horarios_por_dia", normalizados)
+        object.__setattr__(self, "horarios_por_dia", _normalizar_semana(self.nombre, self.horarios_por_dia))
+        cambios: dict[date, CambioDeHorario] = {}
+        for c in self.cambios_de_horario:
+            if c.desde in cambios:
+                raise ValueError(f"'{self.nombre}' tiene dos cambios de horario desde el {c.desde:%d/%m/%Y}.")
+            semana = _normalizar_semana(self.nombre, c.horarios_por_dia)
+            if not semana:
+                raise ValueError(f"El horario de '{self.nombre}' desde el {c.desde:%d/%m/%Y} no tiene ningún día.")
+            cambios[c.desde] = CambioDeHorario(c.desde, semana)
+        object.__setattr__(self, "cambios_de_horario", tuple(cambios[d] for d in sorted(cambios)))
+        especiales: dict[date, DiaEspecial] = {}
+        for d in self.dias_especiales:
+            if d.fecha in especiales:
+                raise ValueError(f"'{self.nombre}' tiene dos horarios para el {d.fecha:%d/%m/%Y}.")
+            franjas = _unir_franjas(self.nombre, f"el {d.fecha:%d/%m/%Y}", d.franjas)
+            if not franjas:
+                raise ValueError(f"Falta el horario de '{self.nombre}' para el {d.fecha:%d/%m/%Y}.")
+            especiales[d.fecha] = DiaEspecial(d.fecha, franjas, " ".join(d.motivo.split()))
+        object.__setattr__(self, "dias_especiales", tuple(especiales[f] for f in sorted(especiales)))
         anteriores = tuple(dict.fromkeys(str(c).strip() for c in self.colores_anteriores if str(c).strip()))
         object.__setattr__(self, "colores_anteriores", tuple(c for c in anteriores if c != self.color_id))
         nombres: dict[str, str] = {}
@@ -138,8 +186,39 @@ class Empleada:
                 nombres.setdefault(clave, limpio)
         object.__setattr__(self, "nombres_anteriores", tuple(nombres.values()))
 
+    def horario_semanal(self, fecha: date) -> Mapping[int, tuple[FranjaHoraria, ...]]:
+        """El horario de la semana que rige ese día: el habitual o el último cambio que ya empezó."""
+        vigente = self.horarios_por_dia
+        for cambio in self.cambios_de_horario:
+            if cambio.desde > fecha:
+                break
+            vigente = cambio.horarios_por_dia
+        return vigente
+
+    def dia_especial(self, fecha: date) -> DiaEspecial | None:
+        return next((d for d in self.dias_especiales if d.fecha == fecha), None)
+
+    def franjas_del_dia(self, fecha: date) -> tuple[FranjaHoraria, ...]:
+        """Su horario ese día: el especial de esa fecha si hay, si no el de la semana que rige."""
+        especial = self.dia_especial(fecha)
+        if especial is not None:
+            return especial.franjas
+        return tuple(self.horario_semanal(fecha).get(fecha.weekday(), ()))
+
+    def al_dia(self, hoy: date) -> Empleada:
+        """Sin lo que ya pasó: el horario que rige hoy pasa a ser el habitual y se sacan los días especiales viejos.
+
+        Desde hoy en adelante el horario queda igual.
+        """
+        return replace(
+            self,
+            horarios_por_dia=dict(self.horario_semanal(hoy)),
+            cambios_de_horario=tuple(c for c in self.cambios_de_horario if c.desde > hoy),
+            dias_especiales=tuple(d for d in self.dias_especiales if d.fecha >= hoy),
+        )
+
     def franjas_para_fecha(self, fecha: date, tz: ZoneInfo) -> tuple[Intervalo, ...]:
-        franjas = self.horarios_por_dia.get(fecha.weekday(), ())
+        franjas = self.franjas_del_dia(fecha)
         return tuple(
             Intervalo(
                 inicio=datetime.combine(fecha, f.inicio, tzinfo=tz),
@@ -272,7 +351,7 @@ class HorarioLocal:
 
 @dataclass(frozen=True)
 class DiaCerrado:
-    """Feriado o día que no se trabaja (uno o varios días seguidos)."""
+    """Feriado o día que no se trabaja (uno o varios días seguidos), del local o de una empleada."""
 
     id: str
     desde: date
@@ -280,6 +359,9 @@ class DiaCerrado:
     motivo: str = ""
     feriado: bool = True  # en el Calendar: «FERIADO - motivo»; si no, «CERRADO - motivo»
     evento_google_id: str | None = None
+    # None: no trabaja nadie (cierra el local). Si es de una empleada, solo ella no trabaja esos días:
+    # en el Calendar es «NO DISPONIBLE - motivo - Empleada».
+    empleada_id: int | None = None
 
     def __post_init__(self) -> None:
         if self.hasta < self.desde:

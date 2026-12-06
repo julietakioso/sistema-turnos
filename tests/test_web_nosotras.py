@@ -296,7 +296,9 @@ def _horario(navegador, **por_dia):
 
 
 def test_horario_del_local_se_propone_y_se_guarda(navegador, ruta_config, tmp_path):
-    texto = _texto(navegador.get("/nosotras"))
+    # Está en Avanzados; en Empleadas se avisa que falta guardarlo.
+    assert "Todavía no está guardado el horario del local" in _texto(navegador.get("/nosotras"))
+    texto = _texto(navegador.get("/nosotras/avanzados"))
     assert "Horario del local" in texto and "Todavía no está guardado" in texto
     # Propuesto según los horarios de cada una: el lunes Nati de 9 a 19, el miércoles Lara de 15 a 19:30.
     assert 'name="abre_0" value="9:00"' in texto and 'name="cierra_0" value="19:00"' in texto
@@ -304,12 +306,13 @@ def test_horario_del_local_se_propone_y_se_guarda(navegador, ruta_config, tmp_pa
     assert 'name="no_abre_1" value="1" checked' in texto  # el martes no atiende nadie
 
     respuesta = _horario(navegador, d5=("9:00", "14:00", "13:00"))
-    assert respuesta.status_code == 302 and respuesta.headers["Location"].endswith("/nosotras#horario-local")
+    assert respuesta.status_code == 302 and respuesta.headers["Location"].endswith("/nosotras/avanzados#horario-local")
     cfg = cargar_config(ruta_config)
     assert cfg.horario_local[5].cierra == time(14) and cfg.horario_local[6] is None
     assert _repo(tmp_path).leer_estado(CLAVE_PEDIDO)  # los LIBRE se acomodan enseguida
-    texto = _texto(navegador.get("/nosotras"))
+    texto = _texto(navegador.get("/nosotras/avanzados"))
     assert "quedó guardado el horario del local" in texto and "Todavía no está guardado" not in texto
+    assert "Todavía no está guardado" not in _texto(navegador.get("/nosotras"))
 
     respuesta = _horario(navegador, d0=("19:00", "18:00", "18:30"))
     texto = _texto(respuesta)
@@ -349,7 +352,7 @@ def test_feriados_y_dias_sin_trabajar(navegador_google, ruta_config, servicio_fa
     assert evento["reminders"] == {"useDefault": False, "overrides": []}
     [d] = cargar_config(ruta_config).dias_cerrados
     assert (d.desde, d.hasta, d.motivo, d.evento_google_id) == (dia, dia, "Navidad", evento["id"])
-    texto = _texto(navegador.get("/nosotras"))
+    texto = _texto(navegador.get("/nosotras/avanzados"))
     assert "el local no trabaja" in texto and "ya hay 1 turno" in texto and "· Navidad" in texto
 
     respuesta = navegador.post("/nosotras/cerrados", data={
@@ -364,7 +367,7 @@ def test_feriados_y_dias_sin_trabajar(navegador_google, ruta_config, servicio_fa
     respuesta = navegador.post(f"/nosotras/cerrados/{d.id}/quitar", data={"csrf": _csrf(navegador)})
     assert respuesta.status_code == 302 and servicio_falso.eventos_activos() == []
     assert cargar_config(ruta_config).dias_cerrados == ()
-    assert "Esos días vuelven a tener turnos." in _texto(navegador.get("/nosotras"))
+    assert "Esos días vuelven a tener turnos." in _texto(navegador.get("/nosotras/avanzados"))
 
 
 def test_quitar_un_cierre_que_ya_empezo_deja_lo_que_paso(navegador_google, ruta_config, servicio_falso):
@@ -382,7 +385,7 @@ def test_quitar_un_cierre_que_ya_empezo_deja_lo_que_paso(navegador_google, ruta_
     cfg = cargar_config(ruta_config)
     guardar_config(replace(cfg, dias_cerrados=(DiaCerrado(id="vacaciones", desde=desde, hasta=hasta, motivo="Vacaciones",
                                                           feriado=False, evento_google_id=evento["id"]),)), ruta_config)
-    assert "Quitar desde hoy" in _texto(navegador.get("/nosotras"))
+    assert "Quitar desde hoy" in _texto(navegador.get("/nosotras/avanzados"))
 
     respuesta = navegador.post("/nosotras/cerrados/vacaciones/quitar", data={"csrf": _csrf(navegador)})
     assert respuesta.status_code == 302 and servicio_falso.llamadas_de("events.delete") == []
@@ -391,6 +394,157 @@ def test_quitar_un_cierre_que_ya_empezo_deja_lo_que_paso(navegador_google, ruta_
     assert (acortado["start"], acortado["end"]) == ({"date": desde.isoformat()}, {"date": hoy.isoformat()})
     [d] = cargar_config(ruta_config).dias_cerrados
     assert (d.desde, d.hasta) == (desde, hoy - timedelta(days=1))
-    texto = _texto(navegador.get("/nosotras"))
+    texto = _texto(navegador.get("/nosotras/avanzados"))
     assert "desde hoy el local vuelve a trabajar (Vacaciones)" in texto and "queda en el Calendar como estaba" in texto
     assert "Quitar desde hoy" not in texto  # ya no figura: lo que queda es pasado
+
+
+# --- Empleadas y Avanzados; cambiar el horario por fecha ------------------------------------------
+
+
+def _miercoles(semanas: int = 1):  # noqa: ANN202
+    """El miércoles (Lara trabaja de 15 a 19:30) de dentro de ``semanas`` semanas."""
+    hoy = datetime.now(TZ).date()
+    return hoy + timedelta(days=(2 - hoy.weekday()) % 7 + 7 * semanas)
+
+
+def _dia_corto(d) -> str:  # noqa: ANN001
+    return f"{('lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom')[d.weekday()]} {d.day}/{d.month}"
+
+
+def test_nosotras_tiene_empleadas_y_avanzados(navegador):
+    texto = _texto(navegador.get("/nosotras"))
+    assert 'href="/nosotras/avanzados"' in texto and 'aria-current="page">Empleadas' in texto
+    assert 'href="/nosotras/1/horario">Cambiar horario' in texto and "form-horario-local" not in texto
+    texto = _texto(navegador.get("/nosotras/avanzados"))
+    assert 'aria-current="page">Avanzados' in texto
+    for seccion in ("Feriados y días sin trabajar", "Horario del local", "LIBRE en el Calendar", "¿Quién no trabaja?"):
+        assert seccion in texto
+    assert all(f'name="quien" value="{v}"' in texto for v in ("local", "1", "2"))
+
+
+def test_otro_horario_un_dia_para_varias(navegador, ruta_config):
+    dia = _miercoles()
+    texto = _texto(navegador.get("/nosotras/1/horario"))
+    assert "Cambiar el horario de Lara" in texto and "Su horario ahora" in texto and "15:00–19:30" in texto
+    assert 'name="tambien" value="2"' in texto  # «También para» Nati
+    respuesta = navegador.post("/nosotras/1/horario", data={
+        "modo": "dia", "fecha": dia.isoformat(), "ese_dia": "trabaja", "franja_desde": ["15", ""],
+        "franja_hasta": ["18", ""], "motivo": "acto escolar", "tambien": ["2"], "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302 and respuesta.headers["Location"].endswith("/nosotras?resaltar=1#empleada-1")
+    lara, nati = cargar_config(ruta_config).empleadas
+    assert lara.dia_especial(dia).franjas == nati.dia_especial(dia).franjas == lara.franjas_del_dia(dia)
+    assert lara.franjas_del_dia(dia)[0].fin == time(18) and lara.dia_especial(dia).motivo == "Acto escolar"
+    texto = _texto(navegador.get("/nosotras"))
+    assert f"Listo: el {_dia_corto(dia)} Lara y Nati trabajan de 15:00 a 18:00." in texto
+    assert "Lo que viene" in texto and "15:00–18:00</span> · Acto escolar" in texto
+    editar = f"/nosotras/1/horario?dia={dia.isoformat()}"
+    assert f'href="{editar}"' in texto
+    texto = _texto(navegador.get(editar))
+    assert 'name="franja_hasta" value="18:00"' in texto and f'name="original_dia" value="{dia.isoformat()}"' in texto
+    assert '<span class="horario">15:00–18:00</span>' in _texto(navegador.get(f"/agenda?fecha={dia.isoformat()}"))
+
+    respuesta = navegador.post(f"/nosotras/1/horario/dia/{dia.isoformat()}/quitar", data={"csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302 and cargar_config(ruta_config).empleadas[0].dias_especiales == ()
+    assert "Lara vuelve a su horario de siempre" in _texto(navegador.get("/nosotras"))
+
+    respuesta = navegador.post("/nosotras/1/horario", data={
+        "modo": "dia", "fecha": "", "ese_dia": "trabaja", "franja_desde": "9", "franja_hasta": "12",
+        "motivo": "algo", "csrf": _csrf(navegador)})
+    texto = _texto(respuesta)
+    assert respuesta.status_code == 422 and "Elegí el día." in texto and 'value="algo"' in texto
+    assert 'name="franja_desde" value="9"' in texto
+
+
+def test_horario_nuevo_desde_una_fecha(navegador, ruta_config, tmp_path):
+    desde = _miercoles() - timedelta(days=2)  # un lunes
+    repo = _repo(tmp_path)
+    repo.sincronizar_empleadas(cargar_config(ruta_config).empleadas)
+    inicio = datetime.combine(_miercoles(2), time(16), tzinfo=TZ)  # en su horario de ahora
+    repo.insertar_turno(Turno(inicio, inicio + timedelta(hours=1), empleada_id=1, evento_google_id="t-lara"),
+                        "Ana Ruiz - Lara", "4", ORIGEN_CALENDAR)
+    repo.commit()
+    respuesta = navegador.post("/nosotras/1/horario", data={
+        "modo": "desde", "desde": desde.isoformat(), "dia_3": "1", "desde_3": ["10"], "hasta_3": ["14"],
+        "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302
+    lara = cargar_config(ruta_config).empleadas[0]
+    assert [c.desde for c in lara.cambios_de_horario] == [desde] and lara.franjas_del_dia(_miercoles(2)) == ()
+    texto = _texto(navegador.get("/nosotras"))
+    assert f"Listo: desde el {_dia_corto(desde)} Lara tiene el horario nuevo. Hasta entonces sigue el de ahora." in texto
+    assert "Ojo: desde esa fecha hay un turno fuera de ese horario («Ana Ruiz - Lara»" in texto and "no se toca" in texto
+    assert f"Desde el {_dia_corto(desde)}" in texto and "<dt>Jue</dt><dd>10:00–14:00</dd>" in texto
+    texto = _texto(navegador.get(f"/nosotras/1/horario?desde={desde.isoformat()}"))
+    assert 'name="modo" value="desde" checked' in texto and 'name="desde_3" value="10:00"' in texto
+    # «Editar» trae el horario de ahora y avisa que lo que viene se cambia aparte.
+    texto = _texto(navegador.get("/nosotras/1/editar"))
+    assert 'name="desde_2" value="15:00"' in texto and f"desde el {_dia_corto(desde)}" in texto
+    respuesta = navegador.post(f"/nosotras/1/horario/desde/{desde.isoformat()}/quitar", data={"csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302 and cargar_config(ruta_config).empleadas[0].cambios_de_horario == ()
+
+    respuesta = navegador.post("/nosotras/1/horario", data={"modo": "desde", "desde": "", "csrf": _csrf(navegador)})
+    texto = _texto(respuesta)
+    assert respuesta.status_code == 422 and "Elegí desde qué día." in texto and "Marcá al menos un día" in texto
+
+
+def test_no_trabaja_ese_dia_desde_su_tarjeta(navegador_google, ruta_config, servicio_falso):
+    navegador = navegador_google
+    dia = _miercoles()
+    navegador.post("/nosotras/1/horario", data={"modo": "dia", "fecha": dia.isoformat(), "ese_dia": "trabaja",
+                                                "franja_desde": "15", "franja_hasta": "18", "csrf": _csrf(navegador)})
+    assert cargar_config(ruta_config).empleadas[0].dia_especial(dia) is not None
+    respuesta = navegador.post("/nosotras/1/horario", data={
+        "modo": "dia", "fecha": dia.isoformat(), "ese_dia": "no", "hasta": "", "motivo": "nati", "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 422 and "El motivo no puede ser el nombre de una empleada." in _texto(respuesta)
+    # Ese día ya tenía otro horario: al cambiarlo por «No trabaja», el otro horario se saca.
+    respuesta = navegador.post("/nosotras/1/horario", data={
+        "modo": "dia", "fecha": dia.isoformat(), "ese_dia": "no", "hasta": "", "motivo": "médico",
+        "original_dia": dia.isoformat(), "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302 and cargar_config(ruta_config).empleadas[0].dias_especiales == ()
+    [evento] = servicio_falso.eventos_activos()
+    assert evento["summary"] == "NO DISPONIBLE - Médico - Lara" and evento["colorId"] == "4"
+    assert evento["start"] == {"date": dia.isoformat()}
+    [d] = cargar_config(ruta_config).dias_cerrados
+    assert (d.empleada_id, d.desde, d.hasta, d.evento_google_id) == (1, dia, dia, evento["id"])
+    texto = _texto(navegador.get("/nosotras"))
+    assert f"Listo: Lara no trabaja el {_dia_corto(dia)}. En el Calendar aparece «NO DISPONIBLE - Médico - Lara»." in texto
+    assert f"No trabaja el {_dia_corto(dia)}</b> · Médico" in texto
+    assert '<span class="horario">No trabaja (Médico)</span>' in _texto(navegador.get(f"/agenda?fecha={dia.isoformat()}"))
+    respuesta = navegador.post(f"/nosotras/cerrados/{d.id}/quitar?volver=empleadas", data={"csrf": _csrf(navegador)})
+    assert respuesta.headers["Location"].endswith("/nosotras?resaltar=1#empleada-1")
+    assert servicio_falso.eventos_activos() == [] and cargar_config(ruta_config).dias_cerrados == ()
+    assert f"Listo: Lara vuelve a trabajar el {_dia_corto(dia)} (Médico)." in _texto(navegador.get("/nosotras"))
+
+
+def test_dias_sin_trabajar_de_una_empleada_en_avanzados(navegador_google, ruta_config, servicio_falso, tmp_path):
+    navegador = navegador_google
+    dia = datetime.now(TZ).date() + timedelta(days=2)
+    _turno_de_nati(tmp_path, dias=3)
+    # Tenía otro horario cargado uno de esos días: con las vacaciones ya no corre.
+    navegador.post("/nosotras/2/horario", data={"modo": "dia", "fecha": (dia + timedelta(days=1)).isoformat(),
+                                                "ese_dia": "trabaja", "franja_desde": "9", "franja_hasta": "12",
+                                                "csrf": _csrf(navegador)})
+    assert cargar_config(ruta_config).empleadas[1].dias_especiales != ()
+    respuesta = navegador.post("/nosotras/cerrados", data={
+        "quien": "2", "desde": dia.isoformat(), "hasta": (dia + timedelta(days=2)).isoformat(), "motivo": "vacaciones",
+        "tipo": "feriado", "csrf": _csrf(navegador)})
+    assert respuesta.headers["Location"].endswith("/nosotras/avanzados")
+    [evento] = servicio_falso.eventos_activos()
+    assert evento["summary"] == "NO DISPONIBLE - Vacaciones - Nati" and evento["colorId"] == "2"
+    [d] = cargar_config(ruta_config).dias_cerrados
+    assert (d.empleada_id, d.feriado) == (2, False) and cargar_config(ruta_config).empleadas[1].dias_especiales == ()
+    texto = _texto(navegador.get("/nosotras/avanzados"))
+    assert "Listo: Nati no trabaja del" in texto and "ya hay 1 turno suyo: no se borra y queda en Verificación" in texto
+    assert '<span class="quien">' in texto and "Nati</span>" in texto
+    # Un feriado del local en medio de sus vacaciones, sí; otras vacaciones de ella encima, no.
+    respuesta = navegador.post("/nosotras/cerrados", data={
+        "quien": "local", "desde": (dia + timedelta(days=1)).isoformat(), "motivo": "", "tipo": "feriado",
+        "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302 and len(cargar_config(ruta_config).dias_cerrados) == 2
+    respuesta = navegador.post("/nosotras/cerrados", data={
+        "quien": "2", "desde": (dia + timedelta(days=2)).isoformat(), "motivo": "", "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 422 and "Ya está cargado" in _texto(respuesta)
+    # Al borrarla, sus días sin trabajar salen del Calendar y de config.json (el feriado del local queda).
+    navegador.post("/nosotras/2/borrar", data={"csrf": _csrf(navegador)})
+    assert [x.empleada_id for x in cargar_config(ruta_config).dias_cerrados] == [None]
+    assert servicio_falso.eventos[evento["id"]]["status"] == "cancelled"

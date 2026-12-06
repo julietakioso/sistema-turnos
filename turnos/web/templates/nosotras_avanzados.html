@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block titulo %}Avanzados · Nosotras · Sistema de turnos{% endblock %}
+{% block contenido %}
+{% include "_nosotras_pestanas.html" %}
+<p class="texto-suave intro">Lo que vale para todo el local: los días que no se trabaja, el horario del local y hasta cuándo hay LIBRE en el Calendar.</p>
+
+<section class="tarjeta dias-cerrados" id="dias-cerrados">
+  <h2>Feriados y días sin trabajar</h2>
+  <p class="texto-suave">Para <strong>todas</strong>, el local no abre: en el Calendar aparece «FERIADO - …» o «CERRADO - …». Para <strong>una</strong>, solo ella no trabaja: «NO DISPONIBLE - … - Juli». Esos días no hay turnos ni LIBRE de quien no trabaja, y los turnos que ya estaban no se borran: quedan en Verificación.</p>
+  <ul class="lista-cerrados">
+    {% for d in dias_cerrados %}
+    <li>
+      <span class="cerrado-texto">
+        <span class="quien{% if not d.de_una %} todas{% endif %}">{% if d.fondo %}<span class="punto" style="background-color: {{ d.fondo }}" aria-hidden="true"></span>{% endif %}{{ d.quien }}</span>
+        <b>{{ d.cuando[:1] | upper }}{{ d.cuando[1:] }}</b> · {{ d.motivo or ('No trabaja' if d.de_una else ('Feriado' if d.feriado else 'Cerrado')) }}
+      </span>
+      <form method="post" action="{{ url_for('quitar_dia_cerrado', dia_id=d.id) }}">
+        <input type="hidden" name="csrf" value="{{ token_csrf }}">
+        {% if d.empezo %}
+        <button type="submit" class="boton-texto chico" title="Desde hoy vuelve a haber turnos. Los días que ya pasaron quedan en el Calendar como estaban.">Quitar desde hoy</button>
+        {% else %}
+        <button type="submit" class="boton-texto chico">Quitar</button>
+        {% endif %}
+      </form>
+    </li>
+    {% else %}
+    <li class="texto-suave">Todavía no hay ninguno cargado.</li>
+    {% endfor %}
+  </ul>
+  {% set quien_elegido = cerrado_escrito.quien or 'local' %}
+  <form class="agregar-cerrado" method="post" action="{{ url_for('agregar_dia_cerrado') }}" id="form-cerrado">
+    <input type="hidden" name="csrf" value="{{ token_csrf }}">
+    <fieldset class="ancho quien-no-trabaja">
+      <legend>¿Quién no trabaja?</legend>
+      <div class="opciones-bloque">
+        {% for q in quienes %}
+        <label class="opcion"><input type="radio" name="quien" value="{{ q.valor }}"{% if q.valor == quien_elegido %} checked{% endif %}>{% if q.fondo %}<span class="punto" style="background-color: {{ q.fondo }}" aria-hidden="true"></span>{% endif %} {{ q.nombre }}</label>
+        {% endfor %}
+      </div>
+      {% if errores_cerrado.quien %}<p class="error-campo">{{ errores_cerrado.quien }}</p>{% endif %}
+    </fieldset>
+    <label>Desde<input type="date" name="desde" min="{{ hoy }}" value="{{ cerrado_escrito.desde or '' }}" required{% if errores_cerrado.desde %} aria-invalid="true"{% endif %}></label>
+    <label><span>Hasta <span class="opcional">(si son varios)</span></span><input type="date" name="hasta" min="{{ hoy }}" value="{{ cerrado_escrito.hasta or '' }}"{% if errores_cerrado.hasta %} aria-invalid="true"{% endif %}></label>
+    <label class="ancho"><span>Motivo <span class="opcional">(opcional)</span></span><input name="motivo" maxlength="60" placeholder="Navidad, vacaciones…" value="{{ cerrado_escrito.motivo or '' }}" autocomplete="off"{% if errores_cerrado.motivo %} aria-invalid="true"{% endif %}></label>
+    <div class="tipo-cerrado" role="radiogroup" aria-label="Tipo (si no trabaja ninguna)"{% if quien_elegido != 'local' %} hidden{% endif %}>
+      <label><input type="radio" name="tipo" value="feriado"{% if cerrado_escrito.tipo != 'cerrado' %} checked{% endif %}> Feriado</label>
+      <label><input type="radio" name="tipo" value="cerrado"{% if cerrado_escrito.tipo == 'cerrado' %} checked{% endif %}> Cerrado (otro motivo)</label>
+    </div>
+    {% for clave, texto in errores_cerrado.items() if clave != 'quien' %}<p class="error-campo ancho">{{ texto }}</p>{% endfor %}
+    <button type="submit" class="boton-secundario">Agregar</button>
+  </form>
+</section>
+
+<section class="tarjeta horario-local" id="horario-local">
+  <h2>Horario del local</h2>
+  <p class="texto-suave">Fuera de este horario, los días que no abre y los feriados no se ofrecen turnos ni LIBRE. Si hace falta, se agenda igual como <strong>sobreturno</strong> (pide confirmar). El último turno es la hora más tarde en que empieza un turno; el local puede cerrar después, por si se alarga. El horario de cada empleada no cuenta para el sobreturno: si no trabaja a esa hora, solo avisa y pide confirmar.</p>
+  {% if horario_sin_cargar %}<p class="aviso-chico">Todavía no está guardado: te lo propongo según los horarios de cada una. Revisalo y guardalo.</p>{% endif %}
+  {% if errores_horario.general %}<p class="error-campo">{{ errores_horario.general }}</p>{% endif %}
+  <form method="post" action="{{ url_for('guardar_horario_local') }}" id="form-horario-local">
+    <input type="hidden" name="csrf" value="{{ token_csrf }}">
+    <table class="tabla-horario">
+      <thead><tr><th scope="col">Día</th><th scope="col">Abre</th><th scope="col">Cierra</th><th scope="col">Último turno</th><th scope="col">No abre</th></tr></thead>
+      <tbody>
+        {% for d in horario %}
+        {% set error = errores_horario.get('dia' ~ d.i) %}
+        <tr class="{% if d.no_abre %}no-abre{% endif %}{% if error %} con-error{% endif %}">
+          <th scope="row"><span class="dia-largo">{{ d.nombre }}</span><span class="dia-corto" aria-hidden="true">{{ d.corto }}</span></th>
+          <td><input class="hora" name="abre_{{ d.i }}" value="{{ d.abre }}" inputmode="decimal" maxlength="5" placeholder="9:00" autocomplete="off" aria-label="{{ d.nombre }}: abre"{% if d.no_abre %} disabled{% endif %}></td>
+          <td><input class="hora" name="cierra_{{ d.i }}" value="{{ d.cierra }}" inputmode="decimal" maxlength="5" placeholder="19:30" autocomplete="off" aria-label="{{ d.nombre }}: cierra"{% if d.no_abre %} disabled{% endif %}></td>
+          <td><input class="hora" name="ultimo_{{ d.i }}" value="{{ d.ultimo }}" inputmode="decimal" maxlength="5" placeholder="18:30" autocomplete="off" aria-label="{{ d.nombre }}: último turno"{% if d.no_abre %} disabled{% endif %}></td>
+          <td class="centro"><input type="checkbox" name="no_abre_{{ d.i }}" value="1"{% if d.no_abre %} checked{% endif %} aria-label="El {{ d.nombre | lower }} no abre"></td>
+        </tr>
+        {% if error %}<tr class="fila-error"><td colspan="5"><p class="error-campo">{{ d.nombre }}: {{ error }}</p></td></tr>{% endif %}
+        {% endfor %}
+      </tbody>
+    </table>
+    <button type="submit" class="boton">Guardar horario</button>
+  </form>
+</section>
+
+<section class="tarjeta libres-adelante" id="libres-adelante">
+  <h2>LIBRE en el Calendar</h2>
+  <p class="texto-suave">Hasta cuándo el sistema deja los LIBRE de cada una en el Calendar, para agendar desde el celular. Desde el sistema se puede agendar cualquier día, sin límite.</p>
+  <form method="post" action="{{ url_for('guardar_libres_adelante') }}" class="fila-adelante">
+    <input type="hidden" name="csrf" value="{{ token_csrf }}">
+    <label for="semanas-adelante">Desde hoy hasta dentro de</label>
+    <select id="semanas-adelante" name="semanas">
+      {% for n, texto in opciones_adelante %}<option value="{{ n }}"{% if n == semanas_adelante %} selected{% endif %}>{{ texto }}</option>{% endfor %}
+    </select>
+    <button type="submit" class="boton">Guardar</button>
+  </form>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='nosotras.js') }}"></script>{% endblock %}
