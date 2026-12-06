@@ -4,25 +4,29 @@ Pensado para una app de escritorio (cliente OAuth "App de escritorio" de Google 
 primera vez se abre el navegador para elegir la cuenta y aceptar los permisos, el token queda
 guardado en ``credenciales/token.json`` (ignorado por Git) y después se renueva solo. Con la
 app en modo Producción no vence; en modo Prueba Google lo invalida a los 7 días y
-cargar_credenciales pide volver a iniciar sesión con un mensaje claro.
+cargar_credenciales pide volver a iniciar sesión con un mensaje claro. Para avisar antes, se anota
+cuándo se inició sesión (``credenciales/sesion.json``).
 """
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import tempfile
 import urllib.parse
 import urllib.request
-from collections.abc import Iterable, Sequence
+import webbrowser
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from google.auth.exceptions import RefreshError, TransportError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import InstalledAppFlow
+from google_auth_oauthlib.flow import InstalledAppFlow, WSGITimeoutError
 from oauthlib.oauth2.rfc6749.errors import OAuth2Error
 
 from turnos.modelos import ConfigSistema
@@ -43,6 +47,8 @@ SCOPE_HOJA = "https://www.googleapis.com/auth/drive.file"
 SCOPES_INICIO: tuple[str, ...] = (*SCOPES_CALENDAR, SCOPE_GMAIL_ENVIAR, SCOPE_HOJA)
 CLIENT_SECRET_POR_DEFECTO = "credenciales/client_secret.json"
 NOMBRE_TOKEN = "token.json"
+NOMBRE_SESION = "sesion.json"  # cuándo se inició sesión (para avisar antes de que venza en modo Prueba)
+DURACION_EN_PRUEBA = timedelta(days=7)
 URL_REVOCAR_TOKEN = "https://oauth2.googleapis.com/revoke"
 
 MENSAJE_LINK_LOGIN = (
@@ -223,30 +229,59 @@ def _leer_client_secret(ruta: Path) -> dict[str, Any]:
     return data
 
 
+class _AnotarDireccion(webbrowser.BaseBrowser):
+    """«Navegador» que no abre nada: le pasa la dirección de Google a la pantalla, que la abre en una pestaña."""
+
+    def __init__(self, nombre: str, anotar: Callable[[str], None]) -> None:
+        super().__init__(nombre)
+        self._anotar = anotar
+
+    def open(self, url: str, new: int = 0, autoraise: bool = True) -> bool:  # noqa: A003, FBT001, FBT002
+        self._anotar(url)
+        return True
+
+
+_NUMERO_DE_LOGIN = itertools.count(1)
+
+
 def iniciar_sesion(
     rutas: RutasCredenciales,
     scopes: Sequence[str] = SCOPES_INICIO,
     abrir_navegador: bool = True,
+    *,
+    al_tener_url: Callable[[str], None] | None = None,
+    espera_maxima: float | None = None,
 ) -> Credentials:
     """Abre el navegador para iniciar sesión con Google y guarda el token (RNF3).
 
     Siempre deja elegir la cuenta, así que también sirve para cambiar de la cuenta personal
-    (calendario de prueba) a la del local.
+    (calendario de prueba) a la del local. Desde la pantalla, ``al_tener_url`` recibe la dirección
+    de Google en lugar de abrir el navegador, y ``espera_maxima`` (segundos) corta si no se termina.
     """
     configuracion_cliente = _leer_client_secret(rutas.client_secret)
     # Google puede devolver los permisos en otro orden o con casillas sin marcar: se controla
     # abajo con un mensaje claro en lugar de la advertencia genérica de oauthlib.
     os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
     flujo = InstalledAppFlow.from_client_config(configuracion_cliente, scopes=list(scopes))
+    opciones: dict[str, Any] = {"open_browser": abrir_navegador, "authorization_prompt_message": MENSAJE_LINK_LOGIN}
+    if al_tener_url is not None:
+        nombre = f"turnos-login-{next(_NUMERO_DE_LOGIN)}"
+        webbrowser.register(nombre, None, _AnotarDireccion(nombre, al_tener_url))
+        opciones = {"open_browser": True, "browser": nombre, "authorization_prompt_message": None}
     try:
         credenciales = flujo.run_local_server(
             host="localhost",
             port=0,
-            open_browser=abrir_navegador,
-            authorization_prompt_message=MENSAJE_LINK_LOGIN,
             success_message=MENSAJE_LOGIN_EXITOSO,
             prompt="select_account consent",
+            timeout_seconds=espera_maxima,
+            **opciones,
         )
+    except WSGITimeoutError as exc:
+        minutos = round((espera_maxima or 0) / 60)
+        raise SesionRequeridaError(
+            f"Pasaron {minutos} minutos sin terminar el inicio de sesión con Google. Probá de nuevo."
+        ) from exc
     except OAuth2Error as exc:
         raise SesionRequeridaError(
             "No se completó el inicio de sesión con Google (se canceló o no se aceptaron los "
@@ -269,7 +304,40 @@ def iniciar_sesion(
             "Google no devolvió el permiso para renovar la sesión sola. Volvé a iniciar sesión."
         )
     guardar_token(credenciales, rutas.token, scopes_otorgados=otorgados)
+    anotar_inicio_de_sesion(rutas)
     return credenciales
+
+
+def permisos_que_faltan(rutas: RutasCredenciales, scopes: Sequence[str] = SCOPES_INICIO) -> list[str]:
+    """Los permisos del sistema que el token guardado no tiene (por ejemplo, uno de antes de los mails).
+
+    Vacío si no hay token: eso ya lo avisa la sincronización."""
+    try:
+        info = json.loads(rutas.token.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(info, dict):
+        return []
+    return sorted(set(scopes) - _como_conjunto_scopes(info.get("scopes")))
+
+
+def _ruta_sesion(rutas: RutasCredenciales) -> Path:
+    return rutas.token.parent / NOMBRE_SESION
+
+
+def anotar_inicio_de_sesion(rutas: RutasCredenciales, momento: datetime | None = None) -> None:
+    momento = momento or datetime.now(timezone.utc)
+    _escribir_archivo_privado(_ruta_sesion(rutas), json.dumps({"iniciada": momento.isoformat()}) + "\n")
+
+
+def inicio_de_sesion(rutas: RutasCredenciales) -> datetime | None:
+    """Cuándo se inició sesión con Google por última vez (None si no se sabe: un token de antes de anotarlo)."""
+    try:
+        datos = json.loads(_ruta_sesion(rutas).read_text(encoding="utf-8"))
+        momento = datetime.fromisoformat(datos["iniciada"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return momento if momento.tzinfo else momento.replace(tzinfo=timezone.utc)
 
 
 def _revocar_en_google(token: str, timeout_segundos: float = 10.0) -> None:
@@ -290,6 +358,7 @@ def cerrar_sesion(rutas: RutasCredenciales) -> ResultadoCierreSesion:
     La sesión local se borra siempre, aunque no haya conexión para avisarle a Google.
     """
     path = rutas.token
+    _ruta_sesion(rutas).unlink(missing_ok=True)
     if not path.exists():
         return ResultadoCierreSesion(habia_sesion=False, revocada_en_google=False)
 

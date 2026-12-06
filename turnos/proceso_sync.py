@@ -40,6 +40,7 @@ CLAVE_ULTIMA = "ultima_sync"
 CLAVE_INTENTO = "ultimo_intento"  # cuándo arrancó la última pasada que terminó, bien o con error
 CLAVE_RESUMEN = "resumen_ultima"  # qué cambió en la última pasada que anduvo, para la pantalla
 CLAVE_AVISOS = "avisos_ultima"  # avisos de la última pasada que anduvo (ej. LIBRE repetidos sin migrar)
+CLAVE_SESION_NUEVA = "sesion_google_nueva"  # la pantalla inició sesión con Google: hay que usar el token nuevo
 VENCIMIENTO_TURNO = timedelta(seconds=60)
 RENOVAR_CADA = timedelta(seconds=10)
 ESPERA_MAX_SIN_CONEXION = 60
@@ -87,6 +88,12 @@ def pedir_sincronizacion(repo: Repositorio, ahora: datetime) -> None:
     """Pide adelantar la próxima pasada (por ejemplo después de agendar desde el sistema)."""
     repo.guardar_estado(CLAVE_PEDIDO, a_texto(ahora))
     repo.commit()
+
+
+def avisar_sesion_nueva(repo: Repositorio, ahora: datetime) -> None:
+    """Se inició sesión con Google de nuevo: la sincronización deja el cliente viejo y pasa enseguida."""
+    repo.guardar_estado(CLAVE_SESION_NUEVA, a_texto(ahora))
+    pedir_sincronizacion(repo, ahora)
 
 
 @dataclass(frozen=True)
@@ -208,9 +215,13 @@ class ProcesoSync:
                 return 2
             cliente: ClienteCalendar | None = None
             errores = 0
+            sesion_vista = repo.leer_estado(CLAVE_SESION_NUEVA)
             while True:
                 if self._recargar_config_si_cambio():
                     cliente = None  # por si cambió el calendario o el modo solo lectura
+                sesion = repo.leer_estado(CLAVE_SESION_NUEVA)
+                if sesion != sesion_vista:  # se renovó la sesión desde la pantalla: el cliente viejo vence
+                    cliente, sesion_vista = None, sesion
                 inicio = self.reloj()
                 try:
                     if cliente is None:

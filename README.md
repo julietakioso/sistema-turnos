@@ -33,7 +33,7 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
 
 > **Colores de Google (verificado el 01/12/2026):** desde junio de 2026 Google guarda los 24 colores de eventos como *etiquetas* de cada calendario (`labelProperties.eventLabels`, con IDs largos tipo UUID) y los eventos con color traen `eventLabelId` en lugar de `colorId`. La paleta clásica de `colors.get` sigue teniendo 11 colores. El `color_id` de cada empleada en `config.json` puede ser el ID de su etiqueta o un colorId clásico, y se asigna con `python -m turnos.cli_google asignar-color NOMBRE COMIENZO_DE_LA_ETIQUETA`. Las etiquetas tienen IDs distintos en cada calendario. Por eso, en la Etapa 7 hay que volver a asignar los colores con el calendario del local y revisar con `colores` si los `LIBRE` viejos del local traen colorId clásico. Si para una misma empleada conviven etiqueta y colorId, hay que soportar los dos.
 
-> **Punto abierto (modo Producción de Google, RNF3):** para pasar la app de **Prueba** a **En producción**, Google ahora exige en la página de marca (*Branding*) una URL de página principal y una URL de política de privacidad válidas (públicas, de un dominio autorizado). En modo Prueba la sesión vence cada 7 días: sirve para el calendario de prueba, pero no para la PC del local. Opciones a decidir antes de la Etapa 7: (1) publicar con dos páginas simples en GitHub Pages desde un repositorio público aparte (el de este proyecto es privado), o (2) usar una cuenta de servicio de Google con el calendario y la hoja compartidos con ella, que no requiere iniciar sesión ni publicar la app (cambia RNF3).
+> **Modo Prueba de Google (RNF3, decidido el 06/12/2026):** la app sigue en **Prueba**, así que la sesión vence a los 7 días. La pantalla avisa dos días antes y se renueva con un botón (ver [Sesión de Google](#sesión-de-google)). Para pasarla a **En producción** (la sesión no vence), Google exige una página principal y una política de privacidad en un **dominio propio verificado**: GitHub Pages (`…github.io`) no lo acepta (reportes de octubre y noviembre de 2026) y una cuenta de servicio no puede mandar los mails. Si más adelante se compra un dominio (un `.com.ar` en NIC Argentina), se arman las dos páginas ahí y se publica.
 
 - [x] **Etapa 3 — Base local y sincronización (COMPLETADA, probada en la PC el 01/12/2026)**
   - [x] Base local: tablas `empleadas`, `turnos`, `bloques_libres`, `bloqueos`, `verificaciones` (con `verificacion_turnos` para agrupar turnos superpuestos) y `estado_sync` en `datos/turnos.db`. Las fechas se guardan en UTC. `turnos/repositorio.py` las lee y escribe, y copia las empleadas de `config.json` a `empleadas` (si dos empleadas intercambian colores no hay choque, y la que sale de la config libera el suyo). Se agregó el motivo `turnos_superpuestos`.
@@ -141,6 +141,11 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - El mensaje se cambia en Nosotras → Avanzados con `{nombre}`, `{dia}` y `{hora}` (`"mensaje_recordatorio"` en `config.json`; si es el de siempre, no se escribe) y el cambio llega por mail como los demás de Avanzados.
     - Desde Recordatorios, «Cargarlo» abre la ficha de la clienta sin teléfono y al guardar vuelve a la lista.
     - Pruebas: 37 nuevas (651 en total).
+  - [x] **Sesión de Google desde la pantalla** (06/12/2026): como la app de Google sigue en modo Prueba (la sesión vence a los 7 días), cada página avisa dos días antes y la renueva con un botón, sin la consola. Ver [Sesión de Google](#sesión-de-google).
+    - `turnos/sesion_web.py`: el inicio de sesión corre en un hilo aparte; la pantalla abre Google en otra pestaña y, al terminar, avisa a la sincronización para que deje el cliente viejo y pase enseguida. `iniciar_sesion` anota cuándo se inició sesión (`credenciales/sesion.json`).
+    - Si la sesión sigue andando después de los 7 días (la app pasó a Producción), deja de avisar.
+    - También avisa si la sesión guardada es de antes de algún permiso nuevo (los mails, la hoja de clientas), con el mismo botón.
+    - Pruebas: 25 nuevas (699 en total).
   - Los bloqueos de unas horas (por ejemplo, médico de 15 a 17) se cargan en el Calendar («NO DISPONIBLE - motivo - Juli») o desde Verificación (Es un bloqueo).
 - [x] **Etapa 5 — Importación de clientas y Google Sheets:** completa desde el 06/12/2026.
   - [x] **Hoja de Google Sheets con la lista de clientas** (06/12/2026): en Clientas, **Crear la hoja** y después **Actualizar**. Ver [Hoja de Google](#hoja-de-google).
@@ -343,6 +348,19 @@ En la pantalla, pestaña **Nosotras**, con dos partes: **Empleadas** y **Avanzad
 
 ---
 
+## Sesión de Google
+
+La app de Google está en modo **Prueba**: la sesión dura 7 días. Para que no se corte la sincronización:
+
+- **Dos días antes**, arriba de cada página aparece «La sesión de Google vence mañana a las 16:40» con **Renovar la sesión**. Si ya se cortó (o nunca se inició), aparece «Hay que iniciar sesión con Google» con **Iniciar sesión con Google**. Lo mismo si la sesión guardada es de antes de algún permiso nuevo (los mails de Avanzados, la hoja de clientas): se vuelve a iniciar sesión con el botón, sin cerrar el sistema.
+- El botón abre Google en otra pestaña: elegir la cuenta (la del calendario), tocar **Avanzado → Ir a … (no seguro)** si aparece el aviso de app no verificada (es tu propia app), y **marcar todos los permisos**. Al terminar, esa pestaña dice «Listo, ya iniciaste sesión» y se puede cerrar.
+- En la pestaña del sistema el aviso pasa solo a «Listo: la sesión de Google quedó renovada…» y la sincronización sigue enseguida con la sesión nueva.
+- Si pasan 10 minutos sin terminar, se corta: se vuelve a tocar el botón.
+- Desde la consola sigue andando: `py -m turnos.cli_google login`.
+- Cuándo se inició sesión queda en `credenciales/sesion.json` (ignorado por Git). Con un token de antes de este cambio no se sabe: el aviso aparece recién después de la próxima vez que se inicie sesión.
+
+---
+
 ## Sincronización con Google Calendar
 
 La pantalla web (`python -m turnos.web`) sincroniza sola mientras está abierta, cada 15 s. Para no esperar (por ejemplo, después de cargar algo en el Calendar desde el celular), el botón **«↻ Sincronizar»** de arriba, al lado de «Calendar al día», hace una pasada en el momento: espera a que termine (hasta 20 s), avisa qué cambió («1 turno nuevo y 2 LIBRE acomodados») o el problema (sin conexión, falta iniciar sesión) y vuelve a la misma página; en la Agenda, con lo que estaba elegido arriba. Para probarla o verla en detalle desde la consola:
@@ -400,7 +418,7 @@ Los nombres de los menús pueden variar un poco según el idioma de la consola.
 1. Entrá a [console.cloud.google.com](https://console.cloud.google.com) con tu cuenta personal y creá un proyecto (por ejemplo "Sistema de turnos").
 2. En **APIs y servicios → Biblioteca**, habilitá **Google Calendar API** y **Gmail API** (para los mails de Avanzados). Ya que estás, habilitá también **Google Sheets API**, que se usa en la Etapa 5 (RNF3: todas en el mismo proyecto).
 3. En **Menú → Google Auth platform → Branding**, tocá **Comenzar** (*Get started*): nombre de la app, mail de soporte y público **Externo** (*External*; con una cuenta @gmail no aparece "Interno").
-4. En **Google Auth platform → Público** (*Audience*) → **Usuarios de prueba**, tocá **+ Add users** y agregá el Gmail del calendario de prueba. Mientras la app esté en **Prueba**, solo esas cuentas pueden iniciar sesión y la sesión vence a los 7 días: cuando pase, se vuelve a correr `login`. Para pasarla a **En producción** ver el segundo punto abierto de "Estado actual".
+4. En **Google Auth platform → Público** (*Audience*) → **Usuarios de prueba**, tocá **+ Add users** y agregá el Gmail del calendario de prueba. Mientras la app esté en **Prueba**, solo esas cuentas pueden iniciar sesión y la sesión vence a los 7 días: la pantalla avisa dos días antes y se renueva con un botón (ver [Sesión de Google](#sesión-de-google)), o con `login` en la consola. Para pasarla a **En producción** ver «Modo Prueba de Google» en "Estado actual".
 5. En **Google Auth platform → Clientes** (*Clients*) → **Crear cliente**, elegí el tipo **App de escritorio** (*Desktop app*), descargá el JSON y guardalo como `credenciales/client_secret.json`.
 
 ### 2. Configuración

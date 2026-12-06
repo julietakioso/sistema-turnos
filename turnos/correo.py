@@ -32,8 +32,8 @@ from turnos.sesion_google import (
 
 POR_PASADA = 5  # mails que se intentan por vez (si se juntaron muchos sin internet)
 ESPERA_MAXIMA = timedelta(hours=6)
-FALTA_PERMISO = ("Falta darle permiso al sistema para mandar mails: cerrá el sistema, corré "
-                 "«py -m turnos.cli_google login» y aceptá todos los permisos.")
+FALTA_PERMISO = ("Falta darle permiso al sistema para mandar mails: tocá «Iniciar sesión con Google» arriba "
+                 "(o corré «py -m turnos.cli_google login») y aceptá todos los permisos.")
 FALTA_GMAIL_API = ("Falta habilitar Gmail API en Google Cloud (APIs y servicios → Biblioteca → Gmail API → "
                    "Habilitar). Se reintenta solo.")
 SIN_INTERNET = "Sin conexión a internet: se reintenta solo."

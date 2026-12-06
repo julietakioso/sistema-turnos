@@ -206,6 +206,9 @@ class _FlujoFalso:
 
     def run_local_server(self, **kwargs):
         type(self).ultimo_pedido = kwargs
+        if kwargs.get("open_browser") and kwargs.get("browser"):  # el «navegador» de la pantalla
+            import webbrowser
+            webbrowser.get(kwargs["browser"]).open("https://accounts.google.com/o/oauth2/auth?prueba=1")
         if self.error is not None:
             raise self.error
         return Credentials(
@@ -317,3 +320,65 @@ def test_cerrar_sesion_sin_internet_igual_borra_el_token(rutas, monkeypatch) -> 
 def test_cerrar_sesion_sin_sesion(rutas) -> None:
     resultado = cerrar_sesion(rutas)
     assert not resultado.habia_sesion
+
+
+# --- Desde la pantalla: la dirección de Google, el tiempo máximo y cuándo se inició sesión ---------------
+
+
+def test_desde_la_pantalla_pasa_la_direccion_en_vez_de_abrir_el_navegador(rutas, flujo_falso) -> None:
+    _escribir_client_secret(rutas.client_secret)
+    direcciones: list[str] = []
+    antes = datetime.now(timezone.utc)
+
+    iniciar_sesion(rutas, al_tener_url=direcciones.append, espera_maxima=600)
+
+    assert direcciones == ["https://accounts.google.com/o/oauth2/auth?prueba=1"]
+    pedido = flujo_falso.ultimo_pedido
+    assert pedido["timeout_seconds"] == 600 and pedido["authorization_prompt_message"] is None
+    assert pedido["browser"].startswith("turnos-login-")
+    iniciada = sesion_google.inicio_de_sesion(rutas)
+    assert iniciada is not None and antes <= iniciada <= datetime.now(timezone.utc)
+
+
+def test_desde_la_consola_abre_el_navegador_y_tambien_anota_cuando(rutas, flujo_falso) -> None:
+    _escribir_client_secret(rutas.client_secret)
+    iniciar_sesion(rutas, abrir_navegador=False)
+    pedido = flujo_falso.ultimo_pedido
+    assert "browser" not in pedido and pedido["timeout_seconds"] is None
+    assert sesion_google.inicio_de_sesion(rutas) is not None
+
+
+def test_si_no_se_termina_a_tiempo_lo_dice(rutas, flujo_falso) -> None:
+    from google_auth_oauthlib.flow import WSGITimeoutError
+
+    _escribir_client_secret(rutas.client_secret)
+    flujo_falso.error = WSGITimeoutError("Timed out")
+    with pytest.raises(SesionRequeridaError, match="Pasaron 10 minutos sin terminar"):
+        iniciar_sesion(rutas, al_tener_url=lambda _u: None, espera_maxima=600)
+    assert sesion_google.inicio_de_sesion(rutas) is None and not rutas.token.exists()
+
+
+def test_cuando_se_inicio_sesion_y_cerrar_sesion_lo_borra(rutas, monkeypatch) -> None:
+    assert sesion_google.inicio_de_sesion(rutas) is None
+    momento = datetime(2026, 12, 6, 19, 40, tzinfo=timezone.utc)
+    sesion_google.anotar_inicio_de_sesion(rutas, momento)
+    assert sesion_google.inicio_de_sesion(rutas) == momento
+    (rutas.token.parent / sesion_google.NOMBRE_SESION).write_text("{roto", encoding="utf-8")
+    assert sesion_google.inicio_de_sesion(rutas) is None
+
+    sesion_google.anotar_inicio_de_sesion(rutas, momento)
+    _escribir_token(rutas.token)
+    monkeypatch.setattr(sesion_google, "_revocar_en_google", lambda token: None)
+    cerrar_sesion(rutas)
+    assert sesion_google.inicio_de_sesion(rutas) is None
+    assert not (rutas.token.parent / sesion_google.NOMBRE_SESION).exists()
+
+
+def test_permisos_que_faltan_en_el_token_guardado(rutas) -> None:
+    assert sesion_google.permisos_que_faltan(rutas) == []  # sin token: lo avisa la sincronización
+    _escribir_token(rutas.token, scopes=SCOPES_CALENDAR)  # uno de antes de los mails y la hoja
+    assert sesion_google.permisos_que_faltan(rutas) == sorted([SCOPE_GMAIL_ENVIAR, sesion_google.SCOPE_HOJA])
+    _escribir_token(rutas.token, scopes=SCOPES_INICIO)
+    assert sesion_google.permisos_que_faltan(rutas) == []
+    rutas.token.write_text("[]", encoding="utf-8")
+    assert sesion_google.permisos_que_faltan(rutas) == []

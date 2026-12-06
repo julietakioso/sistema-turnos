@@ -127,6 +127,7 @@ from turnos.proceso_sync import (
     CLAVE_RESUMEN,
     ESPERA_SINCRONIZAR_AHORA,
     EstadoSync,
+    avisar_sesion_nueva,
     esperar_pasada,
     estado_actual,
     pedir_sincronizacion,
@@ -146,7 +147,8 @@ from turnos.recordatorios import (
     texto_del_dia,
 )
 from turnos.repositorio import Repositorio
-from turnos.sesion_google import ErrorGoogle
+from turnos.sesion_google import DURACION_EN_PRUEBA, ErrorGoogle
+from turnos.sesion_web import LoginGoogle, aviso_de_sesion
 from turnos.sincronizacion import MOTIVOS_TEXTO
 from turnos.telefonos import (
     PAISES_TELEFONO,
@@ -294,8 +296,8 @@ def _fecha_larga(fecha: date, hoy: date) -> str:
 
 
 def _dia_y_hora(momento: datetime, hoy: date) -> str:
-    """«hoy a las 15:40», «ayer a las 9:05» o «el sáb 5/12 a las 18:30»."""
-    cerca = {hoy: "hoy", hoy - timedelta(days=1): "ayer"}.get(momento.date())
+    """«hoy a las 15:40», «ayer a las 9:05», «mañana a las 16:40» o «el sáb 5/12 a las 18:30»."""
+    cerca = {hoy: "hoy", hoy - timedelta(days=1): "ayer", hoy + timedelta(days=1): "mañana"}.get(momento.date())
     return f"{cerca or 'el ' + dia_corto(momento.date())} a las {texto_hora(momento.time())}"
 
 
@@ -389,12 +391,14 @@ def crear_app(
     espera_sincronizar: float = ESPERA_SINCRONIZAR_AHORA,
     fabrica_correo: Callable[[], Enviador] | None = None,
     fabrica_hoja: Callable[[], ClienteHoja] | None = None,
+    login_google: LoginGoogle | None = None,
 ) -> Flask:
     """Arma la pantalla. Con ``ruta_config`` se habilita Nosotras (alta, edición y baja de empleadas);
     ``leer_colores`` trae los colores del calendario de Google para elegir el de cada empleada.
     ``espera_sincronizar``: segundos que el botón «Sincronizar» espera la pasada antes de seguir.
     ``fabrica_correo``: manda los mails con los cambios de Avanzados (Gmail).
-    ``fabrica_hoja``: pasa la lista de clientas a la hoja de Google Sheets (RF20)."""
+    ``fabrica_hoja``: pasa la lista de clientas a la hoja de Google Sheets (RF20).
+    ``login_google``: iniciar (o renovar) la sesión de Google desde la pantalla, sin la consola (RNF3)."""
     if not config.password_local.strip():
         raise ValueError("Falta 'password_local' en config.json: es la contraseña para entrar al sistema.")
     ruta = Path(ruta_base_datos)
@@ -432,9 +436,73 @@ def crear_app(
         datos: dict[str, object] = {"token_csrf": _token_csrf()}
         if session.get("ingresada"):
             ahora = datetime.now(config.zona_horaria)
-            datos["estado_sync"] = presentar_estado_sync(estado_actual(Repositorio(conexion(), config.zona_horaria), ahora))
+            estado = estado_actual(Repositorio(conexion(), config.zona_horaria), ahora)
+            datos["estado_sync"] = presentar_estado_sync(estado)
             datos["volver_aqui"] = _pagina_actual()
+            datos["aviso_sesion"] = presentar_aviso_de_sesion(estado, ahora)
         return datos
+
+    # ---------------------------------------------------------------- sesión de Google desde la pantalla (RNF3)
+    def presentar_aviso_de_sesion(estado: EstadoSync, ahora: datetime) -> dict[str, str] | None:
+        if login_google is None:
+            return None
+        iniciada = login_google.iniciada()
+        en_curso = login_google.estado().estado
+        if en_curso == "esperando":
+            return {"tipo": "esperando", "boton": "Abrir Google de nuevo",
+                    "texto": "Se abrió Google en otra pestaña: elegí la cuenta, aceptá todos los permisos y volvé acá."}
+        recien = iniciada is not None and ahora - iniciada < timedelta(minutes=5)
+        falta = estado.error == AVISO_SESION and not (en_curso == "listo" and recien)  # la sincronización ya la toma
+        aviso = aviso_de_sesion(iniciada=iniciada, ahora=ahora, falta_sesion=falta, ultima_pasada=estado.ultima,
+                                faltan_permisos=login_google.faltan_permisos())
+        if aviso is None:
+            return None
+        if aviso.tipo == "falta":
+            return {"tipo": "falta", "boton": "Iniciar sesión con Google",
+                    "texto": "Hay que iniciar sesión con Google: mientras tanto el Calendar no se sincroniza."}
+        if aviso.tipo == "permisos":
+            return {"tipo": "permisos", "boton": "Iniciar sesión con Google",
+                    "texto": "Hay permisos nuevos de Google para aceptar (los mails de Avanzados y la hoja de "
+                             "clientas): volvé a iniciar sesión y marcá todos."}
+        cuando = _dia_y_hora(aviso.vence.astimezone(config.zona_horaria), ahora.date())
+        verbo = "venció" if aviso.tipo == "vencio" else "vence"
+        return {"tipo": aviso.tipo, "boton": "Renovar la sesión",
+                "texto": f"La sesión de Google {verbo} {cuando}. Renovala así el Calendar no deja de sincronizarse."}
+
+    def avisar_a_la_sincronizacion() -> None:
+        """Corre en el hilo del inicio de sesión (con su propia conexión a la base)."""
+        conn = conectar(ruta)
+        try:
+            avisar_sesion_nueva(Repositorio(conn, config.zona_horaria), datetime.now(config.zona_horaria))
+        finally:
+            conn.close()
+
+    if login_google is not None:
+        login_google.al_terminar = avisar_a_la_sincronizacion
+
+    @app.post("/google/iniciar-sesion")
+    def iniciar_sesion_google():  # noqa: ANN202
+        """Se abre en otra pestaña: la manda a Google. Al terminar, Google vuelve a la PC y la sesión queda guardada."""
+        if login_google is None:
+            abort(404)
+        direccion = login_google.empezar()
+        if direccion:
+            return redirect(direccion)
+        motivo = login_google.estado().mensaje or "Google no respondió a tiempo. Probá de nuevo."
+        return render_template("google_sesion.html", motivo=motivo), 502
+
+    @app.get("/google/sesion")
+    def estado_sesion_google():  # noqa: ANN202
+        if login_google is None:
+            abort(404)
+        estado = login_google.estado()
+        datos: dict[str, object] = {"estado": estado.estado, "mensaje": estado.mensaje}
+        iniciada = login_google.iniciada()
+        if estado.estado == "listo" and iniciada is not None:
+            vence = (iniciada + DURACION_EN_PRUEBA).astimezone(config.zona_horaria)
+            datos["mensaje"] = (f"Listo: la sesión de Google quedó renovada. En modo Prueba dura 7 días: vence "
+                                f"{_dia_y_hora(vence, ahora().date())}.")
+        return jsonify(datos)
 
     @app.before_request
     def proteger():  # noqa: ANN202
