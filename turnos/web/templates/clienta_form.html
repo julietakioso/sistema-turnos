@@ -1,14 +1,16 @@
 {% extends "base.html" %}
 {% block titulo %}{{ 'Editar clienta' if clienta else 'Nueva clienta' }} · Sistema de turnos{% endblock %}
 {% block contenido %}
-<a href="{{ url_for('lista_clientas') }}" class="volver">‹ Volver a Clientas</a>
+{% set a_recordatorios = volver and volver.startswith('/recordatorios') %}
+<a href="{{ volver or url_for('lista_clientas') }}" class="volver">‹ Volver a {{ 'Recordatorios' if a_recordatorios else ('la página anterior' if volver else 'Clientas') }}</a>
 <h1>{{ 'Editar clienta' if clienta else 'Nueva clienta' }}</h1>
 
 {% if errores %}<div class="mensaje error" role="alert">Revisá los datos marcados.</div>{% endif %}
 
-{% set foco = 'nombre' if errores.nombre else ('apellido' if errores.apellido else ('telefono' if errores.telefono else ('nombre' if not clienta else ''))) %}
+{% set foco = 'nombre' if errores.nombre else ('apellido' if errores.apellido else ('telefono' if errores.telefono or (a_recordatorios and not datos.telefono) else ('nombre' if not clienta else ''))) %}
 <form method="post" class="tarjeta formulario" novalidate>
   <input type="hidden" name="csrf" value="{{ token_csrf }}">
+  {% if volver %}<input type="hidden" name="volver" value="{{ volver }}">{% endif %}
 
   <div class="fila-campos">
     <div class="campo{% if errores.nombre %} con-error{% endif %}">
@@ -45,7 +47,7 @@
 
   <div class="acciones">
     <button type="submit" class="boton">{{ 'Guardar cambios' if clienta else 'Agregar clienta' }}</button>
-    <a href="{{ url_for('lista_clientas') }}" class="boton-secundario">Cancelar</a>
+    <a href="{{ volver or url_for('lista_clientas') }}" class="boton-secundario">Cancelar</a>
   </div>
 </form>
 {% endblock %}

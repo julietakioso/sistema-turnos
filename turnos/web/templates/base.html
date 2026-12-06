@@ -45,7 +45,7 @@
     </div>
     {% endif %}
     {% with mensajes = get_flashed_messages(with_categories=true) %}
-      {% for categoria, mensaje in mensajes if not categoria.startswith('verif') %}
+      {% for categoria, mensaje in mensajes if not categoria.startswith(('verif', 'seccion-')) %}
         <div class="mensaje {{ categoria }}" role="status">{{ mensaje }}</div>
       {% endfor %}
     {% endwith %}

@@ -120,3 +120,35 @@
     });
   });
 })();
+
+// Mensaje de los recordatorios: las marcas se agregan donde está el cursor y la vista previa se arma al escribir
+// (igual que en el servidor: «{Día}», «{ dia }» y «{dia}» son la misma marca).
+(function () {
+  "use strict";
+  var form = document.getElementById("form-mensaje");
+  if (!form) return;
+  var texto = form.querySelector("textarea");
+  var vista = document.getElementById("vista-mensaje");
+  var valores = { nombre: vista.dataset.nombre, dia: vista.dataset.dia, hora: vista.dataset.hora };
+
+  function clave(marca) {
+    return marca.trim().normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  }
+  function actualizar() {
+    vista.textContent = texto.value.trim().replace(/\{([^{}]*)\}/g, function (todo, marca) {
+      var valor = valores[clave(marca)];
+      return valor === undefined ? todo : valor;
+    });
+  }
+
+  form.addEventListener("click", function (evento) {
+    var boton = evento.target.closest("button.marca");
+    if (!boton) return;
+    var marca = boton.getAttribute("data-marca");
+    var desde = texto.selectionStart, hasta = texto.selectionEnd;
+    texto.setRangeText(marca, desde, hasta, "end");
+    texto.focus();
+    actualizar();
+  });
+  texto.addEventListener("input", actualizar);
+})();

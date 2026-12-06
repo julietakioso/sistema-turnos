@@ -14,6 +14,8 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from turnos.modelos import (
+    MAX_MENSAJE_RECORDATORIO,
+    MENSAJE_RECORDATORIO,
     CambioDeHorario,
     ConfigSistema,
     DiaCerrado,
@@ -46,7 +48,7 @@ SEMANAS_DE_LIBRE = 9
 # ``semanas_libre_adelante`` era la de antes (6 en config.example.json); ahora son siempre 2 meses.
 CLAVES_RETIRADAS = frozenset({"semanas_libre_adelante"})
 # Claves del sistema que se escriben solo si no tienen el valor de siempre: si no están, se borran del archivo.
-CLAVES_OPCIONALES = frozenset({"semanas_de_libre"})
+CLAVES_OPCIONALES = frozenset({"semanas_de_libre", "mensaje_recordatorio"})
 
 
 class ConfigError(ValueError):
@@ -276,6 +278,9 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
     ultimo_turno = _parsear_hora(data.get("ultimo_turno", ULTIMO_TURNO_DEFECTO), "ultimo_turno")
     horario_local = _parsear_horario_local(data.get("horario_local"))
     dias_cerrados = _parsear_dias_cerrados(data.get("dias_cerrados"))
+    mensaje = data.get("mensaje_recordatorio", MENSAJE_RECORDATORIO)
+    if not isinstance(mensaje, str) or not mensaje.strip() or len(mensaje) > MAX_MENSAJE_RECORDATORIO:
+        raise ConfigError(f"mensaje_recordatorio debe ser un texto de 1 a {MAX_MENSAJE_RECORDATORIO} letras.")
 
     empleadas_raw = data.get("empleadas")
     if not isinstance(empleadas_raw, list) or not empleadas_raw:
@@ -363,6 +368,7 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
         ultimo_turno=ultimo_turno,
         horario_local=horario_local,
         dias_cerrados=dias_cerrados,
+        mensaje_recordatorio=mensaje,
     )
 
 
@@ -378,6 +384,8 @@ def config_a_dict(config: ConfigSistema) -> dict[str, Any]:
         "password_local": config.password_local,
         **({"semanas_de_libre": config.semanas_libre_adelante}
            if config.semanas_libre_adelante != SEMANAS_DE_LIBRE else {}),
+        **({"mensaje_recordatorio": config.mensaje_recordatorio}
+           if config.mensaje_recordatorio != MENSAJE_RECORDATORIO else {}),
         "intervalo_sync_segundos": config.intervalo_sync_segundos,
         "ultimo_turno": config.ultimo_turno.strftime("%H:%M"),
         **({"horario_local": {

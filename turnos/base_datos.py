@@ -97,6 +97,16 @@ CREATE TABLE IF NOT EXISTS verificacion_turnos (
     PRIMARY KEY (verificacion_id, turno_id)
 );
 
+-- Recordatorios por WhatsApp ya mandados (RF21): uno por clienta y día. Si el primer turno de ese día cambia
+-- de hora (o el turno pasa a otra clienta), ya no coincide y vuelve a pendiente.
+CREATE TABLE IF NOT EXISTS recordatorios (
+    clienta_id INTEGER NOT NULL REFERENCES clientas(id),
+    fecha TEXT NOT NULL,           -- AAAA-MM-DD de los turnos
+    primer_turno TEXT NOT NULL,    -- HH:MM del primer turno cuando se mandó
+    enviado TEXT NOT NULL,
+    PRIMARY KEY (clienta_id, fecha)
+);
+
 -- Mails del sistema (los cambios de Nosotras → Avanzados): se mandan enseguida y, si no se puede, la
 -- sincronización los reintenta.
 CREATE TABLE IF NOT EXISTS correos (

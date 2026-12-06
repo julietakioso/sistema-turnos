@@ -68,7 +68,7 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - [x] clienta cargada después en Clientas: el turno se vincula, el título se completa y el pendiente se cierra.
 
 ### En curso
-- [ ] **Etapa 4 — Pantalla web:** la pestaña **Clientas** ya funciona (01/12/2026). Ver [Pantalla web](#pantalla-web-clientas).
+- [x] **Etapa 4 — Pantalla web:** completa desde el 06/12/2026 (con Recordatorios); empezó con la pestaña **Clientas** (01/12/2026). Ver [Pantalla web](#pantalla-web-clientas).
   - `turnos/base_datos.py`: base local SQLite en modo WAL (`datos/turnos.db`, ignorada por Git) con la tabla `clientas`.
   - `turnos/clientas.py`: alta, edición y búsqueda (sin tildes ni mayúsculas, nombre y apellido en cualquier orden o al menos 3 dígitos del teléfono), teléfono validado con `phonenumbers` y único entre clientas, aviso de homónimas y limpieza de nombres (espacios de más; si vienen todo en minúscula o en mayúscula, se capitalizan).
   - `turnos/web/`: app Flask solo en `127.0.0.1`, con la contraseña `password_local` (RNF5) y protección de formularios. Tiene las pestañas del diseño (por ahora solo Clientas está activa), la lista alfabética con buscador en vivo y el formulario de alta y edición con selector de país y prefijo `+54 9`.
@@ -136,7 +136,12 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - **Importar del Calendar** mira los turnos desde hace un mes (se pueden elegir hasta 6). Al terminar `migrar-libres`, la consola lo recuerda como siguiente paso.
     - **`LIBRE`:** sin opción en la pantalla; siempre 2 meses (9 semanas).
     - Pruebas: 23 nuevas (614 en total).
-  - Falta de la Etapa 4: Recordatorios. Los bloqueos de unas horas (por ejemplo, médico de 15 a 17) se cargan en el Calendar («NO DISPONIBLE - motivo - Juli») o desde Verificación (Es un bloqueo).
+  - [x] **Recordatorios por WhatsApp** (06/12/2026; con esto quedan completas las Etapas 4 y 6): pestaña **Recordatorios**. Ver [Recordatorios](#recordatorios).
+    - `turnos/recordatorios.py`: los turnos activos de un día, un mensaje por clienta con la hora de su primer turno (turnos seguidos, en simultáneo o cargados aparte). Se marca por clienta y día anotando esa hora (tabla nueva `recordatorios`, que se crea sola): si el turno se reprograma o pasa a otra clienta, vuelve a pendiente y dice para qué hora se le había avisado. Los cancelados (borrados o vueltos a `LIBRE`) y los ignorados no aparecen; los que no tienen clienta, aparte.
+    - El mensaje se cambia en Nosotras → Avanzados con `{nombre}`, `{dia}` y `{hora}` (`"mensaje_recordatorio"` en `config.json`; si es el de siempre, no se escribe) y el cambio llega por mail como los demás de Avanzados.
+    - Desde Recordatorios, «Cargarlo» abre la ficha de la clienta sin teléfono y al guardar vuelve a la lista.
+    - Pruebas: 37 nuevas (651 en total).
+  - Los bloqueos de unas horas (por ejemplo, médico de 15 a 17) se cargan en el Calendar («NO DISPONIBLE - motivo - Juli») o desde Verificación (Es un bloqueo).
 - [ ] **Etapa 5 — Importación de clientas y Google Sheets:** la importación ya funciona (04/12/2026); falta la hoja de Google Sheets.
   - [x] **Importar clientas del Calendar** (04/12/2026), pensado para la migración: en Clientas, **Importar del Calendar**. Ver [Importar clientas del Calendar](#importar-clientas-del-calendar).
     - `turnos/importar.py`: lee los turnos desde hace un mes (desde el 06/12; se pueden elegir hasta 6 meses) y, si se tilda, también los ya agendados hasta donde llegan los `LIBRE`. Arma una fila por clienta que no está en la lista (los nombres repetidos se juntan sin distinguir mayúsculas ni tildes, y lo que va en minúscula después del nombre, como «manos», no se toma como apellido) con el teléfono del título más reciente que lo traiga. A las de la lista que no tienen teléfono se les puede completar.
@@ -146,9 +151,8 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - Pruebas: 9 nuevas; con las 2 de `LIBRE` hasta 2 meses y las 3 de la baja de empleadas, 554 en total.
 
 ### Pendiente de implementar
-- [ ] **Etapa 4 (resto):** Recordatorios (respetando el diseño validado abajo).
 - [ ] **Etapa 5 (resto):** hoja de Google Sheets con la lista de clientas, actualizada a demanda en un solo sentido (`Sistema → Google Sheets`).
-- [ ] **Etapa 6:** Recordatorios por WhatsApp del día siguiente (un mensaje por clienta y día con el horario del 1° turno, aviso si falta teléfono, reseteo al reprogramar o cambiar de clienta).
+- [ ] **Etapa 6 (prueba):** mandar un recordatorio a un número real para confirmar que el link `wa.me` abre bien el chat con el mensaje (en la PC y en el celular).
 - [ ] **Etapa 7:** Paso seguro al local (primero unos días en `modo_solo_lectura: true`, luego fijar `fecha_implementacion`, migrar y habilitar escritura).
 
 > **Nota para continuar sin cuenta de Google todavía:** la base **SQLite local** (parte local de Etapa 3) y la **pantalla web en modo demo local** (Etapa 4) pueden construirse antes de la Etapa 2 y luego enchufar OAuth 2.0 + Google Calendar sin cambiar la UI ni la lógica de dominio. La **prueba de migración única de `LIBRE` repetidos** (Etapa 3) sí requiere el calendario de prueba de la Etapa 2.
@@ -157,7 +161,7 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
 
 ## Decisiones de diseño UI ya validadas (Etapa 4)
 - **Pestañas superiores:** `Agenda` | `Recordatorios` | `Clientas` (sin contador numérico total) | `Nosotras`.
-- **Pestaña `Nosotras`:** agrupa (1) la **configuración por empleada**: selector del **color de Google Calendar** (etiquetas del calendario o, si no tiene, paleta clásica de `colors.get` → `event`, leídas dinámicamente; único por empleada; al cambiarlo actualiza también `EMPLEADAS` y el color de sus `LIBRE` futuros), **editor de horarios semanales** (días activos, **una o más franjas horarias por día** admitiendo horario cortado mañana y tarde, y duración habitual interna para generar los bloques `LIBRE`, guardando de forma atómica en `config.json` y recalculando solo `LIBRE` futuros) y (2) los **bloqueos de horarios o días** (elegir empleada o todo el local → `Por horario` o `Por día completo` → fecha(s) con calendario `◀`/`▶` → horarios solo si es por horario; nunca borra turnos tomados: los turnos pisados pasan al panel de **Verificación** con opción de **reasignar a otra empleada disponible**, botón **`Cambiar turno`** que abre `Agenda` en modo reprogramación o cancelar con confirmación). **Hecho así (04/12/2026):** `Nosotras` tiene dos pestañas, `Empleadas` (color, horario de la semana y `Cambiar horario` por fecha) y `Avanzados` (feriados y días sin trabajar, horario del local y `LIBRE en el Calendar`); los bloqueos desde la pantalla son por días completos, eligiendo quién no trabaja (o todas).
+- **Pestaña `Nosotras`:** agrupa (1) la **configuración por empleada**: selector del **color de Google Calendar** (etiquetas del calendario o, si no tiene, paleta clásica de `colors.get` → `event`, leídas dinámicamente; único por empleada; al cambiarlo actualiza también `EMPLEADAS` y el color de sus `LIBRE` futuros), **editor de horarios semanales** (días activos, **una o más franjas horarias por día** admitiendo horario cortado mañana y tarde, y duración habitual interna para generar los bloques `LIBRE`, guardando de forma atómica en `config.json` y recalculando solo `LIBRE` futuros) y (2) los **bloqueos de horarios o días** (elegir empleada o todo el local → `Por horario` o `Por día completo` → fecha(s) con calendario `◀`/`▶` → horarios solo si es por horario; nunca borra turnos tomados: los turnos pisados pasan al panel de **Verificación** con opción de **reasignar a otra empleada disponible**, botón **`Cambiar turno`** que abre `Agenda` en modo reprogramación o cancelar con confirmación). **Hecho así (04/12/2026):** `Nosotras` tiene dos pestañas, `Empleadas` (color, horario de la semana y `Cambiar horario` por fecha) y `Avanzados` (feriados y días sin trabajar, horario del local y mensaje de los recordatorios); los bloqueos desde la pantalla son por días completos, eligiendo quién no trabaja (o todas).
 - **Panel lateral derecho siempre visible (aprox. 1/3):** muestra todos los pendientes de verificación con su `motivo`. En `Nombre compuesto`, permite editar la sugerencia de Nombre/Apellido **o elegir otra clienta existente**.
 - **Formulario de agendar:**
   - Fila 1: **Fecha** (con calendario custom cuyas flechas de mes son izquierda/derecha `◀`/`▶`) y al lado **Clienta** (autocompletado con el teléfono de cada sugerencia; **se limpia automáticamente al agendar un turno**). La última sugerencia es siempre **`+ Nueva clienta: <lo escrito>`**, que abre un alta rápida (nombre, apellido y teléfono opcional) sin perder lo elegido; **`Guardar y usar`** la deja seleccionada en el turno (RF1).
@@ -268,6 +272,21 @@ En modo solo lectura la agenda se puede ver, pero no agendar.
 
 ---
 
+## Recordatorios
+
+Pestaña **Recordatorios**: los turnos de **mañana**, un renglón por clienta, para mandarle el recordatorio por WhatsApp. Con ◀ ▶ se ve otro día (desde hoy): por ejemplo, el sábado se pueden mandar los del lunes, o el lunes a la mañana los de ese día. Si un día no tiene turnos, lo dice (y si el local está cerrado) y ofrece el próximo que tenga.
+
+- **WhatsApp:** abre el chat de la clienta con el mensaje ya escrito (su nombre, el día y la hora de su primer turno) en una pestaña aparte, siempre la misma. Se revisa, se toca enviar en WhatsApp y se vuelve a la lista: el renglón ya queda como **Enviado**, con la hora.
+- **Ya se lo mandé:** para marcarlo sin abrir WhatsApp (por ejemplo, si se le avisó desde el celular). **Desmarcar** lo vuelve a pendiente; **Abrir de nuevo** abre el chat sin cambiar nada.
+- **Varios turnos el mismo día** (seguidos, en simultáneo o cargados aparte): un solo mensaje con la hora del primero.
+- **Si se reprograma** después de avisarle, o el turno pasa a otra clienta, vuelve a pendiente: «Se le avisó para las 15:00 y ahora es a las 17:30: mandale el horario nuevo». Otro turno más tarde ese mismo día no cambia el mensaje, así que sigue como enviado.
+- **Sin teléfono:** aparece igual, con «No tiene teléfono cargado» y **Cargarlo**, que abre su ficha y al guardar vuelve a la lista.
+- **Sin clienta:** los turnos que todavía no tienen una clienta vinculada (esperan en Verificación) aparecen abajo, con un link a la Agenda de ese día.
+- Los turnos cancelados (borrados en el Calendar o vueltos a `LIBRE`) no aparecen.
+- **El mensaje** se cambia en Nosotras → Avanzados → **Mensaje de los recordatorios**. Al principio es: «¡Hola, {nombre}! Te recordamos tu turno para {dia} a las {hora}. ¡Te esperamos!», donde `{dia}` es «mañana martes 8/12», «hoy» o «el lunes 14/12» según cuándo se manda.
+
+---
+
 ## Nosotras: empleadas, horarios y días sin trabajar
 
 En la pantalla, pestaña **Nosotras**, con dos partes: **Empleadas** y **Avanzados**. Los cambios se guardan en `config.json` y la sincronización los toma enseguida, sin reiniciar.
@@ -297,7 +316,8 @@ En la pantalla, pestaña **Nosotras**, con dos partes: **Empleadas** y **Avanzad
   - En los dos casos, los turnos que ya estaban no se borran: quedan en Verificación. Con «Quitar» se saca del Calendar; si ya empezó, «Quitar desde hoy» deja como estaban los días que pasaron.
   - Se guardan en `config.json` como `"dias_cerrados"` (los de una empleada, con `"empleada_id"`).
 - **Horario del local:** por día, a qué hora abre, a qué hora cierra y el último turno (la hora más tarde en que empieza un turno), o «No abre». Fuera de ese horario no se ofrecen turnos ni LIBRE; si hace falta, se agenda como sobreturno. Es lo único que define el sobreturno: el horario de cada empleada no cuenta (si no trabaja a esa hora, avisa y pide confirmar). Mientras no se guarde, rige el último turno de siempre (`"ultimo_turno"`, 18:30) para todos los días, y Empleadas avisa que falta. Se guarda en `config.json` como `"horario_local"`.
-- **Mails:** cada cambio que se hace en Avanzados (agregar o sacar un feriado o día sin trabajar, guardar el horario del local) llega por mail al mail del calendario (`calendario_id`; si es un calendario compartido, a la cuenta con la que se inició sesión), con lo que cambió. Lo que se cambia en Empleadas no manda mail. Los mails se mandan con Gmail desde la misma cuenta de Google: hace falta habilitar **Gmail API** en Google Cloud y aceptar el permiso de mandar mails al iniciar sesión (ver [Mails de Avanzados](#mails-de-avanzados)). Si un mail no sale (sin internet, falta el permiso), queda guardado y la sincronización lo reintenta sola; Avanzados avisa cuántos faltan y por qué.
+- **Mensaje de los recordatorios:** el texto que queda escrito en WhatsApp desde [Recordatorios](#recordatorios). Las marcas `{nombre}`, `{dia}` y `{hora}` se agregan tocándolas y la vista previa muestra cómo le llega a una clienta. **Volver al mensaje de siempre** deshace los cambios. Se guarda en `config.json` como `"mensaje_recordatorio"` (solo si es distinto del de siempre).
+- **Mails:** cada cambio que se hace en Avanzados (agregar o sacar un feriado o día sin trabajar, guardar el horario del local, cambiar el mensaje de los recordatorios) llega por mail al mail del calendario (`calendario_id`; si es un calendario compartido, a la cuenta con la que se inició sesión), con lo que cambió. Lo que se cambia en Empleadas no manda mail. Los mails se mandan con Gmail desde la misma cuenta de Google: hace falta habilitar **Gmail API** en Google Cloud y aceptar el permiso de mandar mails al iniciar sesión (ver [Mails de Avanzados](#mails-de-avanzados)). Si un mail no sale (sin internet, falta el permiso), queda guardado y la sincronización lo reintenta sola; Avanzados avisa cuántos faltan y por qué.
 - Los `LIBRE` de cada una están en el Calendar desde hoy hasta dentro de 2 meses; no se elige en la pantalla.
 - En `"modo_solo_lectura": true`, los cambios se guardan pero los `LIBRE` del Calendar se actualizan recién al desactivarlo.
 

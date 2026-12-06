@@ -390,6 +390,12 @@ class DiaCerrado:
         return self.desde <= fecha <= self.hasta
 
 
+# Mensaje de los recordatorios por WhatsApp (RF21): {nombre} de la clienta, {dia} («mañana miércoles 9/12» o
+# «el lunes 14/12») y {hora} de su primer turno. Se cambia en Nosotras → Avanzados.
+MENSAJE_RECORDATORIO = "¡Hola, {nombre}! Te recordamos tu turno para {dia} a las {hora}. ¡Te esperamos!"
+MAX_MENSAJE_RECORDATORIO = 500
+
+
 @dataclass(frozen=True)
 class ConfigSistema:
     zona_horaria: ZoneInfo
@@ -409,3 +415,4 @@ class ConfigSistema:
     # rige solo ``ultimo_turno`` para todos los días.
     horario_local: Mapping[int, HorarioLocal | None] | None = None
     dias_cerrados: tuple[DiaCerrado, ...] = ()  # feriados y días sin trabajar
+    mensaje_recordatorio: str = MENSAJE_RECORDATORIO
