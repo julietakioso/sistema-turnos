@@ -13,7 +13,16 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from turnos.modelos import ConfigSistema, DiaCerrado, Empleada, FranjaHoraria, HorarioLocal, clave_de_nombre
+from turnos.modelos import (
+    CambioDeHorario,
+    ConfigSistema,
+    DiaCerrado,
+    DiaEspecial,
+    Empleada,
+    FranjaHoraria,
+    HorarioLocal,
+    clave_de_nombre,
+)
 
 DIAS_SEMANA: dict[str, int] = {
     "lunes": 0,
@@ -105,10 +114,122 @@ def _parsear_dias_cerrados(valor: Any) -> tuple[DiaCerrado, ...]:
                 id=str(d.get("id") or f"d{i}"), desde=date.fromisoformat(str(d.get("desde"))),
                 hasta=date.fromisoformat(str(d.get("hasta") or d.get("desde"))),
                 motivo=str(d.get("motivo") or "").strip(), feriado=bool(d.get("feriado", True)),
-                evento_google_id=(str(d["evento_google_id"]) if d.get("evento_google_id") else None)))
-        except ValueError as exc:
+                evento_google_id=(str(d["evento_google_id"]) if d.get("evento_google_id") else None),
+                empleada_id=_id_opcional(d.get("empleada_id"))))
+        except (TypeError, ValueError) as exc:
             raise ConfigError(f"dias_cerrados[{i}]: {exc}") from exc
     return tuple(sorted(dias, key=lambda d: (d.desde, d.hasta)))
+
+
+def _id_opcional(valor: Any) -> int | None:
+    if valor is None:
+        return None
+    if isinstance(valor, bool) or not isinstance(valor, int):
+        raise ValueError("empleada_id debe ser el número de una empleada.")
+    return valor
+
+
+def _parsear_semana(nombre: str, horarios_raw: Any, contexto: str) -> dict[int, tuple[FranjaHoraria, ...]]:
+    """{"lunes": {"inicio": "09:00", "fin": "13:00"}, "martes": [{...}, {...}]} → franjas por día (0 = lunes)."""
+    if not isinstance(horarios_raw, dict) or not horarios_raw:
+        raise ConfigError(f"La empleada '{nombre}' debe tener {contexto}.")
+    horarios: dict[int, tuple[FranjaHoraria, ...]] = {}
+    for dia_str, franja_raw in horarios_raw.items():
+        dia_norm = _normalizar_clave(str(dia_str))
+        if dia_norm not in DIAS_SEMANA:
+            raise ConfigError(f"Día de semana inválido '{dia_str}' para '{nombre}'.")
+        dia_idx = DIAS_SEMANA[dia_norm]
+        if dia_idx in horarios:
+            raise ConfigError(f"Día '{dia_str}' repetido para '{nombre}'.")
+        horarios[dia_idx] = _parsear_franjas(nombre, franja_raw, f"{nombre}.{dia_str}")
+    return horarios
+
+
+def _parsear_franjas(nombre: str, franja_raw: Any, contexto: str) -> tuple[FranjaHoraria, ...]:
+    if isinstance(franja_raw, dict):
+        franjas_lista_raw = [franja_raw]
+    elif isinstance(franja_raw, list) and franja_raw:
+        franjas_lista_raw = franja_raw
+    else:
+        raise ConfigError(
+            f"La franja de {contexto} debe ser un objeto con 'inicio' y 'fin' o una lista de franjas."
+        )
+    franjas_dia: list[FranjaHoraria] = []
+    for f_idx, item in enumerate(franjas_lista_raw):
+        if not isinstance(item, dict) or "inicio" not in item or "fin" not in item:
+            raise ConfigError(f"La franja {f_idx + 1} de {contexto} debe incluir 'inicio' y 'fin'.")
+        inicio = _parsear_hora(item["inicio"], f"{contexto}[{f_idx}].inicio")
+        fin = _parsear_hora(item["fin"], f"{contexto}[{f_idx}].fin")
+        try:
+            franjas_dia.append(FranjaHoraria(inicio=inicio, fin=fin))
+        except ValueError as exc:
+            raise ConfigError(f"Franja inválida en {contexto}: {exc}") from exc
+    franjas_dia.sort(key=lambda f: (f.inicio, f.fin))
+    unidas_dia: list[FranjaHoraria] = [franjas_dia[0]]
+    for curr in franjas_dia[1:]:
+        prev = unidas_dia[-1]
+        if curr.inicio < prev.fin:
+            raise ConfigError(
+                f"Franjas superpuestas en {contexto}: "
+                f"{prev.inicio.strftime('%H:%M')}-{prev.fin.strftime('%H:%M')} y "
+                f"{curr.inicio.strftime('%H:%M')}-{curr.fin.strftime('%H:%M')}."
+            )
+        if curr.inicio == prev.fin:
+            unidas_dia[-1] = FranjaHoraria(inicio=prev.inicio, fin=curr.fin)
+        else:
+            unidas_dia.append(curr)
+    return tuple(unidas_dia)
+
+
+def _parsear_cambios(nombre: str, valor: Any) -> tuple[CambioDeHorario, ...]:
+    """[{"desde": "2026-12-21", "horarios_por_dia": {...}}]: su horario nuevo desde esa fecha."""
+    if valor is None:
+        return ()
+    if not isinstance(valor, list):
+        raise ConfigError(f"cambios_de_horario de '{nombre}' debe ser una lista.")
+    cambios = []
+    for i, c in enumerate(valor):
+        if not isinstance(c, dict):
+            raise ConfigError(f"cambios_de_horario[{i}] de '{nombre}' debe tener desde y horarios_por_dia.")
+        try:
+            desde = date.fromisoformat(str(c.get("desde")))
+        except ValueError as exc:
+            raise ConfigError(f"cambios_de_horario[{i}] de '{nombre}': fecha inválida (usar YYYY-MM-DD).") from exc
+        cambios.append(CambioDeHorario(desde, _parsear_semana(nombre, c.get("horarios_por_dia"),
+                                                              f"horarios_por_dia desde el {desde.isoformat()}")))
+    return tuple(cambios)
+
+
+def _parsear_especiales(nombre: str, valor: Any) -> tuple[DiaEspecial, ...]:
+    """[{"fecha": "2026-12-24", "franjas": [{"inicio": "09:00", "fin": "14:00"}], "motivo": "Nochebuena"}]."""
+    if valor is None:
+        return ()
+    if not isinstance(valor, list):
+        raise ConfigError(f"dias_especiales de '{nombre}' debe ser una lista.")
+    dias = []
+    for i, d in enumerate(valor):
+        if not isinstance(d, dict):
+            raise ConfigError(f"dias_especiales[{i}] de '{nombre}' debe tener fecha y franjas.")
+        try:
+            fecha = date.fromisoformat(str(d.get("fecha")))
+        except ValueError as exc:
+            raise ConfigError(f"dias_especiales[{i}] de '{nombre}': fecha inválida (usar YYYY-MM-DD).") from exc
+        franjas = _parsear_franjas(nombre, d.get("franjas"), f"{nombre} el {fecha.isoformat()}")
+        dias.append(DiaEspecial(fecha, franjas, str(d.get("motivo") or "").strip()))
+    return tuple(dias)
+
+
+def _semana_a_dict(horarios: Any) -> dict[str, Any]:
+    return {
+        NOMBRE_DIA_POR_INDICE[dia_idx]: _franjas_a_json(franjas)
+        for dia_idx, franjas in sorted(horarios.items())
+        if franjas
+    }
+
+
+def _franjas_a_json(franjas: Any) -> Any:
+    lista = [{"inicio": f.inicio.strftime("%H:%M"), "fin": f.fin.strftime("%H:%M")} for f in franjas]
+    return lista[0] if len(lista) == 1 else lista
 
 
 def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
@@ -180,56 +301,9 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
             raise ConfigError(f"color_id duplicado: '{color_id}' (cada empleada debe tener uno único).")
         colores_vistos.add(color_id)
 
-        horarios_raw = emp.get("horarios_por_dia", {})
-        if not isinstance(horarios_raw, dict) or not horarios_raw:
-            raise ConfigError(f"La empleada '{nombre}' debe tener horarios_por_dia.")
-
-        horarios: dict[int, tuple[FranjaHoraria, ...]] = {}
-        for dia_str, franja_raw in horarios_raw.items():
-            dia_norm = _normalizar_clave(str(dia_str))
-            if dia_norm not in DIAS_SEMANA:
-                raise ConfigError(f"Día de semana inválido '{dia_str}' para '{nombre}'.")
-            dia_idx = DIAS_SEMANA[dia_norm]
-            if dia_idx in horarios:
-                raise ConfigError(f"Día '{dia_str}' repetido para '{nombre}'.")
-
-            if isinstance(franja_raw, dict):
-                franjas_lista_raw = [franja_raw]
-            elif isinstance(franja_raw, list) and franja_raw:
-                franjas_lista_raw = franja_raw
-            else:
-                raise ConfigError(
-                    f"La franja de {nombre}.{dia_str} debe ser un objeto con 'inicio' y 'fin' o una lista de franjas."
-                )
-
-            franjas_dia: list[FranjaHoraria] = []
-            for f_idx, item in enumerate(franjas_lista_raw):
-                if not isinstance(item, dict) or "inicio" not in item or "fin" not in item:
-                    raise ConfigError(
-                        f"La franja {f_idx + 1} de {nombre}.{dia_str} debe incluir 'inicio' y 'fin'."
-                    )
-                inicio = _parsear_hora(item["inicio"], f"{nombre}.{dia_str}[{f_idx}].inicio")
-                fin = _parsear_hora(item["fin"], f"{nombre}.{dia_str}[{f_idx}].fin")
-                try:
-                    franjas_dia.append(FranjaHoraria(inicio=inicio, fin=fin))
-                except ValueError as exc:
-                    raise ConfigError(f"Franja inválida en {nombre}.{dia_str}: {exc}") from exc
-
-            franjas_dia.sort(key=lambda f: (f.inicio, f.fin))
-            unidas_dia: list[FranjaHoraria] = [franjas_dia[0]]
-            for curr in franjas_dia[1:]:
-                prev = unidas_dia[-1]
-                if curr.inicio < prev.fin:
-                    raise ConfigError(
-                        f"Franjas superpuestas en {nombre}.{dia_str}: "
-                        f"{prev.inicio.strftime('%H:%M')}-{prev.fin.strftime('%H:%M')} y "
-                        f"{curr.inicio.strftime('%H:%M')}-{curr.fin.strftime('%H:%M')}."
-                    )
-                if curr.inicio == prev.fin:
-                    unidas_dia[-1] = FranjaHoraria(inicio=prev.inicio, fin=curr.fin)
-                else:
-                    unidas_dia.append(curr)
-            horarios[dia_idx] = tuple(unidas_dia)
+        horarios = _parsear_semana(nombre, emp.get("horarios_por_dia", {}), "horarios_por_dia")
+        cambios = _parsear_cambios(nombre, emp.get("cambios_de_horario"))
+        especiales = _parsear_especiales(nombre, emp.get("dias_especiales"))
 
         anteriores_raw = emp.get("colores_anteriores", [])
         if not isinstance(anteriores_raw, list):
@@ -247,6 +321,8 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
                     horarios_por_dia=horarios,
                     colores_anteriores=tuple(str(x) for x in anteriores_raw),
                     nombres_anteriores=tuple(str(x) for x in nombres_viejos_raw),
+                    cambios_de_horario=cambios,
+                    dias_especiales=especiales,
                 )
             )
         except ValueError as exc:
@@ -301,7 +377,8 @@ def config_a_dict(config: ConfigSistema) -> dict[str, Any]:
         }} if config.horario_local is not None else {}),
         "dias_cerrados": [
             {"id": d.id, "desde": d.desde.isoformat(), "hasta": d.hasta.isoformat(), "motivo": d.motivo,
-             "feriado": d.feriado, **({"evento_google_id": d.evento_google_id} if d.evento_google_id else {})}
+             "feriado": d.feriado, **({"evento_google_id": d.evento_google_id} if d.evento_google_id else {}),
+             **({"empleada_id": d.empleada_id} if d.empleada_id is not None else {})}
             for d in config.dias_cerrados
         ],
         "empleadas": [
@@ -310,26 +387,19 @@ def config_a_dict(config: ConfigSistema) -> dict[str, Any]:
                 "nombre": emp.nombre,
                 "color_id": emp.color_id,
                 "bloque_habitual_min": emp.bloque_habitual_min,
-                "horarios_por_dia": {
-                    NOMBRE_DIA_POR_INDICE[dia_idx]: (
-                        {
-                            "inicio": franjas[0].inicio.strftime("%H:%M"),
-                            "fin": franjas[0].fin.strftime("%H:%M"),
-                        }
-                        if len(franjas) == 1
-                        else [
-                            {
-                                "inicio": f.inicio.strftime("%H:%M"),
-                                "fin": f.fin.strftime("%H:%M"),
-                            }
-                            for f in franjas
-                        ]
-                    )
-                    for dia_idx, franjas in sorted(emp.horarios_por_dia.items())
-                    if franjas
-                },
+                "horarios_por_dia": _semana_a_dict(emp.horarios_por_dia),
                 **({"colores_anteriores": list(emp.colores_anteriores)} if emp.colores_anteriores else {}),
                 **({"nombres_anteriores": list(emp.nombres_anteriores)} if emp.nombres_anteriores else {}),
+                **({"cambios_de_horario": [
+                    {"desde": c.desde.isoformat(), "horarios_por_dia": _semana_a_dict(c.horarios_por_dia)}
+                    for c in emp.cambios_de_horario
+                ]} if emp.cambios_de_horario else {}),
+                **({"dias_especiales": [
+                    {"fecha": d.fecha.isoformat(), "franjas": [
+                        {"inicio": f.inicio.strftime("%H:%M"), "fin": f.fin.strftime("%H:%M")} for f in d.franjas],
+                     **({"motivo": d.motivo} if d.motivo else {})}
+                    for d in emp.dias_especiales
+                ]} if emp.dias_especiales else {}),
             }
             for emp in config.empleadas
         ],
@@ -337,7 +407,8 @@ def config_a_dict(config: ConfigSistema) -> dict[str, Any]:
 
 
 CLAVES_EMPLEADA = frozenset(
-    {"id", "nombre", "color_id", "bloque_habitual_min", "horarios_por_dia", "colores_anteriores", "nombres_anteriores"}
+    {"id", "nombre", "color_id", "bloque_habitual_min", "horarios_por_dia", "colores_anteriores", "nombres_anteriores",
+     "cambios_de_horario", "dias_especiales"}
 )
 
 

@@ -1,0 +1,7 @@
+<div class="encabezado encabezado-nosotras">
+  <h1>Nosotras</h1>
+  <nav class="segmentos subpestanas" aria-label="Nosotras">
+    <a href="{{ url_for('lista_empleadas') }}"{% if subpestana == 'empleadas' %} class="activo" aria-current="page"{% endif %}>Empleadas</a>
+    <a href="{{ url_for('nosotras_avanzados') }}"{% if subpestana == 'avanzados' %} class="activo" aria-current="page"{% endif %}>Avanzados</a>
+  </nav>
+</div>

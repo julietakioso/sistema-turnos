@@ -679,3 +679,58 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
   .fila-importar .ya { grid-column: 2 / -1; }
 }
 .acciones-encabezado { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Nosotras: pestañas Empleadas y Avanzados */
+.encabezado-nosotras { flex-wrap: wrap; }
+.segmentos a { font-size: 0.92rem; padding: 6px 16px; border-radius: 999px; color: var(--texto-suave); font-weight: 500; text-decoration: none; }
+.segmentos a:hover { color: var(--texto); }
+.segmentos a.activo { background: var(--superficie); color: var(--texto); box-shadow: var(--sombra); font-weight: 600; }
+.intro-empleadas { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.intro-empleadas .intro { margin: 0; flex: 1 1 22rem; }
+.horario-local, .dias-cerrados, .libres-adelante { margin-top: 1.25rem; }
+.libres-adelante h2 { font-size: 1.05rem; margin: 0 0 0.3rem; }
+.libres-adelante > p { margin: 0 0 0.75rem; font-size: 0.92rem; }
+.empleada-acciones { flex-wrap: wrap; justify-content: flex-end; }
+
+/* Lo que viene distinto en el horario de cada una */
+.cambios { margin-top: 0.7rem; padding-top: 0.6rem; border-top: 1px dashed var(--borde); }
+.cambios h3 { font-size: 0.8rem; font-weight: 600; color: var(--texto-suave); margin: 0 0 0.3rem; }
+.cambios ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+.cambio { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.25rem 0.75rem; flex-wrap: wrap; font-size: 0.9rem; }
+.cambio-texto { min-width: 0; }
+.cambio-texto .horas { font-variant-numeric: tabular-nums; }
+.cambio-libre .cambio-texto b { color: var(--acento-oscuro); }
+.cambio-acciones { display: flex; align-items: center; gap: 0.1rem; }
+.cambio-acciones form { margin: 0; }
+.cambio-acciones .boton-texto { padding: 0.2rem 0.45rem; }
+.horario.chico { font-size: 0.85rem; margin-top: 0.2rem; }
+.horario.chico div { grid-template-columns: 2.3rem 1fr; }
+
+/* Cambiar horario */
+.ahora-rige { background: var(--fondo); border: 1px solid var(--borde); border-radius: 10px; padding: 0.6rem 0.9rem; }
+.ahora-rige > span { font-size: 0.85rem; font-weight: 600; color: var(--texto-suave); }
+.form-horario .parte[data-modo] { display: grid; gap: 1.1rem; }
+.parte[hidden], .form-horario .parte[hidden] { display: none; }
+.franjas-del-dia { margin-top: 0.6rem; }
+.franjas-del-dia .franja input.hora, .campo-fecha input, .form-horario input[type="date"] {
+  font: inherit; padding: 0.45rem 0.6rem; border: 1px solid var(--borde); border-radius: 8px; background: var(--superficie); min-height: 40px;
+}
+.franjas-del-dia .franja input.hora { width: 5.2rem; }
+.form-horario input[type="date"] { max-width: 12rem; }
+.form-horario .con-error input[aria-invalid="true"] { border-color: var(--error); }
+.no-trabaja { display: grid; gap: 0.4rem; margin-top: 0.6rem; }
+.campo-fecha { display: grid; gap: 3px; font-size: 0.9rem; font-weight: 600; }
+
+/* Feriados y días sin trabajar: de quién es */
+.agregar-cerrado .quien-no-trabaja { border: none; margin: 0; padding: 0; min-width: 0; }
+.agregar-cerrado .quien-no-trabaja legend { font-size: 0.85rem; font-weight: 600; padding: 0; margin-bottom: 0.35rem; }
+.agregar-cerrado .quien-no-trabaja label.opcion { display: inline-flex; gap: 0.4rem; min-height: 38px; padding: 0.4rem 0.85rem; font-size: 0.9rem; font-weight: 500; }
+.agregar-cerrado .tipo-cerrado[hidden] { display: none; }
+.lista-cerrados .cerrado-texto { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 0.4rem; min-width: 0; }
+.lista-cerrados .quien { display: inline-flex; align-items: center; gap: 5px; font-size: 0.8rem; font-weight: 600; color: var(--acento-oscuro); background: var(--acento-suave); border-radius: 999px; padding: 0 0.5rem; }
+.lista-cerrados .quien.todas { color: var(--texto-suave); background: var(--fondo); }
+
+@media (max-width: 600px) {
+  .empleada-acciones { grid-column: 1 / -1; justify-content: flex-start; }
+  .agregar-cerrado { grid-template-columns: 1fr 1fr; }
+}

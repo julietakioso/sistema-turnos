@@ -33,6 +33,7 @@ from turnos.agendar import (
     armar_dia,
     cancelar_turno,
     cliente_de,
+    dia_corto,
     franjas_del_dia,
     horario_en_palabras,
     opciones_de_horario,
@@ -79,11 +80,22 @@ from turnos.empleadas import (
     guardar_empleada,
     nombre_de_color,
     resumen_horario,
+    resumen_semana,
+    texto_franjas,
     texto_hora,
     turnos_desde,
 )
+from turnos.horarios import (
+    DatosHorarioInvalidosError,
+    guardar_cambio_de_horario,
+    guardar_dia_especial,
+    quitar_cambio_de_horario,
+    quitar_dia_especial,
+    sacar_dias_especiales,
+)
 from turnos.local import (
     DatosLocalInvalidosError,
+    dia_sin_trabajar,
     ultimo_inicio_del_dia,
     describir_dias,
     horario_sugerido,
@@ -258,6 +270,35 @@ def _fecha_larga(fecha: date, hoy: date) -> str:
 
 def _cuando(inicio: datetime, fin: datetime) -> str:
     return f"{_DIAS_SEMANA[inicio.weekday()]} {inicio.day}/{inicio.month} {texto_hora(inicio.time())}–{texto_hora(fin.time())}"
+
+
+def _fecha(texto: str | None) -> date | None:
+    try:
+        return date.fromisoformat((texto or "").strip())
+    except ValueError:
+        return None
+
+
+def _juntar(nombres) -> str:  # noqa: ANN001
+    """«Juli», «Juli y Nico», «Juli, Nico y Tito»."""
+    lista = list(nombres)
+    return " y ".join([", ".join(lista[:-1]), lista[-1]]) if len(lista) > 1 else "".join(lista)
+
+
+def _mayuscula(texto: str) -> str:
+    return texto[:1].upper() + texto[1:]
+
+
+def _aviso_fuera(fuera, cuando: str) -> str:  # noqa: ANN001
+    """Los turnos ya agendados que quedan fuera del horario nuevo no se tocan: se avisa para moverlos."""
+    if not fuera:
+        return ""
+    g, n = fuera[0], len(fuera)
+    ejemplo = f"«{g.titulo}», {_cuando(g.turno.inicio, g.turno.fin)}"
+    if n == 1:
+        return f" Ojo: {cuando} hay un turno fuera de ese horario ({ejemplo}): no se toca. Si hace falta, cambialo en la Agenda."
+    return (f" Ojo: {cuando} hay {n} turnos fuera de ese horario (por ejemplo {ejemplo}): no se tocan. "
+            "Si hace falta, cambialos en la Agenda.")
 
 
 def _seleccion(args) -> dict[str, str]:  # noqa: ANN001
@@ -524,11 +565,16 @@ def crear_app(
                 "col": b.col, "ancho": b.ancho,
                 "horario": f"{texto_hora(b.inicio.time())}–{texto_hora(b.fin.time())}",
             })
-        empleadas = [{
-            "id": e.id, "nombre": e.nombre, "color": fondos.get(e.color_id, COLOR_DESCONOCIDO),
-            "franjas": franjas_del_dia(e, fecha) or "No atiende", "horario": horario_en_palabras(e, fecha),
-            "bloque": e.bloque_habitual_min,
-        } for e in cfg.empleadas]
+        empleadas = []
+        for e in cfg.empleadas:
+            libre = dia_sin_trabajar(cfg, e.id, fecha)  # vacaciones o un día libre cargado en Nosotras
+            empleadas.append({
+                "id": e.id, "nombre": e.nombre, "color": fondos.get(e.color_id, COLOR_DESCONOCIDO),
+                "franjas": ("No trabaja" + (f" ({libre.motivo})" if libre.motivo else "")) if libre
+                else franjas_del_dia(e, fecha) or "No atiende",
+                "horario": "" if libre else horario_en_palabras(e, fecha),
+                "bloque": e.bloque_habitual_min,
+            })
         nombres = {e.id: e.nombre for e in cfg.empleadas}
         pendientes = []
         momento = ahora()
@@ -1165,10 +1211,44 @@ def crear_app(
                           "ultimo": ultimo or "", "no_abre": no_abre})
         return filas, sin_cargar
 
-    def mostrar_nosotras(*, escrito: dict | None = None, errores: dict | None = None,
-                         cerrado_escrito: dict | None = None, errores_cerrado: dict | None = None):  # noqa: ANN202
+    def _fondos_de_empleadas(cfg: ConfigSistema) -> dict[int, str]:
+        colores, _ = colores_disponibles(repositorio(), leer_colores, ahora())
+        por_id = {c.id: c for c in colores}
+        return {e.id: _fondo_seguro(por_id[e.color_id].fondo) if e.color_id in por_id else COLOR_DESCONOCIDO
+                for e in cfg.empleadas}
+
+    def _cambios_de(cfg: ConfigSistema, e: Empleada, hoy: date) -> list[dict]:
+        """Lo que viene distinto en su horario: otro horario un día, uno nuevo desde una fecha, días sin trabajar."""
+        cambios = []
+        for c in e.cambios_de_horario:
+            if c.desde > hoy:
+                cambios.append({
+                    "orden": (c.desde, 0), "tipo": "desde", "titulo": f"Desde el {dia_corto(c.desde)}",
+                    "semana": resumen_semana(c.horarios_por_dia),
+                    "editar": url_for("cambiar_horario", empleada_id=e.id, desde=c.desde.isoformat()),
+                    "quitar": url_for("quitar_cambio_de_horario_ruta", empleada_id=e.id, fecha=c.desde.isoformat()),
+                })
+        for d in e.dias_especiales:
+            if d.fecha >= hoy:
+                cambios.append({
+                    "orden": (d.fecha, 1), "tipo": "dia", "titulo": _mayuscula(dia_corto(d.fecha)),
+                    "texto": texto_franjas(d.franjas), "motivo": d.motivo,
+                    "editar": url_for("cambiar_horario", empleada_id=e.id, dia=d.fecha.isoformat()),
+                    "quitar": url_for("quitar_dia_especial_ruta", empleada_id=e.id, fecha=d.fecha.isoformat()),
+                })
+        for d in cfg.dias_cerrados:
+            if d.empleada_id == e.id and d.hasta >= hoy:
+                cambios.append({
+                    "orden": (d.desde, 2), "tipo": "libre", "titulo": f"No trabaja {describir_dias(d.desde, d.hasta)}",
+                    "motivo": d.motivo, "empezo": d.desde < hoy,
+                    "quitar": url_for("quitar_dia_cerrado", dia_id=d.id, volver="empleadas"),
+                })
+        return sorted(cambios, key=lambda c: c["orden"])
+
+    def mostrar_nosotras():  # noqa: ANN202
         cfg = config_actual()
         repo = repositorio()
+        hoy = ahora().date()
         colores, _ = colores_disponibles(repo, leer_colores, ahora())
         por_id = {c.id: c for c in colores}
         empleadas = []
@@ -1181,25 +1261,44 @@ def crear_app(
             empleadas.append({
                 "empleada": e,
                 "fondo": _fondo_seguro(por_id[e.color_id].fondo) if e.color_id in por_id else COLOR_DESCONOCIDO,
-                "horario": resumen_horario(e),
+                "horario": resumen_horario(e, hoy),
                 "bloque": BLOQUES.get(e.bloque_habitual_min, f"{e.bloque_habitual_min} min"),
                 "otro_color": otro_color,
+                "cambios": _cambios_de(cfg, e, hoy),
             })
-        filas, sin_cargar = filas_del_horario(cfg, escrito)
-        hoy = ahora().date()
-        cerrados = [{"id": d.id, "cuando": describir_dias(d.desde, d.hasta), "motivo": d.motivo, "feriado": d.feriado,
-                     "empezo": d.desde < hoy} for d in cfg.dias_cerrados if d.hasta >= hoy]
-        return render_template("nosotras.html", pestana_activa="nosotras", empleadas=empleadas,
+        return render_template("nosotras.html", pestana_activa="nosotras", subpestana="empleadas", empleadas=empleadas,
                                resaltar=request.args.get("resaltar", type=int),
                                de_ejemplo=empleadas_de_ejemplo(cfg.empleadas),
+                               falta_horario_local=cfg.horario_local is None)
+
+    def mostrar_avanzados(*, escrito: dict | None = None, errores: dict | None = None,
+                          cerrado_escrito: dict | None = None, errores_cerrado: dict | None = None):  # noqa: ANN202
+        cfg = config_actual()
+        filas, sin_cargar = filas_del_horario(cfg, escrito)
+        hoy = ahora().date()
+        fondos = _fondos_de_empleadas(cfg)
+        nombres = {e.id: e.nombre for e in cfg.empleadas}
+        cerrados = [{
+            "id": d.id, "cuando": describir_dias(d.desde, d.hasta), "motivo": d.motivo, "feriado": d.feriado,
+            "empezo": d.desde < hoy, "de_una": d.empleada_id is not None,
+            "quien": "Todas" if d.empleada_id is None else nombres.get(d.empleada_id, "Empleada borrada"),
+            "fondo": fondos.get(d.empleada_id) if d.empleada_id is not None else None,
+        } for d in cfg.dias_cerrados if d.hasta >= hoy]
+        quienes = [{"valor": "local", "nombre": "Todas", "fondo": None}] + [
+            {"valor": str(e.id), "nombre": e.nombre, "fondo": fondos[e.id]} for e in cfg.empleadas]
+        return render_template("nosotras_avanzados.html", pestana_activa="nosotras", subpestana="avanzados",
                                horario=filas, horario_sin_cargar=sin_cargar, errores_horario=errores or {},
-                               dias_cerrados=cerrados, hoy=hoy.isoformat(),
+                               dias_cerrados=cerrados, hoy=hoy.isoformat(), quienes=quienes,
                                cerrado_escrito=cerrado_escrito or {}, errores_cerrado=errores_cerrado or {},
                                semanas_adelante=cfg.semanas_libre_adelante, opciones_adelante=OPCIONES_ADELANTE)
 
     @app.get("/nosotras")
     def lista_empleadas():  # noqa: ANN202
         return mostrar_nosotras()
+
+    @app.get("/nosotras/avanzados")
+    def nosotras_avanzados():  # noqa: ANN202
+        return mostrar_avanzados()
 
     @app.post("/nosotras/horario")
     def guardar_horario_local():  # noqa: ANN202
@@ -1209,7 +1308,7 @@ def crear_app(
         try:
             horario = leer_horario_local(escrito)
         except DatosLocalInvalidosError as exc:
-            return mostrar_nosotras(escrito=escrito, errores=exc.errores), 422
+            return mostrar_avanzados(escrito=escrito, errores=exc.errores), 422
         cfg = replace(cargar_config(ruta_config), horario_local=horario)
         guardar_config(cfg, ruta_config)
         texto = "Listo: quedó guardado el horario del local. Fuera de ese horario se agenda como sobreturno."
@@ -1221,7 +1320,7 @@ def crear_app(
                       f"fuera de ese horario (por ejemplo «{g.titulo}», {_cuando(g.turno.inicio, g.turno.fin)}): no se tocan.")
         flash(texto, "exito")
         avisar_y_sincronizar(cfg)  # los LIBRE se acomodan al horario nuevo
-        return redirect(url_for("lista_empleadas", _anchor="horario-local"))
+        return redirect(url_for("nosotras_avanzados", _anchor="horario-local"))
 
     @app.post("/nosotras/libres-adelante")
     def guardar_libres_adelante():  # noqa: ANN202
@@ -1229,66 +1328,115 @@ def crear_app(
         semanas = request.form.get("semanas", type=int)
         if semanas not in dict(OPCIONES_ADELANTE):
             flash("Elegí hasta cuándo.", "error")
-            return redirect(url_for("lista_empleadas", _anchor="libres-adelante"))
+            return redirect(url_for("nosotras_avanzados", _anchor="libres-adelante"))
         cfg = replace(cargar_config(ruta_config), semanas_libre_adelante=semanas)
         guardar_config(cfg, ruta_config)
         flash(f"Listo: los LIBRE van a estar en el Calendar desde hoy hasta dentro de {dict(OPCIONES_ADELANTE)[semanas]}. "
               "La sincronización los va creando de a poco.", "exito")
         avisar_y_sincronizar(cfg)
-        return redirect(url_for("lista_empleadas", _anchor="libres-adelante"))
+        return redirect(url_for("nosotras_avanzados", _anchor="libres-adelante"))
 
-    @app.post("/nosotras/cerrados")
-    def agregar_dia_cerrado():  # noqa: ANN202
-        f = request.form
-        escrito = {k: f.get(k, "") for k in ("desde", "hasta", "motivo", "tipo")}
+    # ---------------------------------------------------------------- feriados y días sin trabajar
+    def agregar_dias_sin_trabajar(quienes: list[Empleada | None], *, desde: date, hasta: date, motivo: str,
+                                  feriado: bool) -> tuple[list[DiaCerrado], str | None]:
+        """Crea en el Calendar el evento de todo el día del local (None) o de cada una, y lo guarda en config.json.
 
-        def dia(texto: str) -> date | None:
-            try:
-                return date.fromisoformat(texto)
-            except ValueError:
-                return None
-
-        cfg = cargar_config(ruta_config)
-        try:
-            desde, hasta, motivo = leer_dia_cerrado(desde=dia(escrito["desde"]), hasta=dia(escrito["hasta"]),
-                                                    motivo=escrito["motivo"], hoy=ahora().date(),
-                                                    existentes=cfg.dias_cerrados)
-        except DatosLocalInvalidosError as exc:
-            return mostrar_nosotras(cerrado_escrito=escrito, errores_cerrado=exc.errores), 422
-        feriado = escrito["tipo"] != "cerrado"
-        titulo = titulo_dia_cerrado(feriado, motivo)
+        Si el Calendar falla a mitad de camino, queda guardado lo que sí se creó y se devuelve el error.
+        """
+        creados: list[DiaCerrado] = []
+        error = None
         try:
             cliente = cliente_google()
             if cliente is None:
                 raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
-            with _Google("no se agregó"):
-                evento = cliente.crear_evento_dia_completo(titulo, desde, hasta)
+            for emp in quienes:
+                titulo = titulo_dia_cerrado(feriado, motivo, emp)
+                with _Google("no se agregó"):
+                    evento = cliente.crear_evento_dia_completo(titulo, desde, hasta,
+                                                               color_id=emp.color_id if emp else None)
+                creados.append(DiaCerrado(id=nuevo_id_evento()[:10], desde=desde, hasta=hasta, motivo=motivo,
+                                          feriado=feriado and emp is None, evento_google_id=evento.id,
+                                          empleada_id=emp.id if emp else None))
         except NoSePuedeAgendar as exc:
-            flash(str(exc), "error")
-            return redirect(url_for("lista_empleadas", _anchor="dias-cerrados"))
-        nuevo = DiaCerrado(id=nuevo_id_evento()[:10], desde=desde, hasta=hasta, motivo=motivo, feriado=feriado,
-                           evento_google_id=evento.id)
-        cfg = replace(cfg, dias_cerrados=tuple(sorted((*cfg.dias_cerrados, nuevo), key=lambda d: (d.desde, d.hasta))))
-        guardar_config(cfg, ruta_config)
+            error = str(exc)
+        if creados:
+            cfg = cargar_config(ruta_config)
+            cfg = replace(cfg, dias_cerrados=tuple(sorted((*cfg.dias_cerrados, *creados), key=lambda d: (d.desde, d.hasta))))
+            guardar_config(cfg, ruta_config)
+            # Si alguna tenía otro horario cargado esos días, ya no corre: no trabaja.
+            sacar_dias_especiales(ruta_config, repositorio(), empleada_ids=[d.empleada_id for d in creados if d.empleada_id],
+                                  desde=desde, hasta=hasta, ahora=ahora())
+            avisar_y_sincronizar(cfg)
+        return creados, error
+
+    def texto_dias_sin_trabajar(quienes: list[Empleada], desde: date, hasta: date, motivo: str) -> str:
+        """«Listo: Juli no trabaja el jue 24/12. En el Calendar aparece «NO DISPONIBLE - Navidad - Juli».» y sus turnos."""
+        tz = config_vigente().zona_horaria
+        momento = ahora()
+        en_el_rango = [g for g in repositorio().turnos_entre(datetime.combine(desde, datetime.min.time(), tzinfo=tz),
+                                                             datetime.combine(hasta + timedelta(days=1), datetime.min.time(), tzinfo=tz))
+                       if g.turno.fin > momento]
+        dias = describir_dias(desde, hasta)
+        if len(quienes) == 1:
+            texto = (f"Listo: {quienes[0].nombre} no trabaja {dias}. En el Calendar aparece "
+                     f"«{titulo_dia_cerrado(False, motivo, quienes[0])}».")
+        else:
+            texto = f"Listo: {_juntar(e.nombre for e in quienes)} no trabajan {dias}. En el Calendar aparece «NO DISPONIBLE» de cada una."
+        suyos = [g for g in en_el_rango if any(g.turno.afecta_a_empleada(e.id) for e in quienes)]
+        if suyos:
+            n = len(suyos)
+            texto += (f" Ojo: {'ese día' if desde == hasta else 'esos días'} ya hay {n} turno{'s' if n > 1 else ''} "
+                      f"suyo{'s' if n > 1 else ''}: no se borra{'n' if n > 1 else ''} y queda{'n' if n > 1 else ''} en Verificación.")
+        return texto
+
+    @app.post("/nosotras/cerrados")
+    def agregar_dia_cerrado():  # noqa: ANN202
+        f = request.form
+        escrito = {k: f.get(k, "") for k in ("desde", "hasta", "motivo", "tipo", "quien")}
+        cfg = cargar_config(ruta_config)
+        quien = next((e for e in cfg.empleadas if str(e.id) == escrito["quien"]), None)
+        if quien is None and escrito["quien"] not in ("local", ""):
+            return mostrar_avanzados(cerrado_escrito=escrito, errores_cerrado={"quien": "Elegí quién no trabaja."}), 422
+        try:
+            desde, hasta, motivo = leer_dia_cerrado(desde=_fecha(escrito["desde"]), hasta=_fecha(escrito["hasta"]),
+                                                    motivo=escrito["motivo"], hoy=ahora().date(),
+                                                    existentes=cfg.dias_cerrados, empleada=quien,
+                                                    empleadas=cfg.empleadas)
+        except DatosLocalInvalidosError as exc:
+            return mostrar_avanzados(cerrado_escrito=escrito, errores_cerrado=exc.errores), 422
+        feriado = quien is None and escrito["tipo"] != "cerrado"
+        creados, error = agregar_dias_sin_trabajar([quien], desde=desde, hasta=hasta, motivo=motivo, feriado=feriado)
+        if error:
+            flash(error, "error")
+            return redirect(url_for("nosotras_avanzados"))
+        if quien is not None:
+            flash(texto_dias_sin_trabajar([quien], desde, hasta, motivo), "exito")
+            return redirect(url_for("nosotras_avanzados"))
         tz = cfg.zona_horaria
         ya = repositorio().turnos_entre(datetime.combine(desde, datetime.min.time(), tzinfo=tz),
                                         datetime.combine(hasta + timedelta(days=1), datetime.min.time(), tzinfo=tz))
-        texto = f"Listo: {describir_dias(desde, hasta)} el local no trabaja. En el Calendar aparece «{titulo}»."
+        texto = (f"Listo: {describir_dias(desde, hasta)} el local no trabaja. En el Calendar aparece "
+                 f"«{titulo_dia_cerrado(feriado, motivo)}».")
         if ya:
             texto += (f" Ojo: {'ese día' if desde == hasta else 'esos días'} ya hay {len(ya)} turno{'s' if len(ya) > 1 else ''}: "
                       "no se borran y quedan en Verificación.")
         flash(texto, "exito")
-        avisar_y_sincronizar(cfg)
-        return redirect(url_for("lista_empleadas", _anchor="dias-cerrados"))
+        return redirect(url_for("nosotras_avanzados"))
 
     @app.post("/nosotras/cerrados/<dia_id>/quitar")
     def quitar_dia_cerrado(dia_id: str):  # noqa: ANN202
         """Saca un feriado o día sin trabajar. Si ya empezó, lo acorta hasta ayer: lo que pasó no se borra (RNF9)."""
         cfg = cargar_config(ruta_config)
         d = next((x for x in cfg.dias_cerrados if x.id == dia_id), None)
+        if request.args.get("volver") == "empleadas" and d is not None and d.empleada_id is not None:
+            volver = url_for("lista_empleadas", resaltar=d.empleada_id, _anchor=f"empleada-{d.empleada_id}")
+        elif request.args.get("volver") == "empleadas":
+            volver = url_for("lista_empleadas")
+        else:
+            volver = url_for("nosotras_avanzados")
         if d is None:
             flash("Ese día ya no estaba cargado.", "error")
-            return redirect(url_for("lista_empleadas", _anchor="dias-cerrados"))
+            return redirect(volver)
         hoy = ahora().date()
         ayer = hoy - timedelta(days=1)
         ya_empezo = d.desde < hoy
@@ -1304,20 +1452,182 @@ def crear_app(
                         cliente.borrar_evento(d.evento_google_id)
             except NoSePuedeAgendar as exc:
                 flash(str(exc), "error")
-                return redirect(url_for("lista_empleadas", _anchor="dias-cerrados"))
+                return redirect(volver)
         motivo = f" ({d.motivo})" if d.motivo else ""
+        emp = next((e for e in cfg.empleadas if e.id == d.empleada_id), None) if d.empleada_id is not None else None
         if ya_empezo:
             cfg = replace(cfg, dias_cerrados=tuple(replace(x, hasta=ayer) if x.id == dia_id else x
                                                    for x in cfg.dias_cerrados))
-            texto = (f"Listo: desde hoy el local vuelve a trabajar{motivo}. Lo que ya pasó "
+            quien = f"{emp.nombre} vuelve" if emp else "el local vuelve"
+            texto = (f"Listo: desde hoy {quien} a trabajar{motivo}. Lo que ya pasó "
                      f"({describir_dias(d.desde, ayer)}) queda en el Calendar como estaba.")
         else:
             cfg = replace(cfg, dias_cerrados=tuple(x for x in cfg.dias_cerrados if x.id != dia_id))
-            texto = f"Listo: se sacó {describir_dias(d.desde, d.hasta)}{motivo}. Esos días vuelven a tener turnos."
+            if emp is not None:
+                texto = f"Listo: {emp.nombre} vuelve a trabajar {describir_dias(d.desde, d.hasta)}{motivo}."
+            else:
+                texto = f"Listo: se sacó {describir_dias(d.desde, d.hasta)}{motivo}. Esos días vuelven a tener turnos."
         guardar_config(cfg, ruta_config)
         flash(texto, "exito")
         avisar_y_sincronizar(cfg)
-        return redirect(url_for("lista_empleadas", _anchor="dias-cerrados"))
+        return redirect(volver)
+
+    # ---------------------------------------------------------------- cambiar el horario por fecha
+    def _datos_cambiar_horario(empleada: Empleada, hoy: date) -> dict:
+        """Lo que trae el formulario al abrirse: uno ya cargado para cambiarlo (?dia= o ?desde=), o uno nuevo."""
+        datos = {"modo": "dia", "fecha": "", "ese_dia": "trabaja", "franjas": [("", "")], "hasta": "", "motivo": "",
+                 "tambien": set(), "desde": "", "dias": _dias_del_formulario(empleada.horario_semanal(hoy)),
+                 "original_dia": "", "original_desde": ""}
+        especial = empleada.dia_especial(_fecha(request.args.get("dia", "")) or date.min)
+        cambio = next((c for c in empleada.cambios_de_horario
+                       if c.desde.isoformat() == request.args.get("desde")), None)
+        if especial is not None:
+            datos.update(modo="dia", fecha=especial.fecha.isoformat(), motivo=especial.motivo,
+                         franjas=[(texto_hora(f.inicio), texto_hora(f.fin)) for f in especial.franjas],
+                         original_dia=especial.fecha.isoformat())
+        elif cambio is not None:
+            datos.update(modo="desde", desde=cambio.desde.isoformat(), dias=_dias_del_formulario(cambio.horarios_por_dia),
+                         original_desde=cambio.desde.isoformat())
+        elif request.args.get("modo") == "desde":
+            datos["modo"] = "desde"
+        return datos
+
+    def _dias_del_formulario(semana) -> dict:  # noqa: ANN001
+        dias = {d: {"activo": False, "franjas": [("", "")]} for d in range(7)}
+        for d, franjas in semana.items():
+            dias[d] = {"activo": bool(franjas), "franjas": [
+                (texto_hora(f.inicio), texto_hora(f.fin)) for f in franjas] or [("", "")]}
+        return dias
+
+    def mostrar_cambiar_horario(cfg: ConfigSistema, empleada: Empleada, datos: dict, errores: dict | None = None):  # noqa: ANN202
+        hoy = ahora().date()
+        return render_template("empleada_horario.html", pestana_activa="nosotras", empleada=empleada, datos=datos,
+                               errores=errores or {}, dias=DIAS, hoy=hoy.isoformat(),
+                               ahora_rige=resumen_horario(empleada, hoy),
+                               otras=[e for e in cfg.empleadas if e.id != empleada.id])
+
+    @app.route("/nosotras/<int:empleada_id>/horario", methods=["GET", "POST"])
+    def cambiar_horario(empleada_id: int):  # noqa: ANN202
+        """Otro horario un día (o que no trabaja), o un horario nuevo desde una fecha."""
+        cfg, empleada = buscar_empleada(empleada_id)
+        hoy = ahora().date()
+        if request.method == "GET":
+            return mostrar_cambiar_horario(cfg, empleada, _datos_cambiar_horario(empleada, hoy))
+        f = request.form
+        dias, horarios = {}, {}
+        for d in range(7):
+            pares = [(a, b) for a, b in zip_longest(f.getlist(f"desde_{d}"), f.getlist(f"hasta_{d}"), fillvalue="")]
+            activo = bool(f.get(f"dia_{d}"))
+            dias[d] = {"activo": activo, "franjas": [p for p in pares if p[0].strip() or p[1].strip()] or [("", "")]}
+            if activo:
+                horarios[d] = pares
+        franjas = [(a, b) for a, b in zip_longest(f.getlist("franja_desde"), f.getlist("franja_hasta"), fillvalue="")]
+        datos = {"modo": "desde" if f.get("modo") == "desde" else "dia", "fecha": f.get("fecha", ""),
+                 "ese_dia": "no" if f.get("ese_dia") == "no" else "trabaja",
+                 "franjas": [p for p in franjas if p[0].strip() or p[1].strip()] or [("", "")],
+                 "hasta": f.get("hasta", ""), "motivo": f.get("motivo", ""), "tambien": set(f.getlist("tambien")),
+                 "desde": f.get("desde", ""), "dias": dias,
+                 "original_dia": f.get("original_dia", ""), "original_desde": f.get("original_desde", "")}
+        momento = ahora()
+        if datos["modo"] == "desde":
+            try:
+                r = guardar_cambio_de_horario(ruta_config, repositorio(), empleada_id=empleada_id,
+                                              desde=_fecha(datos["desde"]), horarios=horarios, ahora=momento,
+                                              original=_fecha(datos["original_desde"]))
+            except DatosHorarioInvalidosError as exc:
+                return mostrar_cambiar_horario(cfg, empleada, datos, exc.errores), 422
+            desde = _fecha(datos["desde"])
+            assert desde is not None
+            cuando = "hoy" if desde == hoy else f"el {dia_corto(desde)}"
+            texto = f"Listo: desde {cuando} {empleada.nombre} tiene el horario nuevo."
+            if desde > hoy:
+                texto += " Hasta entonces sigue el de ahora."
+            flash(texto + _aviso_fuera(r.fuera, "desde esa fecha"), "exito")
+        else:
+            elegidas = [empleada] + [e for e in cfg.empleadas if e.id != empleada_id and str(e.id) in datos["tambien"]]
+            fecha = _fecha(datos["fecha"])
+            if datos["ese_dia"] == "no":
+                errores: dict[str, str] = {}
+                if fecha is None:
+                    errores["fecha"] = "Elegí el día."
+                limpio = ""
+                hasta = fecha
+                for e in elegidas if not errores else []:
+                    try:
+                        fecha, hasta, limpio = leer_dia_cerrado(desde=fecha, hasta=_fecha(datos["hasta"]),
+                                                                motivo=datos["motivo"], hoy=hoy,
+                                                                existentes=cfg.dias_cerrados, empleada=e,
+                                                                empleadas=cfg.empleadas)
+                    except DatosLocalInvalidosError as exc:
+                        quien = "" if e.id == empleada_id else f"{e.nombre}: "
+                        errores = {("fecha" if k == "desde" else k): quien + v for k, v in exc.errores.items()}
+                        break
+                if errores:
+                    return mostrar_cambiar_horario(cfg, empleada, datos, errores), 422
+                assert fecha is not None and hasta is not None
+                creados, error = agregar_dias_sin_trabajar(list(elegidas), desde=fecha, hasta=hasta, motivo=limpio,
+                                                           feriado=False)
+                if error and not creados:
+                    flash(error, "error")
+                    return mostrar_cambiar_horario(cfg, empleada, datos), 503
+                hechas = [e for e in elegidas if any(d.empleada_id == e.id for d in creados)]
+                flash(texto_dias_sin_trabajar(hechas, fecha, hasta, limpio), "exito")
+                if error:
+                    flash(f"No se pudo cargar a {_juntar(e.nombre for e in elegidas if e not in hechas)}: {error}", "error")
+                original = _fecha(datos["original_dia"])
+                if original is not None and next((e for e in config_vigente().empleadas if e.id == empleada_id),
+                                                 empleada).dia_especial(original) is not None:
+                    quitar_dia_especial(ruta_config, repositorio(), empleada_id=empleada_id, fecha=original, ahora=momento)
+                    avisar_y_sincronizar(config_vigente())
+                # La sincronización ya se pidió al cargar los días sin trabajar.
+                return redirect(url_for("lista_empleadas", resaltar=empleada_id, _anchor=f"empleada-{empleada_id}"))
+            else:
+                try:
+                    r = guardar_dia_especial(ruta_config, repositorio(), empleada_ids=[e.id for e in elegidas],
+                                             fecha=fecha, franjas=franjas, motivo=datos["motivo"], ahora=momento,
+                                             original=_fecha(datos["original_dia"]))
+                except DatosHorarioInvalidosError as exc:
+                    return mostrar_cambiar_horario(cfg, empleada, datos, exc.errores), 422
+                assert fecha is not None
+                nueva = r.empleadas[0]
+                horario = horario_en_palabras(nueva, fecha)
+                verbo = "trabaja" if len(elegidas) == 1 else "trabajan"
+                flash(f"Listo: el {dia_corto(fecha)} {_juntar(e.nombre for e in elegidas)} {verbo} {horario}."
+                      + _aviso_fuera(r.fuera, "ese día"), "exito")
+        avisar_y_sincronizar(config_vigente())
+        return redirect(url_for("lista_empleadas", resaltar=empleada_id, _anchor=f"empleada-{empleada_id}"))
+
+    @app.post("/nosotras/<int:empleada_id>/horario/dia/<fecha>/quitar")
+    def quitar_dia_especial_ruta(empleada_id: int, fecha: str):  # noqa: ANN202
+        _, empleada = buscar_empleada(empleada_id)
+        dia = _fecha(fecha)
+        try:
+            if dia is None:
+                raise DatosHorarioInvalidosError({"general": "Ese día ya no tenía otro horario."})
+            r = quitar_dia_especial(ruta_config, repositorio(), empleada_id=empleada_id, fecha=dia, ahora=ahora())
+        except DatosHorarioInvalidosError as exc:
+            flash(" ".join(exc.errores.values()), "error")
+        else:
+            flash(f"Listo: el {dia_corto(dia)} {empleada.nombre} vuelve a su horario de siempre."
+                  + _aviso_fuera(r.fuera, "ese día"), "exito")
+            avisar_y_sincronizar(config_vigente())
+        return redirect(url_for("lista_empleadas", resaltar=empleada_id, _anchor=f"empleada-{empleada_id}"))
+
+    @app.post("/nosotras/<int:empleada_id>/horario/desde/<fecha>/quitar")
+    def quitar_cambio_de_horario_ruta(empleada_id: int, fecha: str):  # noqa: ANN202
+        _, empleada = buscar_empleada(empleada_id)
+        desde = _fecha(fecha)
+        try:
+            if desde is None:
+                raise DatosHorarioInvalidosError({"general": "Ese cambio de horario ya no estaba."})
+            r = quitar_cambio_de_horario(ruta_config, repositorio(), empleada_id=empleada_id, desde=desde, ahora=ahora())
+        except DatosHorarioInvalidosError as exc:
+            flash(" ".join(exc.errores.values()), "error")
+        else:
+            flash(f"Listo: se sacó el horario desde el {dia_corto(desde)}: {empleada.nombre} sigue con el de ahora."
+                  + _aviso_fuera(r.fuera, "desde esa fecha"), "exito")
+            avisar_y_sincronizar(config_vigente())
+        return redirect(url_for("lista_empleadas", resaltar=empleada_id, _anchor=f"empleada-{empleada_id}"))
 
     def formulario_empleada(empleada_id: int | None):  # noqa: ANN202
         if empleada_id is None:
@@ -1326,11 +1636,8 @@ def crear_app(
             cfg, empleada = buscar_empleada(empleada_id)
 
         if request.method == "GET":
-            dias = {d: {"activo": False, "franjas": [("", "")]} for d in range(7)}
-            if empleada is not None:
-                for d, franjas in empleada.horarios_por_dia.items():
-                    dias[d] = {"activo": bool(franjas), "franjas": [
-                        (texto_hora(f.inicio), texto_hora(f.fin)) for f in franjas] or [("", "")]}
+            # El horario que rige hoy: los cambios por fecha que vienen se cambian aparte («Cambiar horario»).
+            dias = _dias_del_formulario(empleada.horario_semanal(ahora().date()) if empleada is not None else {})
             datos = {
                 "nombre": empleada.nombre if empleada else "",
                 "color": empleada.color_id if empleada else "",
@@ -1395,10 +1702,12 @@ def crear_app(
         bloques = dict(BLOQUES)
         if empleada is not None and empleada.bloque_habitual_min not in bloques:
             bloques[empleada.bloque_habitual_min] = f"{empleada.bloque_habitual_min} min"
+        hoy = ahora().date()
         return render_template(
             "empleada_form.html",
             pestana_activa="nosotras",
             empleada=empleada,
+            proximos=[c for c in _cambios_de(cfg, empleada, hoy) if c["tipo"] != "libre"] if empleada else [],
             datos=datos,
             errores=errores or {},
             colores=opciones,
@@ -1420,6 +1729,30 @@ def crear_app(
     def editar_empleada(empleada_id: int):  # noqa: ANN202
         return formulario_empleada(empleada_id)
 
+    def sacar_dias_de_la_borrada(empleada: Empleada) -> None:
+        """Sus días sin trabajar: salen de config.json y del Calendar los que vienen (lo que ya pasó queda, RNF9)."""
+        cfg = cargar_config(ruta_config)
+        suyos = [d for d in cfg.dias_cerrados if d.empleada_id == empleada.id]
+        if not suyos:
+            return
+        guardar_config(replace(cfg, dias_cerrados=tuple(d for d in cfg.dias_cerrados if d.empleada_id != empleada.id)),
+                       ruta_config)
+        hoy = ahora().date()
+        que_vienen = [d for d in suyos if d.hasta >= hoy and d.evento_google_id]
+        try:
+            cliente = cliente_google()
+            if que_vienen and cliente is None:
+                raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
+            for d in que_vienen:
+                with _Google("no se sacó"):
+                    if d.desde < hoy:
+                        cliente.cambiar_dias(d.evento_google_id, d.desde, hoy - timedelta(days=1))
+                    else:
+                        cliente.borrar_evento(d.evento_google_id)
+        except NoSePuedeAgendar:
+            flash(f"No se pudieron sacar del Calendar sus días sin trabajar («NO DISPONIBLE - … - {empleada.nombre}»): "
+                  "borralos a mano.", "aviso")
+
     @app.route("/nosotras/<int:empleada_id>/borrar", methods=["GET", "POST"])
     def borrar_empleada_pantalla(empleada_id: int):  # noqa: ANN202
         cfg, empleada = buscar_empleada(empleada_id)
@@ -1430,6 +1763,7 @@ def crear_app(
             except BajaNoPermitidaError as exc:
                 flash(str(exc), "error")
                 return redirect(url_for("lista_empleadas"))
+            sacar_dias_de_la_borrada(empleada)
             if turnos:
                 cantidad = len(turnos)
                 flash(f"Se borró a {empleada.nombre}. Sus {cantidad} turnos desde hoy no se borraron: quedaron "

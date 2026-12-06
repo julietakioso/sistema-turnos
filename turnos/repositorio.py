@@ -33,6 +33,7 @@ PROP_CLIENTA = "clienta_id"
 PROP_GRUPO = "grupo_id"
 # LIBRE armado por el sistema (no «origen»: si alguien lo ocupa escribiendo un nombre, el turno es de a mano).
 PROP_LIBRE = "libre_del_sistema"
+RESTO_DE_LIBRE_EXTRA = "resto"  # valor de PROP_LIBRE en el pedazo que queda de un LIBRE puesto a mano fuera de horario
 
 
 def a_texto(momento: datetime) -> str:
@@ -59,6 +60,8 @@ class LibreGuardado:
     bloque: BloqueLibre
     titulo: str
     color: str | None
+    # Lo arma el sistema (lo creó, o estaba en su horario y lo mantiene); si no, se puso a mano fuera de horario.
+    del_sistema: bool = False
 
 
 @dataclass(frozen=True)
@@ -214,7 +217,8 @@ class Repositorio:
             id=fila["id"],
             evento_google_id=fila["evento_google_id"],
         )
-        return LibreGuardado(bloque=bloque, titulo=fila["titulo"], color=fila["color"])
+        return LibreGuardado(bloque=bloque, titulo=fila["titulo"], color=fila["color"],
+                             del_sistema=bool(fila["del_sistema"]))
 
     def libres_con_evento(self) -> dict[str, LibreGuardado]:
         filas = self.conexion.execute("SELECT * FROM bloques_libres WHERE evento_google_id IS NOT NULL")
@@ -229,13 +233,19 @@ class Repositorio:
         filas = self.conexion.execute(consulta + " ORDER BY inicio, id", parametros)
         return [self._libre(f) for f in filas]
 
-    def insertar_libre(self, bloque: BloqueLibre, titulo: str = "LIBRE", color: str | None = None) -> LibreGuardado:
+    def insertar_libre(self, bloque: BloqueLibre, titulo: str = "LIBRE", color: str | None = None,
+                       del_sistema: bool = False) -> LibreGuardado:
         cursor = self.conexion.execute(
-            "INSERT INTO bloques_libres (empleada_id, evento_google_id, inicio, fin, titulo, color) VALUES (?, ?, ?, ?, ?, ?)",
-            (bloque.empleada_id, bloque.evento_google_id, a_texto(bloque.inicio), a_texto(bloque.fin), titulo, color),
+            "INSERT INTO bloques_libres (empleada_id, evento_google_id, inicio, fin, titulo, color, del_sistema) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (bloque.empleada_id, bloque.evento_google_id, a_texto(bloque.inicio), a_texto(bloque.fin), titulo, color,
+             int(del_sistema)),
         )
         fila = self.conexion.execute("SELECT * FROM bloques_libres WHERE id = ?", (cursor.lastrowid,)).fetchone()
         return self._libre(fila)
+
+    def marcar_libre_del_sistema(self, libre_id: int) -> None:
+        self.conexion.execute("UPDATE bloques_libres SET del_sistema = 1 WHERE id = ?", (libre_id,))
 
     def actualizar_libre(self, libre_id: int, *, empleada_id: int, inicio: datetime, fin: datetime,
                          titulo: str, color: str | None) -> None:

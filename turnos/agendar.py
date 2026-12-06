@@ -43,6 +43,7 @@ from turnos.empleadas import DIAS, texto_hora
 from turnos.local import (
     avisos_del_local,
     cierres_del_local,
+    dia_sin_trabajar,
     es_sobreturno,
     motivo_cerrado,
     rango_de_la_vista,
@@ -102,14 +103,28 @@ def texto_duracion(minutos: int) -> str:
 
 
 def franjas_del_dia(empleada: Empleada, fecha: date) -> str:
-    franjas = empleada.horarios_por_dia.get(fecha.weekday(), ())
-    return " y ".join(f"{texto_hora(f.inicio)}–{texto_hora(f.fin)}" for f in franjas)
+    """Su horario ese día («10:00–15:00»), contando los cambios por fecha y los días especiales."""
+    return " y ".join(f"{texto_hora(f.inicio)}–{texto_hora(f.fin)}" for f in empleada.franjas_del_dia(fecha))
 
 
 def horario_en_palabras(empleada: Empleada, fecha: date) -> str:
     """«de 10:00 a 15:00», o «de 11:30 a 13:00 y de 13:30 a 19:30» con horario cortado."""
-    franjas = empleada.horarios_por_dia.get(fecha.weekday(), ())
-    return " y ".join(f"de {texto_hora(f.inicio)} a {texto_hora(f.fin)}" for f in franjas)
+    return " y ".join(f"de {texto_hora(f.inicio)} a {texto_hora(f.fin)}" for f in empleada.franjas_del_dia(fecha))
+
+
+def dia_corto(fecha: date) -> str:
+    """«jue 24/12»."""
+    return f"{DIAS[fecha.weekday()][:3].lower()} {fecha.day}/{fecha.month}"
+
+
+def _horario_rige_desde(empleada: Empleada, fecha: date) -> date | None:
+    """Si ese día rige un horario nuevo (cargado «desde una fecha»), desde cuándo."""
+    desde = None
+    for cambio in empleada.cambios_de_horario:
+        if cambio.desde > fecha:
+            break
+        desde = cambio.desde
+    return desde
 
 
 def aviso_de_su_horario(empleada: Empleada, inicio: datetime, fin: datetime, tz, *,  # noqa: ANN001
@@ -125,9 +140,16 @@ def aviso_de_su_horario(empleada: Empleada, inicio: datetime, fin: datetime, tz,
     llega = inicio.astimezone(tz)
     dia = llega.date()
     franjas = empleada.franjas_para_fecha(dia, tz)
+    especial = empleada.dia_especial(dia)
+    desde = None if especial else _horario_rige_desde(empleada, dia)
+    nuevo = f" (su horario desde el {dia_corto(desde)})" if desde else ""
     if not franjas:
-        return f"{empleada.nombre} no trabaja los {_DIAS_MIN[dia.weekday()]}."
-    horario = f"el {DIAS[dia.weekday()].lower()} está {horario_en_palabras(empleada, dia)}"
+        return f"{empleada.nombre} no trabaja los {_DIAS_MIN[dia.weekday()]}{nuevo}."
+    if especial is not None:
+        motivo = f" ({especial.motivo})" if especial.motivo else ""
+        horario = f"el {dia_corto(dia)} está {horario_en_palabras(empleada, dia)}{motivo}"
+    else:
+        horario = f"el {DIAS[dia.weekday()].lower()} está {horario_en_palabras(empleada, dia)}{nuevo}"
     if not any(f.inicio <= llega < f.fin for f in franjas):
         return f"{empleada.nombre} no trabaja a esa hora: {horario}."
     if en_sobreturno:
@@ -201,7 +223,8 @@ def armar_dia(repo: Repositorio, config: ConfigSistema, fecha: date, ahora: date
     extras: dict[int, list[LibreGuardado]] = defaultdict(list)
     for g in repo.libres_entre(desde, hasta):
         emp = por_id.get(g.bloque.empleada_id)
-        if emp and g.bloque.fin > ahora and verificar_fuera_de_franja(emp, g.bloque.inicio, g.bloque.fin, tz):
+        if emp and not g.del_sistema and g.bloque.fin > ahora and \
+                verificar_fuera_de_franja(emp, g.bloque.inicio, g.bloque.fin, tz):
             extras[emp.id].append(g)
     a_revisar = {(v.firma or "").split("|", 1)[-1]
                  for v in repo.verificaciones(motivo=MotivoVerificacion.LIBRE_FUERA_DE_HORARIO)}
@@ -444,10 +467,15 @@ def revisar_turno(repo: Repositorio, config: ConfigSistema, *, clienta_id: int |
     # (por ejemplo, un «Turno libre» puesto a mano un día que no trabaja) tampoco: avisó que va a estar.
     en_su_libre = any(g.bloque.inicio <= inicio and fin <= g.bloque.fin
                       for g in repo.libres_entre(inicio, fin, empleada_id=emp.id))
-    if not cerrado and not en_su_libre:
+    libre = dia_sin_trabajar(config, emp.id, dia)  # vacaciones, un día libre (cargado en Nosotras)
+    if libre is not None and not cerrado:
+        avisos.append(f"{emp.nombre} no trabaja ese día" + (f" ({libre.motivo})" if libre.motivo else "") + ".")
+    elif not cerrado and not en_su_libre:
         aviso = aviso_de_su_horario(emp, inicio, fin, tz, en_sobreturno=en_sobreturno or bool(del_local))
         if aviso:
             avisos.append(aviso)
+    if libre is not None:  # su «NO DISPONIBLE» del Calendar es ese mismo día: ya se avisó
+        bloqueos_g = [b for b in bloqueos_g if b.bloqueo.evento_google_id != libre.evento_google_id]
     choque = verificar_choque_empleada(emp.id, inicio, fin, turnos, [b.bloqueo for b in bloqueos_g])
     for t in choque.turnos_en_conflicto:
         avisos.append(f"Se pisa con «{titulos.get(t.id, 'otro turno')}» de {emp.nombre} "

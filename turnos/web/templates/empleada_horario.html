@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% from "_editor_semana.html" import editor_semana %}
+{% block titulo %}Cambiar el horario de {{ empleada.nombre }} · Sistema de turnos{% endblock %}
+{% block contenido %}
+{% set volver = url_for('lista_empleadas', resaltar=empleada.id, _anchor='empleada-' ~ empleada.id) %}
+<a href="{{ volver }}" class="volver">‹ Volver a Nosotras</a>
+<h1>Cambiar el horario de {{ empleada.nombre }}</h1>
+
+{% if errores %}<div class="mensaje error" role="alert">{{ errores.general or 'Revisá los datos marcados.' }}</div>{% endif %}
+
+<form method="post" class="tarjeta formulario form-horario" id="form-cambiar-horario" novalidate>
+  <input type="hidden" name="csrf" value="{{ token_csrf }}">
+  <input type="hidden" name="original_dia" value="{{ datos.original_dia }}">
+  <input type="hidden" name="original_desde" value="{{ datos.original_desde }}">
+
+  <div class="ahora-rige">
+    <span>Su horario ahora</span>
+    <dl class="horario chico">
+      {% for dia, franjas in ahora_rige %}<div><dt>{{ dia }}</dt><dd>{{ franjas }}</dd></div>{% endfor %}
+    </dl>
+  </div>
+
+  <fieldset class="campo">
+    <legend>¿Qué cambia?</legend>
+    <div class="opciones-bloque" data-muestra="modo">
+      <label class="opcion"><input type="radio" name="modo" value="dia"{% if datos.modo == 'dia' %} checked{% endif %}> Un día</label>
+      <label class="opcion"><input type="radio" name="modo" value="desde"{% if datos.modo == 'desde' %} checked{% endif %}> Desde una fecha</label>
+    </div>
+  </fieldset>
+
+  {# ---------------------------------------------------------------- un día #}
+  <div class="parte" data-modo="dia"{% if datos.modo != 'dia' %} hidden{% endif %}>
+    <div class="campo campo-corto{% if errores.fecha %} con-error{% endif %}">
+      <label for="fecha">Día</label>
+      <input type="date" id="fecha" name="fecha" min="{{ hoy }}" value="{{ datos.fecha }}"{% if errores.fecha %} aria-invalid="true" aria-describedby="error-fecha"{% endif %}>
+      {% if errores.fecha %}<p class="error-campo" id="error-fecha">{{ errores.fecha }}</p>{% endif %}
+    </div>
+
+    <fieldset class="campo{% if errores.franjas or errores.hasta %} con-error{% endif %}">
+      <legend>Ese día</legend>
+      <div class="opciones-bloque" data-muestra="ese_dia">
+        <label class="opcion"><input type="radio" name="ese_dia" value="trabaja"{% if datos.ese_dia != 'no' %} checked{% endif %}> Trabaja en otro horario</label>
+        <label class="opcion"><input type="radio" name="ese_dia" value="no"{% if datos.ese_dia == 'no' %} checked{% endif %}> No trabaja</label>
+      </div>
+      <div class="parte franjas franjas-del-dia" data-ese_dia="trabaja"{% if datos.ese_dia == 'no' %} hidden{% endif %}>
+        {% for desde, hasta in datos.franjas %}
+        <div class="franja">
+          <input class="hora" name="franja_desde" value="{{ desde }}" inputmode="decimal" maxlength="5" placeholder="9:00" autocomplete="off" aria-label="Ese día: desde">
+          <span>a</span>
+          <input class="hora" name="franja_hasta" value="{{ hasta }}" inputmode="decimal" maxlength="5" placeholder="14:00" autocomplete="off" aria-label="Ese día: hasta">
+          <button type="button" class="boton-texto quitar-franja" aria-label="Quitar esta franja" title="Quitar esta franja">✕</button>
+        </div>
+        {% endfor %}
+        <button type="button" class="boton-texto agregar-franja">+ Otra franja (horario cortado)</button>
+        {% if errores.franjas %}<p class="error-campo">{{ errores.franjas }}</p>
+        {% else %}<p class="ayuda">Solo ese día. Los LIBRE se arman con este horario.</p>{% endif %}
+      </div>
+      <div class="parte no-trabaja" data-ese_dia="no"{% if datos.ese_dia != 'no' %} hidden{% endif %}>
+        <label class="campo-fecha">Hasta <span class="opcional">(si son varios días)</span>
+          <input type="date" name="hasta" min="{{ hoy }}" value="{{ datos.hasta }}"{% if errores.hasta %} aria-invalid="true"{% endif %}></label>
+        {% if errores.hasta %}<p class="error-campo">{{ errores.hasta }}</p>{% endif %}
+        <p class="ayuda">En el Calendar aparece «NO DISPONIBLE - motivo - {{ empleada.nombre }}» todo el día, para que lo vean todas. Sus turnos de esos días no se borran: quedan en Verificación.</p>
+      </div>
+    </fieldset>
+
+    <div class="campo campo-corto{% if errores.motivo %} con-error{% endif %}">
+      <label for="motivo">Motivo <span class="opcional">(opcional)</span></label>
+      <input id="motivo" name="motivo" maxlength="60" placeholder="Nochebuena, médico, vacaciones…" value="{{ datos.motivo }}" autocomplete="off"{% if errores.motivo %} aria-invalid="true"{% endif %}>
+      {% if errores.motivo %}<p class="error-campo">{{ errores.motivo }}</p>{% endif %}
+    </div>
+
+    {% if otras %}
+    <fieldset class="campo">
+      <legend>También para <span class="opcional">(opcional)</span></legend>
+      <div class="opciones-bloque">
+        {% for e in otras %}
+        <label class="opcion"><input type="checkbox" name="tambien" value="{{ e.id }}"{% if e.id|string in datos.tambien %} checked{% endif %}> {{ e.nombre }}</label>
+        {% endfor %}
+      </div>
+      <p class="ayuda">El mismo cambio para ellas ese día, por ejemplo si en Nochebuena cierran todas temprano.</p>
+    </fieldset>
+    {% endif %}
+  </div>
+
+  {# ---------------------------------------------------------------- desde una fecha #}
+  <div class="parte" data-modo="desde"{% if datos.modo != 'desde' %} hidden{% endif %}>
+    <div class="campo campo-corto{% if errores.desde %} con-error{% endif %}">
+      <label for="desde">Desde</label>
+      <input type="date" id="desde" name="desde" min="{{ hoy }}" value="{{ datos.desde }}"{% if errores.desde %} aria-invalid="true" aria-describedby="error-desde"{% endif %}>
+      {% if errores.desde %}<p class="error-campo" id="error-desde">{{ errores.desde }}</p>
+      {% else %}<p class="ayuda">Hasta el día anterior sigue el horario de ahora. Por ejemplo, cuando termina o empieza la facultad.</p>{% endif %}
+    </div>
+    <fieldset class="campo{% if errores.horarios %} con-error{% endif %}">
+      <legend>Días y horarios desde esa fecha</legend>
+      {% if errores.horarios %}<p class="error-campo">{{ errores.horarios }}</p>{% endif %}
+      {{ editor_semana(dias, datos.dias, errores) }}
+    </fieldset>
+  </div>
+
+  <div class="acciones">
+    <button type="submit" class="boton">Guardar</button>
+    <a href="{{ volver }}" class="boton-secundario">Cancelar</a>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='nosotras.js') }}"></script>{% endblock %}
