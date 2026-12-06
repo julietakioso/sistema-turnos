@@ -36,9 +36,11 @@ SCOPES_CALENDAR: tuple[str, ...] = (
 )
 # Mandar mails (solo mandar: no lee ni borra nada del correo), para avisar los cambios de Avanzados.
 SCOPE_GMAIL_ENVIAR = "https://www.googleapis.com/auth/gmail.send"
-# Al iniciar sesión se piden todos. El Calendar sigue andando con un token de antes que no tiene el de Gmail:
-# solo los mails esperan a que se vuelva a iniciar sesión.
-SCOPES_INICIO: tuple[str, ...] = (*SCOPES_CALENDAR, SCOPE_GMAIL_ENVIAR)
+# La hoja de clientas (RF20): solo los archivos que crea el sistema, ningún otro de Drive.
+SCOPE_HOJA = "https://www.googleapis.com/auth/drive.file"
+# Al iniciar sesión se piden todos. El Calendar sigue andando con un token de antes que no tiene los otros:
+# solo los mails y la hoja esperan a que se vuelva a iniciar sesión.
+SCOPES_INICIO: tuple[str, ...] = (*SCOPES_CALENDAR, SCOPE_GMAIL_ENVIAR, SCOPE_HOJA)
 CLIENT_SECRET_POR_DEFECTO = "credenciales/client_secret.json"
 NOMBRE_TOKEN = "token.json"
 URL_REVOCAR_TOKEN = "https://oauth2.googleapis.com/revoke"

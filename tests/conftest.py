@@ -325,3 +325,139 @@ def servicio_falso() -> ServicioCalendarFalso:
 @pytest.fixture
 def cliente(servicio_falso: ServicioCalendarFalso) -> ClienteCalendar:
     return ClienteCalendar(servicio_falso, "cal-prueba", TZ_AR, solo_lectura=False)
+
+
+# ==================================================================== Google Sheets falso
+class _PedidoSheets:
+    def __init__(self, servicio: ServicioSheetsFalso, nombre: str, accion: Callable[[], Any]) -> None:
+        self._servicio, self.nombre, self._accion = servicio, nombre, accion
+
+    def execute(self, num_retries: int = 0) -> Any:
+        self._servicio.llamadas.append(self.nombre)
+        if self._servicio.falla is not None:
+            raise self._servicio.falla
+        return self._accion()
+
+
+class ServicioSheetsFalso:
+    """Google Sheets de mentira: guarda las celdas de cada pestaña como texto (como las devuelve la API) y anota
+    los pedidos de formato. ``falla`` hace fallar el próximo pedido (y los que sigan) con esa excepción."""
+
+    def __init__(self) -> None:
+        self.archivos: dict[str, dict[str, Any]] = {}
+        self.llamadas: list[str] = []
+        self.falla: BaseException | None = None
+        self._siguiente = 1
+
+    # --- para las pruebas
+    def filas(self, hoja_id: str) -> list[list[str]]:
+        """Las celdas de la primera pestaña (con el encabezado), sin las vacías del final."""
+        return _recortar(next(iter(self.archivos[hoja_id]["pestanas"].values()))["filas"])
+
+    def pedidos(self, hoja_id: str) -> list[dict[str, Any]]:
+        return self.archivos[hoja_id]["pedidos"]
+
+    # --- la API
+    def spreadsheets(self) -> ServicioSheetsFalso:
+        return self
+
+    def values(self) -> _ValoresSheets:
+        return _ValoresSheets(self)
+
+    def _archivo(self, hoja_id: str) -> dict[str, Any]:
+        if hoja_id not in self.archivos:
+            raise _error_http(404, "notFound", "Requested entity was not found.")
+        return self.archivos[hoja_id]
+
+    def _pestana(self, hoja_id: str, rango: str) -> tuple[list[list[Any]], int, int | None]:
+        titulo, celdas = rango.rsplit("!", 1)
+        titulo = titulo[1:-1].replace("''", "'") if titulo.startswith("'") else titulo
+        pestana = next((p for p in self._archivo(hoja_id)["pestanas"].values() if p["title"] == titulo), None)
+        if pestana is None:
+            raise _error_http(400, "badRequest", f"Unable to parse range: {rango}")
+        desde, _, hasta = celdas.partition(":")
+        fila_desde = int(desde[1:])
+        fila_hasta = int(hasta[1:]) if hasta[1:] else None
+        return pestana["filas"], fila_desde, fila_hasta
+
+    def create(self, body: dict[str, Any], fields: str = "") -> _PedidoSheets:
+        def crear() -> dict[str, Any]:
+            hoja_id = f"hoja-{self._siguiente}"
+            self._siguiente += 1
+            pestanas = {i: {"title": h["properties"]["title"], "filas": []} for i, h in enumerate(body["sheets"])}
+            self.archivos[hoja_id] = {"properties": copy.deepcopy(body["properties"]), "pestanas": pestanas,
+                                      "pedidos": [], "congeladas": body["sheets"][0]["properties"].get(
+                                          "gridProperties", {}).get("frozenRowCount", 0)}
+            return {"spreadsheetId": hoja_id, "sheets": [{"properties": {"sheetId": i}} for i in pestanas]}
+        return _PedidoSheets(self, "create", crear)
+
+    def get(self, spreadsheetId: str, fields: str = "") -> _PedidoSheets:  # noqa: N803
+        def leer() -> dict[str, Any]:
+            pestanas = self._archivo(spreadsheetId)["pestanas"]
+            return {"sheets": [{"properties": {"sheetId": i, "title": p["title"]}} for i, p in pestanas.items()]}
+        return _PedidoSheets(self, "get", leer)
+
+    def batchUpdate(self, spreadsheetId: str, body: dict[str, Any]) -> _PedidoSheets:  # noqa: N802, N803
+        def aplicar() -> dict[str, Any]:
+            archivo = self._archivo(spreadsheetId)
+            for pedido in body["requests"]:
+                archivo["pedidos"].append(copy.deepcopy(pedido))
+                if "sortRange" in pedido:
+                    orden = pedido["sortRange"]
+                    filas = archivo["pestanas"][orden["range"]["sheetId"]]["filas"]
+                    desde = orden["range"].get("startRowIndex", 0)
+                    columnas = [s["dimensionIndex"] for s in orden["sortSpecs"]]
+
+                    def clave(fila: list[Any]) -> tuple[Any, ...]:
+                        textos = [str(fila[c]) if c < len(fila) else "" for c in columnas]
+                        return (all(not t for t in textos), *[t.casefold() for t in textos])
+                    filas[desde:] = sorted(filas[desde:], key=clave)
+            return {}
+        return _PedidoSheets(self, "batchUpdate", aplicar)
+
+
+class _ValoresSheets:
+    def __init__(self, servicio: ServicioSheetsFalso) -> None:
+        self._s = servicio
+
+    def get(self, spreadsheetId: str, range: str) -> _PedidoSheets:  # noqa: A002, N803
+        def leer() -> dict[str, Any]:
+            filas, desde, hasta = self._s._pestana(spreadsheetId, range)
+            elegidas = filas[desde - 1: hasta]
+            valores = _recortar([[str(v) for v in fila[:4]] for fila in elegidas])
+            return {"range": range, "values": valores} if valores else {"range": range}
+        return _PedidoSheets(self._s, "values.get", leer)
+
+    def batchUpdate(self, spreadsheetId: str, body: dict[str, Any]) -> _PedidoSheets:  # noqa: N802, N803
+        def escribir() -> dict[str, Any]:
+            assert body["valueInputOption"] == "RAW"
+            for dato in body["data"]:
+                filas, desde, _ = self._s._pestana(spreadsheetId, dato["range"])
+                for i, valores in enumerate(dato["values"]):
+                    n = desde - 1 + i
+                    while len(filas) <= n:
+                        filas.append([])
+                    fila = filas[n]
+                    while len(fila) < len(valores):
+                        fila.append("")
+                    fila[:len(valores)] = valores
+            return {}
+        return _PedidoSheets(self._s, "values.batchUpdate", escribir)
+
+
+def _recortar(filas: list[list[Any]]) -> list[list[str]]:
+    """Como la API: sin celdas vacías al final de cada fila ni filas vacías al final."""
+    limpias = []
+    for fila in filas:
+        fila = [str(v) for v in fila]
+        while fila and fila[-1] == "":
+            fila.pop()
+        limpias.append(fila)
+    while limpias and not limpias[-1]:
+        limpias.pop()
+    return limpias
+
+
+@pytest.fixture
+def servicio_sheets() -> ServicioSheetsFalso:
+    return ServicioSheetsFalso()
