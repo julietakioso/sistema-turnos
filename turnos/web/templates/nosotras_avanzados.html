@@ -2,7 +2,7 @@
 {% block titulo %}Avanzados · Nosotras · Sistema de turnos{% endblock %}
 {% block contenido %}
 {% include "_nosotras_pestanas.html" %}
-<p class="texto-suave intro">Lo que vale para todo el local: los días que no se trabaja y el horario del local. Los LIBRE de cada una están en el Calendar desde hoy hasta dentro de 2 meses.</p>
+<p class="texto-suave intro">Lo que vale para todo el local: los días que no se trabaja, el horario del local y el mensaje de los recordatorios. Los LIBRE de cada una están en el Calendar desde hoy hasta dentro de 2 meses.</p>
 <p class="aviso-mail">Cada cambio que se hace acá llega por mail a <strong>{{ mail_para or 'la cuenta de Google del sistema' }}</strong>. Lo que se cambia en Empleadas, no.</p>
 {% if mails_sin_mandar %}
 <div class="mensaje aviso" role="status">{{ 'Hay un mail' if mails_sin_mandar == 1 else 'Hay ' ~ mails_sin_mandar ~ ' mails' }} con cambios que todavía no {{ 'salió' if mails_sin_mandar == 1 else 'salieron' }}.{% if error_mail %} {{ error_mail }}{% endif %}</div>
@@ -79,6 +79,33 @@
       </tbody>
     </table>
     <button type="submit" class="boton">Guardar horario</button>
+  </form>
+</section>
+
+<section class="tarjeta mensaje-recordatorio" id="mensaje-recordatorio">
+  <h2>Mensaje de los recordatorios</h2>
+  <p class="texto-suave">Es lo que queda escrito en WhatsApp al tocar el botón de cada clienta en Recordatorios (antes de mandarlo se puede cambiar). Tocá una marca para agregarla donde está el cursor:</p>
+  {% for categoria, texto in get_flashed_messages(with_categories=true) if categoria.startswith('seccion-') %}
+  <div class="mensaje {{ categoria[8:] }}" role="status">{{ texto }}</div>
+  {% endfor %}
+  <form method="post" action="{{ url_for('guardar_mensaje_recordatorio') }}#mensaje-recordatorio" id="form-mensaje" novalidate>
+    <input type="hidden" name="csrf" value="{{ token_csrf }}">
+    <ul class="marcas" aria-label="Marcas que se reemplazan">
+      <li><button type="button" class="marca" data-marca="{nombre}">{nombre}</button> su nombre</li>
+      <li><button type="button" class="marca" data-marca="{dia}">{dia}</button> «{{ ejemplo.dia }}»</li>
+      <li><button type="button" class="marca" data-marca="{hora}">{hora}</button> la hora de su primer turno</li>
+    </ul>
+    <label class="visualmente-oculto" for="mensaje">Mensaje</label>
+    <textarea id="mensaje" name="mensaje" rows="3" maxlength="{{ max_mensaje }}"{% if error_mensaje %} aria-invalid="true" aria-describedby="error-mensaje" autofocus{% endif %}>{{ mensaje }}</textarea>
+    {% if error_mensaje %}<p class="error-campo" id="error-mensaje">{{ error_mensaje }}</p>{% endif %}
+    <figure class="ejemplo-mensaje">
+      <figcaption>Así le llega a {{ ejemplo.nombre }}, con turno {{ ejemplo.dia }} a las {{ ejemplo.hora }}:</figcaption>
+      <p class="globo" id="vista-mensaje" data-nombre="{{ ejemplo.nombre }}" data-dia="{{ ejemplo.dia }}" data-hora="{{ ejemplo.hora }}">{{ vista_mensaje }}</p>
+    </figure>
+    <div class="acciones">
+      <button type="submit" class="boton">Guardar mensaje</button>
+      {% if mensaje_cambiado %}<button type="submit" name="accion" value="original" class="boton-texto" title="{{ mensaje_original }}">Volver al mensaje de siempre</button>{% endif %}
+    </div>
   </form>
 </section>
 {% endblock %}

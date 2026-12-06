@@ -732,3 +732,76 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
   .empleada-acciones { grid-column: 1 / -1; justify-content: flex-start; }
   .agregar-cerrado { grid-template-columns: 1fr 1fr; }
 }
+
+/* Recordatorios (RF21): un mensaje por clienta; lo pendiente resalta y lo enviado queda apagado. */
+.cabecera-recordatorios { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; margin-bottom: 1rem; }
+.dia-recordatorios { flex: 0 1 430px; min-width: 0; }
+.dia-recordatorios .fecha-texto { margin: 0; font-size: 1.1rem; font-weight: 800; cursor: default; }
+.dia-recordatorios .fecha-texto:hover { background: none; }
+.selector-fecha .flecha.apagada { opacity: 0.35; }
+.progreso-recordatorios { margin: 0 0 1rem; }
+.progreso-texto { margin: 0 0 6px; color: var(--texto-suave); }
+.progreso-texto b { color: var(--texto); font-size: 1.1rem; }
+.progreso-recordatorios .listo, .progreso-recordatorios.completo .falta { display: none; }
+.progreso-recordatorios.completo .listo { display: inline; color: var(--exito); font-weight: 700; }
+.barra-progreso { height: 6px; border-radius: 999px; background: var(--acento-suave); overflow: hidden; }
+.barra-progreso span { display: block; height: 100%; background: var(--acento); border-radius: inherit; transition: width 0.3s ease; }
+.progreso-recordatorios.completo .barra-progreso span { background: var(--exito); }
+@media (prefers-reduced-motion: reduce) { .barra-progreso span { transition: none; } }
+.ejemplo-mensaje { margin: 0 0 1.25rem; }
+.ejemplo-mensaje figcaption { font-size: 0.85rem; color: var(--texto-suave); margin-bottom: 6px; }
+.globo { margin: 0; display: inline-block; max-width: 62ch; background: var(--superficie); border: 1px solid var(--borde); border-radius: 16px 16px 16px 4px; padding: 10px 14px; white-space: pre-line; overflow-wrap: anywhere; box-shadow: var(--sombra); }
+.lista-recordatorios { list-style: none; margin: 0; padding: 0; background: var(--superficie); border: 1px solid var(--borde); border-radius: var(--radio); box-shadow: var(--sombra); overflow: hidden; }
+.recordatorio { display: grid; grid-template-columns: 4.25rem minmax(0, 1fr) auto; gap: 6px 16px; align-items: start; padding: 14px 18px; border-top: 1px solid var(--borde); scroll-margin-top: 72px; }
+.recordatorio:first-child { border-top: none; }
+.recordatorio:target { box-shadow: inset 3px 0 0 var(--acento); }
+.hora-recordatorio { font-size: 1.3rem; font-weight: 800; line-height: 1.25; color: var(--acento-oscuro); font-variant-numeric: tabular-nums; }
+.datos-recordatorio { min-width: 0; }
+.quien { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.quien b { font-size: 1.05rem; overflow-wrap: anywhere; }
+.quien .telefono { font-size: 0.85rem; color: var(--texto-suave); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sus-turnos { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 0.88rem; color: var(--texto-suave); }
+.sus-turnos li { display: inline-flex; align-items: center; gap: 6px; }
+.aviso-reprogramado { margin: 8px 0 0; font-size: 0.88rem; color: var(--aviso); background: var(--aviso-suave); border-radius: 8px; padding: 4px 10px; }
+.acciones-recordatorio { display: grid; justify-items: end; gap: 2px; min-width: 9.5rem; }
+.si-pendiente, .si-enviado { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.recordatorio.enviado .si-pendiente, .recordatorio:not(.enviado) .si-enviado { display: none; }
+.boton.abrir-whatsapp { padding: 0.55rem 1.1rem; }
+.icono-chat { width: 18px; height: 18px; flex: none; }
+.form-recordatorio { margin: 0; }
+.falta-telefono { margin: 0; font-size: 0.9rem; color: var(--error); font-weight: 600; text-align: right; }
+.enviado-texto { margin: 0; color: var(--exito); font-weight: 700; font-size: 0.92rem; text-align: right; padding: 0.35rem 0.85rem 0; }
+.enviado-acciones { display: flex; flex-wrap: wrap; justify-content: flex-end; }
+.recordatorio.enviado { background: #fdf9fb; }
+.recordatorio.enviado .hora-recordatorio, .recordatorio.enviado .quien b { color: var(--texto-suave); }
+.error-recordatorio { margin: 4px 0 0; font-size: 0.85rem; color: var(--error); text-align: right; max-width: 17rem; }
+.sin-clienta { margin-top: 1.5rem; padding: 1rem 1.25rem; border: 1px dashed var(--rosa-pastel); border-radius: var(--radio); }
+.sin-clienta h2 { font-size: 1.05rem; margin: 0 0 4px; }
+.sin-clienta p { margin: 0 0 8px; font-size: 0.92rem; }
+.sin-clienta ul { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 4px; }
+.sin-clienta li { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.sin-turnos { display: grid; justify-items: center; gap: 10px; text-align: center; }
+.sin-turnos p { margin: 0; }
+/* Avanzados: el mensaje */
+.mensaje-recordatorio { margin-top: 1.25rem; }
+.mensaje-recordatorio h2 { font-size: 1.05rem; margin: 0 0 0.3rem; }
+.mensaje-recordatorio > p { margin: 0 0 0.75rem; font-size: 0.92rem; }
+#form-mensaje { display: grid; gap: 10px; }
+#form-mensaje textarea { font: inherit; width: 100%; min-height: 5.5rem; padding: 10px 12px; border: 1px solid var(--borde); border-radius: 12px; background: var(--superficie); color: var(--texto); resize: vertical; }
+#form-mensaje textarea[aria-invalid="true"] { border-color: var(--error); }
+#form-mensaje .error-campo { margin: -4px 0 0; }
+#form-mensaje .ejemplo-mensaje { margin: 4px 0 0; }
+.marcas { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.88rem; color: var(--texto-suave); }
+.marcas li { display: inline-flex; align-items: center; gap: 6px; }
+.marca { font: inherit; font-weight: 700; color: var(--acento-oscuro); background: var(--acento-suave); border: 1px solid var(--rosa-pastel); border-radius: 999px; padding: 1px 10px; cursor: pointer; }
+.marca:hover { background: var(--rosa-pastel); color: var(--texto); }
+
+@media (max-width: 600px) {
+  .recordatorio { grid-template-columns: 3.3rem minmax(0, 1fr); padding: 12px 14px; column-gap: 10px; }
+  .hora-recordatorio { font-size: 1.15rem; }
+  .acciones-recordatorio { grid-column: 2; justify-items: start; min-width: 0; }
+  .si-pendiente, .si-enviado { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+  .falta-telefono, .enviado-texto, .error-recordatorio { text-align: left; }
+  .enviado-texto { padding: 0; }
+  .enviado-acciones { justify-content: flex-start; margin-left: -0.85rem; }
+}

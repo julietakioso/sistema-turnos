@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block titulo %}Recordatorios · Sistema de turnos{% endblock %}
+{% block contenido %}
+<div class="cabecera-recordatorios">
+  <div class="selector-fecha dia-recordatorios">
+    {% if anterior %}<a class="flecha" href="{{ url_for('recordatorios', fecha=anterior) }}" aria-label="Día anterior">◀</a>
+    {% else %}<span class="flecha apagada" aria-hidden="true">◀</span>{% endif %}
+    <h1 class="fecha-texto"><span class="visualmente-oculto">Recordatorios: </span>{{ fecha_texto }}</h1>
+    <a class="flecha" href="{{ url_for('recordatorios', fecha=siguiente) }}" aria-label="Día siguiente">▶</a>
+  </div>
+  {% if not es_manana %}<a class="ir-hoy" href="{{ url_for('recordatorios') }}">Volver a mañana</a>{% endif %}
+</div>
+
+{% if filas %}
+{% set total = filas | length %}
+<div class="progreso-recordatorios{% if enviados == total %} completo{% endif %}" id="progreso" data-total="{{ total }}">
+  <p class="progreso-texto" role="status">
+    <span class="falta"><b class="cuantos">{{ enviados }}</b> de {{ total }} {{ 'enviado' if total == 1 else 'enviados' }}</span>
+    <span class="listo">Listo: {{ 'se mandó el recordatorio' if total == 1 else 'se mandaron los ' ~ total ~ ' recordatorios' }}.</span>
+  </p>
+  <div class="barra-progreso" aria-hidden="true"><span style="width: {{ (100 * enviados / total) | round(1) }}%"></span></div>
+</div>
+
+<figure class="ejemplo-mensaje">
+  <figcaption>Así le llega a {{ filas[0].nombre_corto }}{% if 'nosotras' in pestanas_activas %} · <a href="{{ url_for('nosotras_avanzados', _anchor='mensaje-recordatorio') }}">Cambiar el mensaje</a>{% endif %}</figcaption>
+  <p class="globo">{{ ejemplo }}</p>
+</figure>
+
+<ol class="lista-recordatorios">
+  {% for r in filas %}
+  <li class="recordatorio{% if r.enviado %} enviado{% endif %}" id="recordatorio-{{ r.clienta_id }}">
+    <span class="hora-recordatorio">{{ r.hora }}</span>
+    <div class="datos-recordatorio">
+      <p class="quien"><b>{{ r.nombre }}</b>{% if r.telefono %} <span class="telefono">{{ r.telefono }}</span>{% endif %}</p>
+      <ul class="sus-turnos" aria-label="Sus turnos">
+        {% for t in r.turnos %}<li><span class="punto" style="background-color: {{ t.fondo }}" aria-hidden="true"></span>{{ t.desde }}–{{ t.hasta }}{% if t.empleada %} con {{ t.empleada }}{% endif %}{% if t.servicio %} · {{ t.servicio }}{% endif %}</li>{% endfor %}
+      </ul>
+      {% if r.avisado_para %}<p class="aviso-reprogramado">Se le avisó para las {{ r.avisado_para }} y ahora es a las {{ r.hora }}: mandale el horario nuevo.</p>{% endif %}
+    </div>
+    <div class="acciones-recordatorio">
+      <div class="si-pendiente">
+        {% if r.link %}
+        <a class="boton abrir-whatsapp" href="{{ r.link }}" target="whatsapp" title="{{ r.mensaje }}"><svg class="icono-chat" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5c-4.4 0-8 3-8 6.8 0 2 1 3.8 2.7 5L4 17.5l3.6-1.8c.8.2 1.6.3 2.4.3 4.4 0 8-3 8-6.7s-3.6-6.8-8-6.8z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>WhatsApp</a>
+        {% else %}
+        <p class="falta-telefono">No tiene teléfono cargado. <a href="{{ url_for('editar_clienta', clienta_id=r.clienta_id, volver=volver) }}">Cargarlo</a></p>
+        {% endif %}
+        <form method="post" action="{{ url_for('marcar_recordatorio') }}" class="form-recordatorio marcar">
+          <input type="hidden" name="csrf" value="{{ token_csrf }}">
+          <input type="hidden" name="clienta_id" value="{{ r.clienta_id }}">
+          <input type="hidden" name="fecha" value="{{ fecha }}">
+          <input type="hidden" name="hora" value="{{ r.clave_hora }}">
+          <button type="submit" class="boton-texto chico">Ya se lo mandé</button>
+        </form>
+      </div>
+      <div class="si-enviado">
+        <p class="enviado-texto"><span aria-hidden="true">✓</span> Enviado <span class="enviado-cuando">{{ r.enviado or "" }}</span></p>
+        <div class="enviado-acciones">
+          {% if r.link %}<a class="boton-texto chico abrir-whatsapp" href="{{ r.link }}" target="whatsapp" title="{{ r.mensaje }}">Abrir de nuevo</a>{% endif %}
+          <form method="post" action="{{ url_for('desmarcar_recordatorio') }}" class="form-recordatorio desmarcar">
+            <input type="hidden" name="csrf" value="{{ token_csrf }}">
+            <input type="hidden" name="clienta_id" value="{{ r.clienta_id }}">
+            <input type="hidden" name="fecha" value="{{ fecha }}">
+            <button type="submit" class="boton-texto chico">Desmarcar</button>
+          </form>
+        </div>
+      </div>
+      <p class="error-recordatorio" role="alert" hidden></p>
+    </div>
+  </li>
+  {% endfor %}
+</ol>
+{% endif %}
+
+{% if sin_clienta %}
+<section class="sin-clienta">
+  <h2>{{ 'Un turno' if sin_clienta | length == 1 else sin_clienta | length ~ ' turnos' }} sin clienta</h2>
+  <p class="texto-suave">Todavía no {{ 'tiene' if sin_clienta | length == 1 else 'tienen' }} una clienta vinculada: {{ 'espera' if sin_clienta | length == 1 else 'esperan' }} en Verificación. Cuando se vincule, aparece arriba para mandarle el recordatorio.</p>
+  <ul>
+    {% for t in sin_clienta %}<li><span class="punto" style="background-color: {{ t.fondo }}" aria-hidden="true"></span>{{ t.desde }}–{{ t.hasta }} «{{ t.titulo }}»{% if t.empleada %} con {{ t.empleada }}{% endif %}</li>{% endfor %}
+  </ul>
+  <a class="boton-secundario chico" href="{{ url_for('agenda', fecha=fecha) }}">Ir a la Agenda de ese día</a>
+</section>
+{% endif %}
+
+{% if not filas and not sin_clienta %}
+<div class="tarjeta sin-turnos">
+  <p>No hay turnos para {{ 'mañana' if es_manana else 'ese día' }}{% if cerrado %}: {{ cerrado }}{% endif %}.</p>
+  {% if proximo %}<a class="boton-secundario" href="{{ url_for('recordatorios', fecha=proximo) }}">Ver los del {{ proximo_texto }}</a>
+  {% else %}<p class="texto-suave">Tampoco hay en las próximas dos semanas.</p>{% endif %}
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='recordatorios.js') }}"></script>{% endblock %}

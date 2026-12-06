@@ -1,4 +1,4 @@
-"""Pantalla web local del sistema de turnos (Etapa 4): Agenda, Clientas y Nosotras.
+"""Pantalla web local del sistema de turnos (Etapa 4): Agenda, Recordatorios, Clientas y Nosotras.
 
 Corre solo en la PC (127.0.0.1) y pide la contraseña simple de ``config.json`` (RNF5).
 Todos los formularios llevan un token propio para que otra página abierta en el navegador
@@ -111,10 +111,11 @@ from turnos.local import (
     horario_sugerido,
     leer_dia_cerrado,
     leer_horario_local,
+    motivo_cerrado,
     titulo_dia_cerrado,
     turnos_fuera_del_horario,
 )
-from turnos.modelos import ConfigSistema, DiaCerrado, Empleada
+from turnos.modelos import MAX_MENSAJE_RECORDATORIO, MENSAJE_RECORDATORIO, ConfigSistema, DiaCerrado, Empleada
 from turnos.pendientes import OpcionesDelPendiente, opciones_del_pendiente
 from turnos.pendientes import cancelar as cancelar_del_pendiente
 from turnos.pendientes import dejar_asi as dejar_asi_los_turnos
@@ -128,6 +129,20 @@ from turnos.proceso_sync import (
     esperar_pasada,
     estado_actual,
     pedir_sincronizacion,
+)
+from turnos.recordatorios import (
+    DIAS_LARGOS,
+    MensajeInvalidoError,
+    Recordatorio,
+    armar_mensaje,
+    desmarcar,
+    leer_mensaje,
+    link_para,
+    marcar_enviado,
+    mensaje_para,
+    proximo_dia_con_turnos,
+    recordatorios_del_dia,
+    texto_del_dia,
 )
 from turnos.repositorio import Repositorio
 from turnos.sincronizacion import MOTIVOS_TEXTO
@@ -167,6 +182,8 @@ COLOR_DESCONOCIDO = "#a38a97"
 _COLOR_HEX = re.compile(r"^#[0-9a-fA-F]{3,8}$")
 _DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 NOMBRE_ARCHIVO_CLAVE = ".clave_sesion"
+# Con qué datos se muestra el mensaje de los recordatorios de ejemplo (Avanzados y el mail del cambio).
+EJEMPLO_MENSAJE = {"nombre": "Ana", "hora": "15:00"}
 # El mail de un cambio de Avanzados lo manda la pantalla en el momento; la sincronización lo toma solo si no salió.
 RESERVA_CORREO = timedelta(minutes=2)
 # Lo elegido en el formulario de la Agenda: se conserva al cambiar de día (y al volver de un pendiente).
@@ -375,7 +392,7 @@ def crear_app(
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Strict",
     )
-    pestanas_activas = {"agenda": "agenda", "clientas": "lista_clientas"}
+    pestanas_activas = {"agenda": "agenda", "recordatorios": "recordatorios", "clientas": "lista_clientas"}
     if ruta_config is not None:
         pestanas_activas["nosotras"] = "lista_empleadas"
     app.jinja_env.globals.update(
@@ -517,9 +534,13 @@ def crear_app(
                 "está bien; si es la misma, conviene dejar una sola.",
                 "aviso",
             )
+        volver = request.form.get("volver", "")
+        if _es_ruta_interna(volver):  # por ejemplo, de Recordatorios a cargarle el teléfono
+            return redirect(volver)
         return redirect(url_for("lista_clientas", resaltar=guardada.id, _anchor=f"clienta-{guardada.id}"))
 
     def _mostrar_formulario(clienta, datos, errores=None, duplicada=None):  # noqa: ANN001, ANN202
+        volver = request.values.get("volver", "")
         return render_template(
             "clienta_form.html",
             pestana_activa="clientas",
@@ -529,6 +550,7 @@ def crear_app(
             duplicada=duplicada,
             paises=PAISES_TELEFONO,
             prefijos=PREFIJOS,
+            volver=volver if _es_ruta_interna(volver) else None,
         )
 
     @app.route("/clientas/nueva", methods=["GET", "POST"])
@@ -1186,6 +1208,91 @@ def crear_app(
               " (si el título trae algo más, como «manos», se confirma en Verificación).", "exito")
         return redirect(url_for("lista_clientas"))
 
+    # ================================================================ Recordatorios (RF21)
+    def _cuando_se_mando(enviado: datetime, hoy: date) -> str:
+        hora = texto_hora(enviado.time())
+        cerca = {hoy: "hoy", hoy - timedelta(days=1): "ayer"}.get(enviado.date())
+        return f"{cerca or 'el ' + dia_corto(enviado.date())} a las {hora}"
+
+    def fila_de_recordatorio(r: Recordatorio, cfg: ConfigSistema, fondos: dict[int, str], hoy: date) -> dict:
+        nombres = {e.id: e.nombre for e in cfg.empleadas}
+        mensaje = mensaje_para(r, cfg.mensaje_recordatorio, hoy)
+        return {
+            "clienta_id": r.clienta.id, "nombre": r.clienta.nombre_completo, "nombre_corto": r.nombre, "hora": r.hora,
+            "clave_hora": r.clave_hora, "telefono": formatear_telefono_visual(r.clienta.telefono),
+            "mensaje": mensaje, "link": link_para(r, mensaje), "avisado_para": r.avisado_para,
+            "enviado": _cuando_se_mando(r.enviado, hoy) if r.enviado else None,
+            "turnos": [{
+                "desde": texto_hora(t.turno.inicio.time()), "hasta": texto_hora(t.turno.fin.time()),
+                "empleada": nombres.get(t.turno.empleada_id, ""), "servicio": t.turno.servicio or "",
+                "fondo": fondos.get(t.turno.empleada_id, COLOR_DESCONOCIDO),
+            } for t in r.turnos],
+        }
+
+    @app.get("/recordatorios")
+    def recordatorios():  # noqa: ANN202
+        """Los turnos de un día (mañana, si no se elige otro), un mensaje por clienta (RF21)."""
+        cfg, repo, hoy = config_vigente(), repositorio(), ahora().date()
+        manana = hoy + timedelta(days=1)
+        fecha = max(_fecha(request.args.get("fecha")) or manana, hoy)
+        dia = recordatorios_del_dia(repo, fecha)
+        fondos = _fondos_de_empleadas(cfg)
+        nombres = {e.id: e.nombre for e in cfg.empleadas}
+        filas = [fila_de_recordatorio(r, cfg, fondos, hoy) for r in dia.recordatorios]
+        sin_clienta = [{
+            "desde": texto_hora(t.turno.inicio.time()), "hasta": texto_hora(t.turno.fin.time()), "titulo": t.titulo,
+            "empleada": nombres.get(t.turno.empleada_id, ""), "fondo": fondos.get(t.turno.empleada_id, COLOR_DESCONOCIDO),
+        } for t in dia.sin_clienta]
+        proximo = cerrado = None
+        if not filas and not sin_clienta:
+            proximo = proximo_dia_con_turnos(repo, fecha + timedelta(days=1))
+            cerrado = motivo_cerrado(cfg, fecha)
+        return render_template(
+            "recordatorios.html", pestana_activa="recordatorios", fecha=fecha.isoformat(),
+            fecha_texto=_fecha_larga(fecha, hoy), es_manana=fecha == manana, manana=manana.isoformat(),
+            anterior=(fecha - timedelta(days=1)).isoformat() if fecha > hoy else None,
+            siguiente=(fecha + timedelta(days=1)).isoformat(), filas=filas, enviados=dia.enviados,
+            sin_clienta=sin_clienta, proximo=proximo.isoformat() if proximo else None, cerrado=cerrado,
+            proximo_texto=f"{DIAS_LARGOS[proximo.weekday()]} {proximo.day}/{proximo.month}" if proximo else None,
+            ejemplo=filas[0]["mensaje"] if filas else None,
+            volver=url_for("recordatorios", fecha=fecha.isoformat()),
+        )
+
+    def _recordatorio_pedido() -> tuple[int, date]:
+        clienta_id = request.form.get("clienta_id", type=int)
+        fecha = _fecha(request.form.get("fecha"))
+        if clienta_id is None or fecha is None:
+            abort(400)
+        try:
+            obtener_clienta(conexion(), clienta_id)
+        except ClientaNoEncontradaError:
+            abort(404)
+        return clienta_id, fecha
+
+    def _volver_al_recordatorio(clienta_id: int, fecha: date, **datos: object):  # noqa: ANN202
+        """Desde la pantalla (con JavaScript) responde los datos; sin JavaScript vuelve a la lista."""
+        if request.accept_mimetypes.best == "application/json":
+            return jsonify(datos)
+        return redirect(url_for("recordatorios", fecha=fecha.isoformat(), _anchor=f"recordatorio-{clienta_id}"))
+
+    @app.post("/recordatorios/enviado")
+    def marcar_recordatorio():  # noqa: ANN202
+        """Al abrir el WhatsApp (o con «Ya se lo mandé»): queda anotado con la hora de su primer turno."""
+        clienta_id, fecha = _recordatorio_pedido()
+        momento = ahora()
+        try:
+            enviado = marcar_enviado(repositorio(), clienta_id=clienta_id, fecha=fecha,
+                                     hora=request.form.get("hora", ""), ahora=momento)
+        except ValueError:
+            abort(400)
+        return _volver_al_recordatorio(clienta_id, fecha, enviado=_cuando_se_mando(enviado, momento.date()))
+
+    @app.post("/recordatorios/pendiente")
+    def desmarcar_recordatorio():  # noqa: ANN202
+        clienta_id, fecha = _recordatorio_pedido()
+        desmarcar(repositorio(), clienta_id=clienta_id, fecha=fecha)
+        return _volver_al_recordatorio(clienta_id, fecha, enviado=None)
+
     # ================================================================ Nosotras (RF7)
     def repositorio() -> Repositorio:
         return Repositorio(conexion(), config.zona_horaria)
@@ -1306,7 +1413,8 @@ def crear_app(
                                falta_horario_local=cfg.horario_local is None)
 
     def mostrar_avanzados(*, escrito: dict | None = None, errores: dict | None = None,
-                          cerrado_escrito: dict | None = None, errores_cerrado: dict | None = None):  # noqa: ANN202
+                          cerrado_escrito: dict | None = None, errores_cerrado: dict | None = None,
+                          mensaje_escrito: str | None = None, error_mensaje: str | None = None):  # noqa: ANN202
         cfg = config_actual()
         filas, sin_cargar = filas_del_horario(cfg, escrito)
         hoy = ahora().date()
@@ -1321,7 +1429,16 @@ def crear_app(
         quienes = [{"valor": "local", "nombre": "Todas", "fondo": None}] + [
             {"valor": str(e.id), "nombre": e.nombre, "fondo": fondos[e.id]} for e in cfg.empleadas]
         pendientes = sin_mandar(repositorio())
+        manana = hoy + timedelta(days=1)
         return render_template("nosotras_avanzados.html", pestana_activa="nosotras", subpestana="avanzados",
+                               mensaje=cfg.mensaje_recordatorio if mensaje_escrito is None else mensaje_escrito,
+                               mensaje_original=MENSAJE_RECORDATORIO, error_mensaje=error_mensaje,
+                               max_mensaje=MAX_MENSAJE_RECORDATORIO,
+                               mensaje_cambiado=cfg.mensaje_recordatorio != MENSAJE_RECORDATORIO,
+                               ejemplo=dict(EJEMPLO_MENSAJE, dia=texto_del_dia(manana, hoy)),
+                               vista_mensaje=armar_mensaje(cfg.mensaje_recordatorio if mensaje_escrito is None
+                                                           else mensaje_escrito, fecha=manana, hoy=hoy,
+                                                           **EJEMPLO_MENSAJE),
                                horario=filas, horario_sin_cargar=sin_cargar, errores_horario=errores or {},
                                dias_cerrados=cerrados, hoy=hoy.isoformat(), quienes=quienes,
                                mail_para=mail_del_calendario(cfg), mails_sin_mandar=len(pendientes),
@@ -1364,6 +1481,32 @@ def crear_app(
         flash(texto + ojo, "exito")
         avisar_y_sincronizar(cfg)  # los LIBRE se acomodan al horario nuevo
         return redirect(url_for("nosotras_avanzados", _anchor="horario-local"))
+
+    # ---------------------------------------------------------------- mensaje de los recordatorios (RF21)
+    @app.post("/nosotras/mensaje-recordatorio")
+    def guardar_mensaje_recordatorio():  # noqa: ANN202
+        cfg = config_actual()
+        escrito = request.form.get("mensaje", "")
+        try:
+            texto = MENSAJE_RECORDATORIO if request.form.get("accion") == "original" else leer_mensaje(escrito)
+        except MensajeInvalidoError as exc:
+            return mostrar_avanzados(mensaje_escrito=escrito, error_mensaje=str(exc)), 422
+        volver = redirect(url_for("nosotras_avanzados", _anchor="mensaje-recordatorio"))
+        antes = cfg.mensaje_recordatorio
+        if texto == antes:
+            flash("El mensaje ya estaba así: no cambió nada.", "seccion-exito")
+            return volver
+        guardar_config(replace(cfg, mensaje_recordatorio=texto), ruta_config)
+        hoy = ahora().date()
+        ejemplo = armar_mensaje(texto, fecha=hoy + timedelta(days=1), hoy=hoy, **EJEMPLO_MENSAJE)
+        aviso = avisar_por_mail(
+            "Turnos: cambió el mensaje de los recordatorios",
+            f"Cambió el mensaje de los recordatorios por WhatsApp.\n\nAntes:\n{antes}\n\nAhora:\n{texto}\n\n"
+            f"Por ejemplo, a {EJEMPLO_MENSAJE['nombre']} le llega:\n{ejemplo}",
+        )
+        original = " Volvió a ser el de siempre." if texto == MENSAJE_RECORDATORIO else ""
+        flash("Listo: se guardó el mensaje de los recordatorios." + original + aviso, "seccion-exito")
+        return volver
 
     # ---------------------------------------------------------------- feriados y días sin trabajar
     def agregar_dias_sin_trabajar(quienes: list[Empleada | None], *, desde: date, hasta: date, motivo: str,
