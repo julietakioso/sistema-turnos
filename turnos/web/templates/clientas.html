@@ -13,6 +13,25 @@
 <p class="dar-turno">¿Le das un turno a {{ recien.nombre_completo }}? <a class="boton chico" href="{{ url_for('agenda', clienta_id=recien.id) }}">Darle un turno</a></p>
 {% endif %}
 
+{% if hoja_disponible %}
+<div class="hoja-google{% if hoja and not hoja.al_dia %} con-cambios{% endif %}" id="hoja-google">
+  <svg class="icono-hoja" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="2.5" width="14" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3 7.5h14M3 12.5h14M8.5 7.5v10" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+  <p class="hoja-texto">
+    {% if not hoja %}Pasá la lista a una <b>hoja de Google</b> para verla desde cualquier lado o bajarla como Excel.
+    {% elif hoja.al_dia %}<b>Hoja de Google al día</b> <span class="texto-suave">· actualizada {{ hoja_cuando }}</span>
+    {% else %}<b>Hoja de Google:</b> la lista cambió desde la última vez <span class="texto-suave">({{ hoja_cuando }})</span>{% endif %}
+  </p>
+  <div class="hoja-acciones">
+    {% if hoja %}<a href="{{ hoja.url }}" target="_blank" rel="noopener">Abrir</a>
+    <a href="{{ hoja.excel }}">Bajar como Excel</a>{% endif %}
+    <form method="post" action="{{ url_for('actualizar_hoja_de_clientas') }}" data-esperando="{{ 'Creando…' if not hoja else 'Actualizando…' }}">
+      <input type="hidden" name="csrf" value="{{ token_csrf }}">
+      <button type="submit" class="{{ 'boton chico' if hoja and not hoja.al_dia else 'boton-secundario chico' }}">{{ 'Crear la hoja' if not hoja else 'Actualizar' }}</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
 <form class="buscador" method="get" action="{{ url_for('lista_clientas') }}" role="search">
   <label for="q" class="visualmente-oculto">Buscar clienta</label>
   <input id="q" name="q" type="search" value="{{ busqueda }}" placeholder="Nombre, apellido o teléfono" autocomplete="off" autofocus>

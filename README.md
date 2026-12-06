@@ -142,7 +142,12 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - Desde Recordatorios, «Cargarlo» abre la ficha de la clienta sin teléfono y al guardar vuelve a la lista.
     - Pruebas: 37 nuevas (651 en total).
   - Los bloqueos de unas horas (por ejemplo, médico de 15 a 17) se cargan en el Calendar («NO DISPONIBLE - motivo - Juli») o desde Verificación (Es un bloqueo).
-- [ ] **Etapa 5 — Importación de clientas y Google Sheets:** la importación ya funciona (04/12/2026); falta la hoja de Google Sheets.
+- [x] **Etapa 5 — Importación de clientas y Google Sheets:** completa desde el 06/12/2026.
+  - [x] **Hoja de Google Sheets con la lista de clientas** (06/12/2026): en Clientas, **Crear la hoja** y después **Actualizar**. Ver [Hoja de Google](#hoja-de-google).
+    - `turnos/hoja.py`: crea la hoja «Clientas - Sistema de turnos» en el Drive de la cuenta del sistema y le pasa nombre, apellido y teléfono, ordenadas como en Clientas. El número de la clienta va en una columna oculta: cada una se actualiza en su fila aunque en la hoja se reordene, y lo anotado a mano en otras columnas o filas no se toca. Va en un solo sentido (sistema → hoja). Si la hoja se borró (o es de otra cuenta), crea otra.
+    - Permiso nuevo `drive.file` al iniciar sesión: el sistema solo ve los archivos que crea él, ningún otro de Drive.
+    - Clientas muestra si la hoja está al día o si la lista cambió desde la última vez, con **Abrir** y **Bajar como Excel**.
+    - Pruebas: 23 nuevas (674 en total), con un Google Sheets falso.
   - [x] **Importar clientas del Calendar** (04/12/2026), pensado para la migración: en Clientas, **Importar del Calendar**. Ver [Importar clientas del Calendar](#importar-clientas-del-calendar).
     - `turnos/importar.py`: lee los turnos desde hace un mes (desde el 06/12; se pueden elegir hasta 6 meses) y, si se tilda, también los ya agendados hasta donde llegan los `LIBRE`. Arma una fila por clienta que no está en la lista (los nombres repetidos se juntan sin distinguir mayúsculas ni tildes, y lo que va en minúscula después del nombre, como «manos», no se toma como apellido) con el teléfono del título más reciente que lo traiga. A las de la lista que no tienen teléfono se les puede completar.
     - Lista de contactos opcional, `.vcf` (la del celular o Google Contactos) o `.csv`: completa los teléfonos que faltan con el contacto que se llama igual; si coincide solo en parte («Carla Gómez clienta»), lo usa pero avisa. El archivo se lee en el momento y no se guarda.
@@ -151,7 +156,6 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - Pruebas: 9 nuevas; con las 2 de `LIBRE` hasta 2 meses y las 3 de la baja de empleadas, 554 en total.
 
 ### Pendiente de implementar
-- [ ] **Etapa 5 (resto):** hoja de Google Sheets con la lista de clientas, actualizada a demanda en un solo sentido (`Sistema → Google Sheets`).
 - [ ] **Etapa 6 (prueba):** mandar un recordatorio a un número real para confirmar que el link `wa.me` abre bien el chat con el mensaje (en la PC y en el celular).
 - [ ] **Etapa 7:** Paso seguro al local (primero unos días en `modo_solo_lectura: true`, luego fijar `fecha_implementacion`, migrar y habilitar escritura).
 
@@ -212,6 +216,22 @@ Después abrí http://127.0.0.1:5000 en el navegador y entrá con la contraseña
 - La base se crea sola en `datos/turnos.db`, junto a `config.json`. La carpeta `datos/` está en el `.gitignore` porque guarda datos reales de clientas (RNF1).
 - Para usar otro puerto: `python -m turnos.web --puerto 5050`.
 - El aviso de Flask "This is a development server" es esperable: la pantalla solo se usa en esta PC.
+
+---
+
+## Hoja de Google
+
+En **Clientas**, la barra de arriba pasa la lista a una hoja de Google Sheets, para verla desde cualquier lado o bajarla como Excel.
+
+- **Crear la hoja** (la primera vez): crea «Clientas - Sistema de turnos» en el Drive de la cuenta de Google del sistema, con nombre, apellido y teléfono de todas, en orden alfabético.
+- **Actualizar:** pasa lo que cambió (clientas nuevas, nombres o teléfonos corregidos). La barra avisa cuando la lista cambió desde la última vez. No se actualiza sola: se pide cuando hace falta.
+- **Abrir** la abre en Google Sheets; **Bajar como Excel** la descarga como `.xlsx` (con la misma cuenta de Google abierta en el navegador).
+- Va en un solo sentido: lo que se cambie en la hoja no vuelve al sistema, y al actualizar se pisa con lo del sistema. Se pueden agregar columnas a la derecha (por ejemplo, notas) y ordenar las filas: cada clienta se sigue actualizando en su fila, porque el número del sistema va en la columna D, oculta. No hay que borrar ni mover las columnas A a D.
+- Si la hoja se borra de Drive (vaciando la papelera) o se cambia de cuenta de Google, al actualizar se crea una nueva.
+
+Una sola vez, para que funcione:
+1. En [console.cloud.google.com](https://console.cloud.google.com), en el mismo proyecto: **APIs y servicios → Biblioteca → Google Sheets API → Habilitar** (si no lo hiciste al principio).
+2. Cerrar el sistema y volver a iniciar sesión: `py -m turnos.cli_google login`, aceptando todos los permisos. Aparece uno nuevo, el de los archivos de Drive que crea el sistema: no puede ver ningún otro.
 
 ---
 
@@ -403,4 +423,4 @@ python -m turnos.cli_google asignar-color EmpleadaUno 6e39f010   # color de cada
 - Para cambiar de cuenta (por ejemplo a la del local en la Etapa 7): `python -m turnos.cli_google logout` y de nuevo `login`.
 - `colores --todos` lista todos los colores y etiquetas del calendario.
 - Todos los comandos aceptan `--config ARCHIVO`. Sirve para tener, por ejemplo, `config.json` apuntando al calendario principal en solo lectura y `config-prueba.json` apuntando al calendario de prueba con escritura, para correr `prueba --config config-prueba.json`. Los `config*.json` están en el `.gitignore`, salvo `config.example.json`.
-- Si más adelante se agregan permisos (Google Sheets en la Etapa 5), el sistema pide iniciar sesión una vez más.
+- Cuando se agregan permisos (los mails de Avanzados, la hoja de clientas), lo que los necesita pide iniciar sesión una vez más; el Calendar sigue andando mientras tanto.

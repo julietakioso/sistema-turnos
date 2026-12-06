@@ -805,3 +805,12 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
   .enviado-texto { padding: 0; }
   .enviado-acciones { justify-content: flex-start; margin-left: -0.85rem; }
 }
+
+/* Clientas: la hoja de Google (RF20) */
+.hoja-google { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 1rem; padding: 8px 10px 8px 14px; background: var(--superficie); border: 1px solid var(--borde); border-radius: 12px; font-size: 0.92rem; }
+.hoja-google.con-cambios { background: var(--aviso-suave); border-color: #f0d9a8; }
+.icono-hoja { width: 20px; height: 20px; flex: none; color: var(--exito); }
+.hoja-texto { margin: 0; flex: 1 1 260px; min-width: 0; }
+.hoja-acciones { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; }
+.hoja-acciones a { font-weight: 600; }
+.hoja-acciones form { margin: 0; }

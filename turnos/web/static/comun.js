@@ -20,3 +20,24 @@
     boton.querySelector(".texto-sync").textContent = "Sincronizar";
   });
 })();
+
+// Botones que esperan a Google (por ejemplo «Actualizar» la hoja de clientas): mientras tanto dicen qué pasa
+// y no se pueden volver a tocar.
+(() => {
+  const formularios = document.querySelectorAll("form[data-esperando]");
+  formularios.forEach((form) => {
+    const boton = form.querySelector("button[type=submit]");
+    const texto = boton.textContent;
+    form.addEventListener("submit", () => {
+      setTimeout(() => {  // después de que sale el formulario (si no, el navegador no lo manda)
+        boton.disabled = true;
+        boton.textContent = form.dataset.esperando;
+      }, 0);
+    });
+    window.addEventListener("pageshow", (ev) => {  // al volver con «Atrás», que no quede esperando
+      if (!ev.persisted) return;
+      boton.disabled = false;
+      boton.textContent = texto;
+    });
+  });
+})();

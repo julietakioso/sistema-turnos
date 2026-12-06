@@ -131,8 +131,9 @@ def _describir_color(
 def _comando_login(rutas: RutasCredenciales, out: TextIO) -> int:
     if rutas.client_secret.exists():
         print("Se abre el navegador para iniciar sesión con Google.", file=out)
-        print("Elegí la cuenta del calendario y aceptá todos los permisos (también el de mandar mails: con ese "
-              "el sistema te avisa los cambios de Avanzados).", file=out)
+        print("Elegí la cuenta del calendario y aceptá todos los permisos: también el de mandar mails (con ese "
+              "el sistema te avisa los cambios de Avanzados) y el de los archivos de Drive que crea el sistema "
+              "(la hoja de clientas; no ve ningún otro).", file=out)
         print(
             "Si aparece el aviso de app no verificada, tocá 'Avanzado' (o 'Configuración avanzada') "
             "y después 'Ir a ... (no seguro)': es tu propia app.",

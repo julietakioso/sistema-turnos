@@ -95,6 +95,7 @@ from turnos.empleadas import (
     texto_hora,
     turnos_desde,
 )
+from turnos.hoja import ClienteHoja, actualizar_hoja, estado_de_la_hoja, por_que
 from turnos.horarios import (
     DatosHorarioInvalidosError,
     guardar_cambio_de_horario,
@@ -145,6 +146,7 @@ from turnos.recordatorios import (
     texto_del_dia,
 )
 from turnos.repositorio import Repositorio
+from turnos.sesion_google import ErrorGoogle
 from turnos.sincronizacion import MOTIVOS_TEXTO
 from turnos.telefonos import (
     PAISES_TELEFONO,
@@ -291,6 +293,16 @@ def _fecha_larga(fecha: date, hoy: date) -> str:
     return f"{cerca}, {texto[0].lower()}{texto[1:]}" if cerca else texto
 
 
+def _dia_y_hora(momento: datetime, hoy: date) -> str:
+    """«hoy a las 15:40», «ayer a las 9:05» o «el sáb 5/12 a las 18:30»."""
+    cerca = {hoy: "hoy", hoy - timedelta(days=1): "ayer"}.get(momento.date())
+    return f"{cerca or 'el ' + dia_corto(momento.date())} a las {texto_hora(momento.time())}"
+
+
+def _cuantas(n: int, singular: str, plural: str) -> str:
+    return f"{n} {singular if n == 1 else plural}"
+
+
 def _cuando(inicio: datetime, fin: datetime) -> str:
     return f"{_DIAS_SEMANA[inicio.weekday()]} {inicio.day}/{inicio.month} {texto_hora(inicio.time())}–{texto_hora(fin.time())}"
 
@@ -376,11 +388,13 @@ def crear_app(
     fabrica_cliente: Callable[[], ClienteCalendar] | None = None,
     espera_sincronizar: float = ESPERA_SINCRONIZAR_AHORA,
     fabrica_correo: Callable[[], Enviador] | None = None,
+    fabrica_hoja: Callable[[], ClienteHoja] | None = None,
 ) -> Flask:
     """Arma la pantalla. Con ``ruta_config`` se habilita Nosotras (alta, edición y baja de empleadas);
     ``leer_colores`` trae los colores del calendario de Google para elegir el de cada empleada.
     ``espera_sincronizar``: segundos que el botón «Sincronizar» espera la pasada antes de seguir.
-    ``fabrica_correo``: manda los mails con los cambios de Avanzados (Gmail)."""
+    ``fabrica_correo``: manda los mails con los cambios de Avanzados (Gmail).
+    ``fabrica_hoja``: pasa la lista de clientas a la hoja de Google Sheets (RF20)."""
     if not config.password_local.strip():
         raise ValueError("Falta 'password_local' en config.json: es la contraseña para entrar al sistema.")
     ruta = Path(ruta_base_datos)
@@ -493,7 +507,44 @@ def crear_app(
             busqueda=busqueda,
             resaltar=resaltar,
             recien=recien,
+            **datos_de_la_hoja(),
         )
+
+    # ---------------------------------------------------------------- hoja de Google Sheets (RF20)
+    def datos_de_la_hoja() -> dict[str, object]:
+        if fabrica_hoja is None:
+            return {"hoja_disponible": False}
+        hoja = estado_de_la_hoja(repositorio(), listar_clientas(conexion()))
+        return {"hoja_disponible": True, "hoja": hoja,
+                "hoja_cuando": _dia_y_hora(hoja.actualizada, ahora().date()) if hoja else None}
+
+    @app.post("/clientas/hoja")
+    def actualizar_hoja_de_clientas():  # noqa: ANN202
+        """Pasa la lista a la hoja de Google (la crea la primera vez). Va en un solo sentido: sistema → hoja."""
+        volver = redirect(url_for("lista_clientas"))
+        if fabrica_hoja is None:
+            flash("La hoja de Google no está disponible: abrí el sistema con «py -m turnos.web».", "error")
+            return volver
+        try:
+            r = actualizar_hoja(repositorio(), fabrica_hoja(), ahora())
+        except (ErrorGoogle, OSError) as exc:
+            flash(f"No se pudo actualizar la hoja de Google. {por_que(exc)}", "error")
+            return volver
+        clientas = _cuantas(r.total, "clienta", "clientas")
+        if r.habia_otra:
+            texto = (f"La hoja de antes ya no estaba (se borró o es de otra cuenta de Google): se creó una nueva "
+                     f"con {'la' if r.total == 1 else 'las'} {clientas}.")
+        elif r.creada:
+            texto = (f"Listo: se creó la hoja «Clientas - Sistema de turnos» en el Drive de la cuenta de Google del "
+                     f"sistema, con {'la' if r.total == 1 else 'las'} {clientas}.")
+        elif r.nuevas or r.cambiadas:
+            partes = [_cuantas(r.nuevas, "nueva", "nuevas")] if r.nuevas else []
+            partes += [f"{r.cambiadas} con cambios"] if r.cambiadas else []
+            texto = f"Listo: la hoja de Google quedó al día ({' y '.join(partes)})."
+        else:
+            texto = "La hoja de Google ya estaba al día."
+        flash(texto, "exito")
+        return volver
 
     def formulario(clienta_id: int | None):  # noqa: ANN202
         conn = conexion()
@@ -1209,11 +1260,6 @@ def crear_app(
         return redirect(url_for("lista_clientas"))
 
     # ================================================================ Recordatorios (RF21)
-    def _cuando_se_mando(enviado: datetime, hoy: date) -> str:
-        hora = texto_hora(enviado.time())
-        cerca = {hoy: "hoy", hoy - timedelta(days=1): "ayer"}.get(enviado.date())
-        return f"{cerca or 'el ' + dia_corto(enviado.date())} a las {hora}"
-
     def fila_de_recordatorio(r: Recordatorio, cfg: ConfigSistema, fondos: dict[int, str], hoy: date) -> dict:
         nombres = {e.id: e.nombre for e in cfg.empleadas}
         mensaje = mensaje_para(r, cfg.mensaje_recordatorio, hoy)
@@ -1221,7 +1267,7 @@ def crear_app(
             "clienta_id": r.clienta.id, "nombre": r.clienta.nombre_completo, "nombre_corto": r.nombre, "hora": r.hora,
             "clave_hora": r.clave_hora, "telefono": formatear_telefono_visual(r.clienta.telefono),
             "mensaje": mensaje, "link": link_para(r, mensaje), "avisado_para": r.avisado_para,
-            "enviado": _cuando_se_mando(r.enviado, hoy) if r.enviado else None,
+            "enviado": _dia_y_hora(r.enviado, hoy) if r.enviado else None,
             "turnos": [{
                 "desde": texto_hora(t.turno.inicio.time()), "hasta": texto_hora(t.turno.fin.time()),
                 "empleada": nombres.get(t.turno.empleada_id, ""), "servicio": t.turno.servicio or "",
@@ -1285,7 +1331,7 @@ def crear_app(
                                      hora=request.form.get("hora", ""), ahora=momento)
         except ValueError:
             abort(400)
-        return _volver_al_recordatorio(clienta_id, fecha, enviado=_cuando_se_mando(enviado, momento.date()))
+        return _volver_al_recordatorio(clienta_id, fecha, enviado=_dia_y_hora(enviado, momento.date()))
 
     @app.post("/recordatorios/pendiente")
     def desmarcar_recordatorio():  # noqa: ANN202
