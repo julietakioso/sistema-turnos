@@ -180,8 +180,9 @@ def sacar_dias_especiales(ruta_config: str | Path, repo: Repositorio, *, emplead
 # ==================================================================== desde una fecha
 def guardar_cambio_de_horario(ruta_config: str | Path, repo: Repositorio, *, empleada_id: int, desde: date | None,
                               horarios: dict[int, list[tuple[str, str]]], ahora: datetime,
-                              original: date | None = None) -> HorarioGuardado:
-    """Su horario de la semana desde una fecha. Si ya había uno desde ese día, se reemplaza.
+                              hasta: date | None = None, original: date | None = None) -> HorarioGuardado:
+    """Su horario de la semana desde una fecha, hasta otra (después vuelve el de antes) o hasta nuevo aviso.
+    Si ya había uno desde ese día, se reemplaza.
 
     ``original``: al cambiar la fecha de uno ya cargado, se saca el de esa fecha.
     """
@@ -191,8 +192,12 @@ def guardar_cambio_de_horario(ruta_config: str | Path, repo: Repositorio, *, emp
     errores: dict[str, str] = {}
     if desde is None:
         errores["desde"] = "Elegí desde qué día."
-    elif desde < hoy:
+    elif desde < hoy and desde != original:  # uno que ya empezó se puede cambiar (por ejemplo, alargarlo)
         errores["desde"] = "Ese día ya pasó."
+    elif hasta is not None and hasta < desde:
+        errores["cambio_hasta"] = "El último día no puede ser antes del primero."
+    elif hasta is not None and hasta < hoy:
+        errores["cambio_hasta"] = "Ese día ya pasó."
     semana = _leer_horarios(horarios, errores)
     if not semana and not any(k.startswith("dia_") for k in errores):
         errores["horarios"] = "Marcá al menos un día y cargá su horario."
@@ -201,7 +206,7 @@ def guardar_cambio_de_horario(ruta_config: str | Path, repo: Repositorio, *, emp
     assert desde is not None
     sacar = {desde} | ({original} if original is not None else set())
     cambios = tuple(c for c in e.cambios_de_horario if c.desde not in sacar)
-    nueva = replace(e, cambios_de_horario=(*cambios, CambioDeHorario(desde, semana)))
+    nueva = replace(e, cambios_de_horario=(*cambios, CambioDeHorario(desde, semana, hasta)))
     _guardar_empleadas(ruta_config, repo, config, {e.id: nueva}, hoy)
     fuera = turnos_que_quedan_fuera(repo, config, e, nueva, _medianoche(min(desde, original or desde), config),
                                     _medianoche(hoy, config) + HORIZONTE, ahora)

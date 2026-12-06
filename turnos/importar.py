@@ -1,6 +1,6 @@
 """Importar clientas desde los turnos del Calendar, para la migración (RF18, Etapa 5).
 
-Se leen los turnos de las últimas semanas (por defecto 3) y, si se pide, los que ya están agendados para
+Se leen los turnos desde hace un mes (se pueden pedir más meses) y, si se pide, los que ya están agendados para
 adelante. De cada título sale la clienta (nombre y apellido, sin la observación pegada) y, si lo trae, el
 teléfono. Si hay una lista de contactos (.vcf exportada del celular o .csv de Google Contactos), completa
 el teléfono de las que no lo tienen en el título; de la lista solo se usan las clientas que aparecen en
@@ -42,7 +42,8 @@ from turnos.titulos import (
     separar_observacion,
 )
 
-SEMANAS_ATRAS = 3
+MESES_ATRAS = 1  # al migrar: los turnos desde la misma fecha del mes pasado
+MAX_MESES_ATRAS = 6
 # Nombres tan parecidos que pueden ser la misma escrita distinto en el celular («Jorgelina Kioso» y «Jorgelina
 # Kiosso», «Pau Ríos» y «Paula Ríos»). «Ana Ruiz» y «Ana Ríos» no llegan.
 PARECIDO = 0.85
@@ -249,13 +250,13 @@ class _Grupo:
 
 
 def buscar_en_calendar(repo: Repositorio, cliente: ClienteCalendar, config: ConfigSistema, *, ahora: datetime,
-                       semanas_atras: int = SEMANAS_ATRAS, futuras: bool = True,
+                       meses_atras: int = MESES_ATRAS, futuras: bool = True,
                        contactos: list[Contacto] | None = None) -> Busqueda:
-    """Las clientas de los turnos de las últimas ``semanas_atras`` semanas (y, con ``futuras``, de los ya
+    """Las clientas de los turnos desde hace ``meses_atras`` meses (y, con ``futuras``, de los ya
     agendados hasta donde llegan los LIBRE). Solo lee el Calendar."""
     tz = config.zona_horaria
     hoy = ahora.astimezone(tz).date()
-    desde = datetime.combine(hoy - timedelta(weeks=semanas_atras), time(0), tzinfo=tz)
+    desde = datetime.combine(restar_meses(hoy, meses_atras), time(0), tzinfo=tz)
     hasta = datetime.combine(hoy + timedelta(weeks=config.semanas_libre_adelante, days=1), time(0), tzinfo=tz) \
         if futuras else ahora
     clientas = repo.clientas()
@@ -353,6 +354,15 @@ def _marcar_parecidas(candidatas: list[Candidata]) -> None:
                 duda.elegida = False
                 duda.nota = (f"Se parece a {queda.nombre} {queda.apellido}, también de esta lista: si son la misma, "
                              "dejá tildada una sola.")
+
+
+def restar_meses(fecha: date, meses: int) -> date:
+    """La misma fecha ``meses`` meses antes (el 31/3 menos un mes es el 28 o 29/2)."""
+    total = fecha.year * 12 + fecha.month - 1 - meses
+    anio, mes = divmod(total, 12)
+    mes += 1
+    siguiente = date(anio + (mes == 12), mes % 12 + 1, 1)
+    return date(anio, mes, min(fecha.day, (siguiente - timedelta(days=1)).day))
 
 
 def _como_se_escribe(g: _Grupo) -> str:

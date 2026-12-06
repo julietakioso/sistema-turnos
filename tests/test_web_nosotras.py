@@ -321,12 +321,34 @@ def test_horario_del_local_se_propone_y_se_guarda(navegador, ruta_config, tmp_pa
     assert cargar_config(ruta_config).horario_local[0].abre == time(9)
 
 
+class CorreoFalso:
+    """Gmail de mentira: guarda lo que se manda; ``falla`` simula que no sale."""
+
+    def __init__(self) -> None:
+        self.mandados: list[tuple[str, str, str]] = []
+        self.falla: Exception | None = None
+
+    def enviar(self, para: str, asunto: str, cuerpo: str) -> None:
+        if self.falla is not None:
+            raise self.falla
+        self.mandados.append((para, asunto, cuerpo))
+
+    def mi_mail(self) -> str:
+        return "juli@gmail.com"
+
+
 @pytest.fixture
-def navegador_google(tmp_path, ruta_config, lector, servicio_falso):
+def correo():
+    return CorreoFalso()
+
+
+@pytest.fixture
+def navegador_google(tmp_path, ruta_config, lector, servicio_falso, correo):
     from turnos.calendario_google import ClienteCalendar
     cliente_cal = ClienteCalendar(servicio_falso, "cal-prueba", TZ, solo_lectura=False)
     aplicacion = crear_app(cargar_config(ruta_config), tmp_path / "turnos.db", clave_secreta="pruebas",
-                           ruta_config=ruta_config, leer_colores=lector, fabrica_cliente=lambda: cliente_cal)
+                           ruta_config=ruta_config, leer_colores=lector, fabrica_cliente=lambda: cliente_cal,
+                           fabrica_correo=lambda: correo)
     aplicacion.config["TESTING"] = True
     cliente = aplicacion.test_client()
     cliente.get("/ingresar")
@@ -418,7 +440,7 @@ def test_nosotras_tiene_empleadas_y_avanzados(navegador):
     assert 'href="/nosotras/1/horario">Cambiar horario' in texto and "form-horario-local" not in texto
     texto = _texto(navegador.get("/nosotras/avanzados"))
     assert 'aria-current="page">Avanzados' in texto
-    for seccion in ("Feriados y días sin trabajar", "Horario del local", "LIBRE en el Calendar", "¿Quién no trabaja?"):
+    for seccion in ("Feriados y días sin trabajar", "Horario del local", "¿Quién no trabaja?"):
         assert seccion in texto
     assert all(f'name="quien" value="{v}"' in texto for v in ("local", "1", "2"))
 
@@ -471,7 +493,9 @@ def test_horario_nuevo_desde_una_fecha(navegador, ruta_config, tmp_path):
     lara = cargar_config(ruta_config).empleadas[0]
     assert [c.desde for c in lara.cambios_de_horario] == [desde] and lara.franjas_del_dia(_miercoles(2)) == ()
     texto = _texto(navegador.get("/nosotras"))
-    assert f"Listo: desde el {_dia_corto(desde)} Lara tiene el horario nuevo. Hasta entonces sigue el de ahora." in texto
+    assert (f"Listo: desde el {_dia_corto(desde)} Lara tiene el horario nuevo, hasta nuevo aviso. "
+            "Hasta entonces sigue el de ahora.") in texto
+    assert "hasta nuevo aviso</span>" in texto
     assert "Ojo: desde esa fecha hay un turno fuera de ese horario («Ana Ruiz - Lara»" in texto and "no se toca" in texto
     assert f"Desde el {_dia_corto(desde)}" in texto and "<dt>Jue</dt><dd>10:00–14:00</dd>" in texto
     texto = _texto(navegador.get(f"/nosotras/1/horario?desde={desde.isoformat()}"))
@@ -548,3 +572,101 @@ def test_dias_sin_trabajar_de_una_empleada_en_avanzados(navegador_google, ruta_c
     navegador.post("/nosotras/2/borrar", data={"csrf": _csrf(navegador)})
     assert [x.empleada_id for x in cargar_config(ruta_config).dias_cerrados] == [None]
     assert servicio_falso.eventos[evento["id"]]["status"] == "cancelled"
+
+
+def test_horario_por_un_tiempo_y_despues_vuelve_el_de_antes(navegador, ruta_config):
+    desde = _miercoles() - timedelta(days=2)  # un lunes
+    hasta = desde + timedelta(days=13)  # el domingo de la semana siguiente
+    datos = {"modo": "desde", "desde": desde.isoformat(), "dia_3": "1", "desde_3": ["10"], "hasta_3": ["14"],
+             "cambio_fin": "fecha", "cambio_hasta": "", "csrf": _csrf(navegador)}
+    respuesta = navegador.post("/nosotras/1/horario", data=datos)
+    texto = _texto(respuesta)
+    assert respuesta.status_code == 422 and "Elegí hasta qué día" in texto
+    assert 'name="cambio_fin" value="fecha" checked' in texto  # vuelve con lo elegido
+    respuesta = navegador.post("/nosotras/1/horario", data={**datos, "cambio_hasta": (desde - timedelta(days=1)).isoformat()})
+    assert respuesta.status_code == 422 and "El último día no puede ser antes del primero." in _texto(respuesta)
+
+    respuesta = navegador.post("/nosotras/1/horario", data={**datos, "cambio_hasta": hasta.isoformat()})
+    assert respuesta.status_code == 302
+    [cambio] = cargar_config(ruta_config).empleadas[0].cambios_de_horario
+    assert (cambio.desde, cambio.hasta) == (desde, hasta)
+    lara = cargar_config(ruta_config).empleadas[0]
+    assert lara.franjas_del_dia(desde + timedelta(days=3)) and not lara.franjas_del_dia(desde + timedelta(days=2))
+    assert lara.franjas_del_dia(hasta + timedelta(days=3))[0].inicio == time(15)  # el miércoles de después: el de antes
+    texto = _texto(navegador.get("/nosotras"))
+    assert (f"Listo: Lara tiene otro horario desde el {_dia_corto(desde)} hasta el {_dia_corto(hasta)}; "
+            "después vuelve el de antes.") in texto
+    assert f"Del {_dia_corto(desde)} al {_dia_corto(hasta)}</b>" in texto and "después vuelve el de antes</span>" in texto
+    texto = _texto(navegador.get(f"/nosotras/1/horario?desde={desde.isoformat()}"))
+    assert 'name="cambio_fin" value="fecha" checked' in texto and 'name="cambio_hasta" min=' in texto
+    assert f'value="{hasta.isoformat()}"' in texto
+
+
+def test_los_cambios_de_avanzados_van_por_mail_y_los_de_empleadas_no(navegador_google, correo, ruta_config):
+    from turnos.sesion_google import SesionRequeridaError
+    navegador = navegador_google
+    dia = _miercoles()
+    texto = _texto(navegador.get("/nosotras/avanzados"))
+    assert "Cada cambio que se hace acá llega por mail a" in texto
+    # Avanzados: un día sin trabajar de una empleada → mail.
+    navegador.post("/nosotras/cerrados", data={"quien": "2", "desde": dia.isoformat(), "motivo": "vacaciones",
+                                               "csrf": _csrf(navegador)})
+    [(para, asunto, cuerpo)] = correo.mandados
+    assert para == "juli@gmail.com" and asunto == f"Turnos: Nati no trabaja el {_dia_corto(dia)} (Vacaciones)"
+    assert f"Nati no trabaja el {_dia_corto(dia)}. En el Calendar aparece «NO DISPONIBLE - Vacaciones - Nati»." in cuerpo
+    assert "Te mandé un mail a juli@gmail.com con el cambio." in _texto(navegador.get("/nosotras/avanzados"))
+    # Empleadas: cambiar el horario, o que no trabaja un día desde su tarjeta → sin mail.
+    navegador.post("/nosotras/1/horario", data={"modo": "dia", "fecha": dia.isoformat(), "ese_dia": "trabaja",
+                                                "franja_desde": "15", "franja_hasta": "18", "csrf": _csrf(navegador)})
+    navegador.post("/nosotras/1/horario", data={"modo": "dia", "fecha": (dia + timedelta(days=7)).isoformat(),
+                                                "ese_dia": "no", "motivo": "médico", "csrf": _csrf(navegador)})
+    de_lara = next(d for d in cargar_config(ruta_config).dias_cerrados if d.empleada_id == 1)
+    navegador.post(f"/nosotras/cerrados/{de_lara.id}/quitar?volver=empleadas", data={"csrf": _csrf(navegador)})
+    assert len(correo.mandados) == 1
+    # Avanzados: sacarlo → mail.
+    de_nati = next(d for d in cargar_config(ruta_config).dias_cerrados if d.empleada_id == 2)
+    navegador.post(f"/nosotras/cerrados/{de_nati.id}/quitar", data={"csrf": _csrf(navegador)})
+    assert correo.mandados[-1][1] == f"Turnos: se sacó un día sin trabajar (Nati, el {_dia_corto(dia)})"
+    assert f"Nati vuelve a trabajar el {_dia_corto(dia)} (Vacaciones)." in correo.mandados[-1][2]
+    # El horario del local: la primera vez van todos los días; si se guarda igual, no hay mail; si cambia, lo que cambió.
+    _horario(navegador)
+    assert correo.mandados[-1][1] == "Turnos: se guardó el horario del local"
+    assert "- Lunes: de 9:00 a 19:30, último turno 18:30." in correo.mandados[-1][2]
+    _horario(navegador)
+    assert len(correo.mandados) == 3
+    _horario(navegador, d5=("9:00", "13:00", "12:00"))
+    assert correo.mandados[-1][1] == "Turnos: cambió el horario del local"
+    assert correo.mandados[-1][2].count("\n- ") == 1 and \
+        "- Sábado: antes de 9:00 a 19:30, último turno 18:30; ahora de 9:00 a 13:00, último turno 12:00." in correo.mandados[-1][2]
+    # Si no sale (por ejemplo, falta el permiso), se avisa y queda para reintentar.
+    correo.falla = SesionRequeridaError("El sistema necesita permisos nuevos de Google.")
+    navegador.post("/nosotras/cerrados", data={"quien": "local", "desde": (dia + timedelta(days=1)).isoformat(),
+                                               "motivo": "", "tipo": "feriado", "csrf": _csrf(navegador)})
+    texto = _texto(navegador.get("/nosotras/avanzados"))
+    assert "El mail con el cambio todavía no salió: Falta darle permiso al sistema para mandar mails" in texto
+    assert "Hay un mail con cambios que todavía no salió." in texto and len(correo.mandados) == 4
+
+
+def test_un_horario_por_un_tiempo_que_ya_empezo_se_puede_alargar(navegador, ruta_config):
+    from dataclasses import replace
+
+    from turnos.config import guardar_config
+    from turnos.modelos import CambioDeHorario, FranjaHoraria
+    hoy = datetime.now(TZ).date()
+    desde, hasta = hoy - timedelta(days=3), hoy + timedelta(days=7)
+    cfg = cargar_config(ruta_config)
+    lara = replace(cfg.empleadas[0], cambios_de_horario=(
+        CambioDeHorario(desde, {3: (FranjaHoraria(time(10), time(14)),)}, hasta),))
+    guardar_config(replace(cfg, empleadas=(lara, cfg.empleadas[1])), ruta_config)
+    texto = _texto(navegador.get("/nosotras"))
+    assert f"Hasta el {_dia_corto(hasta)}</b>" in texto and "el de arriba; después vuelve el de antes" in texto
+    assert "<dt>Jue</dt><dd>10:00–14:00</dd>" in texto  # el de ahora es el de ese tiempo
+    datos = {"modo": "desde", "desde": desde.isoformat(), "original_desde": desde.isoformat(), "dia_3": "1",
+             "desde_3": ["10"], "hasta_3": ["14"], "cambio_fin": "fecha", "csrf": _csrf(navegador)}
+    respuesta = navegador.post("/nosotras/1/horario", data={**datos, "cambio_hasta": (hoy - timedelta(days=1)).isoformat()})
+    assert respuesta.status_code == 422 and "Ese día ya pasó." in _texto(respuesta)
+    nuevo = hasta + timedelta(days=7)
+    respuesta = navegador.post("/nosotras/1/horario", data={**datos, "cambio_hasta": nuevo.isoformat()})
+    assert respuesta.status_code == 302
+    [cambio] = cargar_config(ruta_config).empleadas[0].cambios_de_horario
+    assert (cambio.desde, cambio.hasta) == (desde, nuevo)

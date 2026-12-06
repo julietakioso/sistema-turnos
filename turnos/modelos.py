@@ -87,10 +87,14 @@ def _normalizar_semana(nombre: str, horarios: Mapping[int, object]) -> dict[int,
 
 @dataclass(frozen=True)
 class CambioDeHorario:
-    """Su horario de la semana desde una fecha (por ejemplo, cuando termina o empieza la facultad)."""
+    """Su horario de la semana desde una fecha (por ejemplo, cuando termina o empieza la facultad).
+
+    Con ``hasta`` es por un tiempo: después vuelve el de antes. Sin ``hasta``, hasta nuevo aviso.
+    """
 
     desde: date
     horarios_por_dia: Mapping[int, tuple[FranjaHoraria, ...]]
+    hasta: date | None = None  # incluido; None: hasta nuevo aviso
 
 
 @dataclass(frozen=True)
@@ -165,7 +169,9 @@ class Empleada:
             semana = _normalizar_semana(self.nombre, c.horarios_por_dia)
             if not semana:
                 raise ValueError(f"El horario de '{self.nombre}' desde el {c.desde:%d/%m/%Y} no tiene ningún día.")
-            cambios[c.desde] = CambioDeHorario(c.desde, semana)
+            if c.hasta is not None and c.hasta < c.desde:
+                raise ValueError(f"El horario de '{self.nombre}' desde el {c.desde:%d/%m/%Y} termina antes de empezar.")
+            cambios[c.desde] = CambioDeHorario(c.desde, semana, c.hasta)
         object.__setattr__(self, "cambios_de_horario", tuple(cambios[d] for d in sorted(cambios)))
         especiales: dict[date, DiaEspecial] = {}
         for d in self.dias_especiales:
@@ -186,14 +192,20 @@ class Empleada:
                 nombres.setdefault(clave, limpio)
         object.__setattr__(self, "nombres_anteriores", tuple(nombres.values()))
 
-    def horario_semanal(self, fecha: date) -> Mapping[int, tuple[FranjaHoraria, ...]]:
-        """El horario de la semana que rige ese día: el habitual o el último cambio que ya empezó."""
-        vigente = self.horarios_por_dia
-        for cambio in self.cambios_de_horario:
+    def cambio_vigente(self, fecha: date) -> CambioDeHorario | None:
+        """El cambio de horario que rige ese día: de los que ya empezaron y no terminaron, el que empezó último."""
+        vigente = None
+        for cambio in self.cambios_de_horario:  # ordenados por desde
             if cambio.desde > fecha:
                 break
-            vigente = cambio.horarios_por_dia
+            if cambio.hasta is None or fecha <= cambio.hasta:
+                vigente = cambio
         return vigente
+
+    def horario_semanal(self, fecha: date) -> Mapping[int, tuple[FranjaHoraria, ...]]:
+        """El horario de la semana que rige ese día: el de un cambio que corre ese día, o el habitual."""
+        cambio = self.cambio_vigente(fecha)
+        return cambio.horarios_por_dia if cambio is not None else self.horarios_por_dia
 
     def dia_especial(self, fecha: date) -> DiaEspecial | None:
         return next((d for d in self.dias_especiales if d.fecha == fecha), None)
@@ -206,14 +218,21 @@ class Empleada:
         return tuple(self.horario_semanal(fecha).get(fecha.weekday(), ()))
 
     def al_dia(self, hoy: date) -> Empleada:
-        """Sin lo que ya pasó: el horario que rige hoy pasa a ser el habitual y se sacan los días especiales viejos.
+        """Sin lo que ya pasó; desde hoy en adelante el horario queda igual.
 
-        Desde hoy en adelante el horario queda igual.
+        El último cambio sin fecha de fin que ya empezó pasa a ser el habitual (los anteriores a él ya no corren
+        más); los que terminaron se sacan; los que vienen y los que corren por un tiempo quedan. También se sacan
+        los días especiales viejos.
         """
+        fijo = None
+        for cambio in self.cambios_de_horario:
+            if cambio.desde <= hoy and cambio.hasta is None:
+                fijo = cambio
         return replace(
             self,
-            horarios_por_dia=dict(self.horario_semanal(hoy)),
-            cambios_de_horario=tuple(c for c in self.cambios_de_horario if c.desde > hoy),
+            horarios_por_dia=dict(fijo.horarios_por_dia) if fijo else self.horarios_por_dia,
+            cambios_de_horario=tuple(c for c in self.cambios_de_horario
+                                     if (fijo is None or c.desde > fijo.desde) and (c.hasta is None or c.hasta >= hoy)),
             dias_especiales=tuple(d for d in self.dias_especiales if d.fecha >= hoy),
         )
 

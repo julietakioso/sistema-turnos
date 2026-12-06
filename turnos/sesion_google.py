@@ -34,6 +34,11 @@ SCOPES_CALENDAR: tuple[str, ...] = (
     "https://www.googleapis.com/auth/calendar.events",
     "https://www.googleapis.com/auth/calendar.readonly",
 )
+# Mandar mails (solo mandar: no lee ni borra nada del correo), para avisar los cambios de Avanzados.
+SCOPE_GMAIL_ENVIAR = "https://www.googleapis.com/auth/gmail.send"
+# Al iniciar sesión se piden todos. El Calendar sigue andando con un token de antes que no tiene el de Gmail:
+# solo los mails esperan a que se vuelva a iniciar sesión.
+SCOPES_INICIO: tuple[str, ...] = (*SCOPES_CALENDAR, SCOPE_GMAIL_ENVIAR)
 CLIENT_SECRET_POR_DEFECTO = "credenciales/client_secret.json"
 NOMBRE_TOKEN = "token.json"
 URL_REVOCAR_TOKEN = "https://oauth2.googleapis.com/revoke"
@@ -218,7 +223,7 @@ def _leer_client_secret(ruta: Path) -> dict[str, Any]:
 
 def iniciar_sesion(
     rutas: RutasCredenciales,
-    scopes: Sequence[str] = SCOPES_CALENDAR,
+    scopes: Sequence[str] = SCOPES_INICIO,
     abrir_navegador: bool = True,
 ) -> Credentials:
     """Abre el navegador para iniciar sesión con Google y guarda el token (RNF3).

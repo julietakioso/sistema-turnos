@@ -1,4 +1,4 @@
-"""LIBRE hasta dentro de 2 meses (Nosotras → «LIBRE en el Calendar», ``semanas_libre_adelante``).
+"""LIBRE hasta dentro de 2 meses (``semanas_de_libre`` en config.json: 9 si no está; menos, solo para pruebas).
 
 Con 9 semanas hay LIBRE de hoy hasta dentro de 2 meses y la sincronización lee el Calendar hasta ahí: un turno
 que se da desde el celular con 2 meses de anticipación también se controla. Al achicarlo no se borra nada; lo
@@ -33,7 +33,7 @@ def test_libres_hasta_dentro_de_dos_meses_y_al_achicar_no_se_borra_nada(tmp_path
     ruta = tmp_path / "config.json"
     ruta.write_text(json.dumps({
         "zona_horaria": "America/Argentina/Buenos_Aires", "fecha_implementacion": "2026-12-01",
-        "modo_solo_lectura": False, "calendario_id": "cal-prueba", "password_local": "x", "semanas_libre_adelante": 6,
+        "modo_solo_lectura": False, "calendario_id": "cal-prueba", "password_local": "x", "semanas_de_libre": 6,
         "empleadas": [{"id": 1, "nombre": "Lara", "color_id": LARA, "bloque_habitual_min": 60,
                        "horarios_por_dia": {"miercoles": {"inicio": "10:00", "fin": "12:00"}}}],
     }), encoding="utf-8")

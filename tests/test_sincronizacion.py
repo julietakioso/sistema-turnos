@@ -36,7 +36,7 @@ def crear_config(**cambios: Any) -> ConfigSistema:
         "hoja_sheets_id": "x",
         "credenciales_path": "credenciales/client_secret.json",
         "password_local": "x",
-        "semanas_libre_adelante": 1,
+        "semanas_de_libre": 1,
         "empleadas": [
             {"id": 1, "nombre": "Lara", "color_id": LARA, "bloque_habitual_min": 90,
              "horarios_por_dia": {"miercoles": {"inicio": "15:00", "fin": "19:30"}}},

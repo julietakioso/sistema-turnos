@@ -18,6 +18,7 @@ from turnos.importar import (
     buscar_en_calendar,
     guardar_importacion,
     leer_contactos,
+    restar_meses,
 )
 from turnos.modelos import EstadoTurno, Turno
 from turnos.repositorio import Repositorio
@@ -27,7 +28,7 @@ AHORA = datetime(2026, 12, 1, 15, 30, tzinfo=TZ)  # martes
 LARA = "4"
 CONFIG = cargar_config_desde_dict({
     "zona_horaria": "America/Argentina/Buenos_Aires", "fecha_implementacion": "2026-12-01",
-    "modo_solo_lectura": False, "calendario_id": "cal-prueba", "password_local": "x", "semanas_libre_adelante": 9,
+    "modo_solo_lectura": False, "calendario_id": "cal-prueba", "password_local": "x", "semanas_de_libre": 9,
     "empleadas": [{"id": 1, "nombre": "Lara", "color_id": LARA, "bloque_habitual_min": 60,
                    "horarios_por_dia": {"miercoles": {"inicio": "10:00", "fin": "19:00"}}}],
 })
@@ -131,7 +132,8 @@ def test_encuentra_a_las_clientas_de_las_ultimas_semanas_y_las_agendadas(e):
     ev("Sofi Benítez - Lara", date(2026, 11, 16))
     ev("Sofi Benítez - Lara", date(2026, 11, 17))
     ev("Sofía Benítez 1155443322 - Lara", date(2026, 11, 18))  # la que tiene teléfono queda tildada
-    ev("Vieja Clienta - Lara", date(2026, 10, 1))  # hace más de 3 semanas
+    ev("Vieja Clienta - Lara", date(2026, 10, 30))  # antes del mes
+    ev("Ema Paz - Lara", date(2026, 11, 1))  # justo hace un mes: entra
     ev("LIBRE", date(2026, 12, 2), "11:00")
     ev("NO DISPONIBLE - Lara", date(2026, 11, 30))
     e["servicio"].agregar_evento(summary="Cumple Sofi", start={"date": "2026-11-30"}, end={"date": "2026-12-01"})
@@ -145,8 +147,8 @@ def test_encuentra_a_las_clientas_de_las_ultimas_semanas_y_las_agendadas(e):
     filas = {(c.nombre, c.apellido): c for c in b.candidatas}
     assert set(filas) == {("Jorgelina", "Lopez"), ("Ana", "Ruiz"), ("Cami", "Díaz"), ("Fer", "Gil"), ("Gise", "Ortiz"),
                           ("Dana", "Paz"), ("Mica", ""), ("María", "José Pérez"), ("Bea", "Sossa"), ("Pau", "Ríos"),
-                          ("Paula", "Ríos"), ("Ana", "Ríos"), ("Sofi", "Benítez"), ("Sofía", "Benítez")}
-    assert b.ya_estaban == 1 and b.desde == date(2026, 11, 10) and b.contactos == 3
+                          ("Paula", "Ríos"), ("Ana", "Ríos"), ("Sofi", "Benítez"), ("Sofía", "Benítez"), ("Ema", "Paz")}
+    assert b.ya_estaban == 1 and b.desde == date(2026, 11, 1) and b.contactos == 3
 
     jorge = filas[("Jorgelina", "Lopez")]
     assert (jorge.turnos, jorge.ultimo, jorge.proximo, jorge.elegida, jorge.telefono) == (2, date(2026, 11, 25), None, True, "")
@@ -177,7 +179,7 @@ def test_encuentra_a_las_clientas_de_las_ultimas_semanas_y_las_agendadas(e):
     assert e["servicio"].llamadas_de("delete") == []
 
 
-def test_solo_las_ultimas_semanas_sin_las_agendadas(e):
+def test_solo_el_ultimo_mes_sin_las_agendadas(e):
     e["evento"]("Dana Paz - Lara", date(2026, 12, 2))
     e["evento"]("Cami Díaz - Lara", date(2026, 11, 28))
     b = _buscar(e, futuras=False)
@@ -211,3 +213,14 @@ def test_si_hay_algo_para_corregir_no_agrega_ninguna(e):
     assert set(error.value.errores) == {1, 3, 4}
     assert "característica" in error.value.errores[1] and "repetido" in error.value.errores[3]
     assert listar_clientas(e["conexion"]) == []
+
+
+@pytest.mark.parametrize("fecha, meses, esperada", [
+    (date(2026, 12, 1), 1, date(2026, 11, 1)),
+    (date(2026, 1, 15), 1, date(2025, 12, 15)),
+    (date(2027, 3, 31), 1, date(2027, 2, 28)),
+    (date(2028, 3, 31), 1, date(2028, 2, 29)),
+    (date(2026, 12, 6), 6, date(2026, 6, 6)),
+])
+def test_un_mes_atras(fecha, meses, esperada):
+    assert restar_meses(fecha, meses) == esperada

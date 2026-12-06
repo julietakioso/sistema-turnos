@@ -97,6 +97,20 @@ CREATE TABLE IF NOT EXISTS verificacion_turnos (
     PRIMARY KEY (verificacion_id, turno_id)
 );
 
+-- Mails del sistema (los cambios de Nosotras → Avanzados): se mandan enseguida y, si no se puede, la
+-- sincronización los reintenta.
+CREATE TABLE IF NOT EXISTS correos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    creado TEXT NOT NULL,
+    asunto TEXT NOT NULL,
+    cuerpo TEXT NOT NULL,
+    enviado TEXT,                  -- NULL: todavía no salió
+    para TEXT,
+    intentos INTEGER NOT NULL DEFAULT 0,
+    proximo_intento TEXT,
+    ultimo_error TEXT
+);
+
 -- Datos sueltos de la sincronización: última vez que anduvo, último error, etc.
 CREATE TABLE IF NOT EXISTS estado_sync (
     clave TEXT PRIMARY KEY,

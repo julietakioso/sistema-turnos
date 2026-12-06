@@ -12,6 +12,7 @@ from pathlib import Path
 from turnos.base_datos import RUTA_POR_DEFECTO
 from turnos.calendario_google import ClienteCalendar, crear_servicio
 from turnos.config import ConfigError, cargar_config
+from turnos.correo import fabrica_desde_config as fabrica_de_correo
 from turnos.empleadas import OpcionColor, colores_de_google
 from turnos.proceso_sync import ProcesoSync, fabrica_desde_config
 from turnos.sesion_google import cargar_credenciales, rutas_credenciales
@@ -68,8 +69,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         config = cargar_config(ruta_config)
         ruta_base = Path(args.base_datos) if args.base_datos else ruta_config.resolve().parent / RUTA_POR_DEFECTO
         base = ruta_config.resolve().parent
+        correo = fabrica_de_correo(config, base, ruta_config)  # los cambios de Avanzados van por mail
         app = crear_app(config, ruta_base, ruta_config=ruta_config, leer_colores=lector_de_colores(ruta_config),
-                        fabrica_cliente=fabrica_desde_config(config, base, ruta_config))
+                        fabrica_cliente=fabrica_desde_config(config, base, ruta_config), fabrica_correo=correo)
     except (ConfigError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
@@ -88,7 +90,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         # La sincronización corre en segundo plano mientras la pantalla está abierta (RNF4).
         proceso = ProcesoSync(ruta_base, config, fabrica_desde_config(config, ruta_config.resolve().parent, ruta_config),
                               avisar=lambda texto: print(f"Sincronización: {texto}", file=sys.stderr),
-                              ruta_config=ruta_config)
+                              ruta_config=ruta_config, fabrica_correo=correo)
         hilo = threading.Thread(target=proceso.correr, name="sincronizacion", daemon=True)
         hilo.start()
         print(f"Sincronizando con Google Calendar cada {config.intervalo_sync_segundos} s.")

@@ -36,7 +36,7 @@ def test_borrar_a_una_empleada_no_borra_ninguno_de_sus_turnos(tmp_path, servicio
     ruta = tmp_path / "config.json"
     ruta.write_text(json.dumps({
         "zona_horaria": "America/Argentina/Buenos_Aires", "fecha_implementacion": "2026-12-01",
-        "modo_solo_lectura": False, "calendario_id": "cal-prueba", "password_local": "x", "semanas_libre_adelante": 1,
+        "modo_solo_lectura": False, "calendario_id": "cal-prueba", "password_local": "x", "semanas_de_libre": 1,
         "empleadas": [
             {"id": 1, "nombre": "Lara", "color_id": LARA, "bloque_habitual_min": 60, "horarios_por_dia": MIERCOLES},
             {"id": 2, "nombre": "Nati", "color_id": NATI, "bloque_habitual_min": 60, "horarios_por_dia": MIERCOLES},
@@ -119,7 +119,7 @@ def test_si_desde_el_celular_cambian_un_turno_de_la_borrada_tampoco_se_borra(tmp
     ruta = tmp_path / "config.json"
     ruta.write_text(json.dumps({
         "zona_horaria": "America/Argentina/Buenos_Aires", "fecha_implementacion": "2026-12-01",
-        "modo_solo_lectura": False, "calendario_id": "cal-prueba", "password_local": "x", "semanas_libre_adelante": 1,
+        "modo_solo_lectura": False, "calendario_id": "cal-prueba", "password_local": "x", "semanas_de_libre": 1,
         "empleadas": [
             {"id": 1, "nombre": "Lara", "color_id": LARA, "bloque_habitual_min": 60, "horarios_por_dia": MIERCOLES},
             {"id": 3, "nombre": "Sofi", "color_id": SOFI, "bloque_habitual_min": 60, "horarios_por_dia": MIERCOLES},
@@ -147,7 +147,7 @@ def test_un_libre_de_la_borrada_que_ocupan_desde_el_celular_queda_como_turno(tmp
     ruta = tmp_path / "config.json"
     ruta.write_text(json.dumps({
         "zona_horaria": "America/Argentina/Buenos_Aires", "fecha_implementacion": "2026-12-01",
-        "modo_solo_lectura": False, "calendario_id": "cal-prueba", "password_local": "x", "semanas_libre_adelante": 1,
+        "modo_solo_lectura": False, "calendario_id": "cal-prueba", "password_local": "x", "semanas_de_libre": 1,
         "empleadas": [
             {"id": 1, "nombre": "Lara", "color_id": LARA, "bloque_habitual_min": 60, "horarios_por_dia": MIERCOLES},
             {"id": 3, "nombre": "Sofi", "color_id": SOFI, "bloque_habitual_min": 60, "horarios_por_dia": MIERCOLES},

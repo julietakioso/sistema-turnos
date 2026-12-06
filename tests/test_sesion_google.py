@@ -13,7 +13,9 @@ from oauthlib.oauth2.rfc6749.errors import AccessDeniedError
 from turnos import sesion_google
 from turnos.config import cargar_config_desde_dict
 from turnos.sesion_google import (
+    SCOPE_GMAIL_ENVIAR,
     SCOPES_CALENDAR,
+    SCOPES_INICIO,
     CredencialesFaltantesError,
     RutasCredenciales,
     SesionRequeridaError,
@@ -189,7 +191,7 @@ def test_token_vencido_sin_renovacion_pide_iniciar_sesion(rutas) -> None:
 class _FlujoFalso:
     """Reemplaza al flujo de Google: devuelve credenciales sin abrir el navegador."""
 
-    otorgados: tuple[str, ...] = SCOPES_CALENDAR
+    otorgados: tuple[str, ...] = SCOPES_INICIO
     refresh_token: str | None = "renovacion-nueva"
     error: Exception | None = None
     ultimo_pedido: dict = {}
@@ -249,9 +251,18 @@ def test_iniciar_sesion_guarda_el_token_y_deja_elegir_cuenta(rutas, flujo_falso)
     assert os.environ["OAUTHLIB_RELAX_TOKEN_SCOPE"] == "1"
     guardado = json.loads(rutas.token.read_text(encoding="utf-8"))
     assert guardado["refresh_token"] == "renovacion-nueva"
-    assert guardado["scopes"] == sorted(SCOPES_CALENDAR)
+    assert guardado["scopes"] == sorted(SCOPES_INICIO)  # el Calendar y mandar mails
+    assert SCOPE_GMAIL_ENVIAR in guardado["scopes"]
     # El token recién guardado se puede volver a cargar sin abrir el navegador.
     assert cargar_credenciales(rutas.token).token == "acceso-nuevo"
+    assert cargar_credenciales(rutas.token, scopes=(SCOPE_GMAIL_ENVIAR,)).token == "acceso-nuevo"
+
+
+def test_un_token_de_antes_sin_gmail_sirve_para_el_calendar_pero_no_para_mandar_mails(rutas) -> None:
+    _escribir_token(rutas.token, scopes=list(SCOPES_CALENDAR))
+    assert cargar_credenciales(rutas.token).token
+    with pytest.raises(SesionRequeridaError, match="permisos nuevos"):
+        cargar_credenciales(rutas.token, scopes=(SCOPE_GMAIL_ENVIAR,))
 
 
 def test_iniciar_sesion_con_permisos_sin_marcar_no_guarda_nada(rutas, flujo_falso) -> None:

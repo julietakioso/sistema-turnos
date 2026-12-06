@@ -36,7 +36,7 @@
           {% for c in item.cambios %}
           <li class="cambio cambio-{{ c.tipo }}">
             <div class="cambio-texto">
-              <b>{{ c.titulo }}</b>{% if c.texto %} · <span class="horas">{{ c.texto }}</span>{% endif %}{% if c.motivo %} · {{ c.motivo }}{% endif %}
+              <b>{{ c.titulo }}</b>{% if c.texto %} · <span class="horas">{{ c.texto }}</span>{% endif %}{% if c.motivo %} · {{ c.motivo }}{% endif %}{% if c.nota %} · <span class="nota-cambio">{{ c.nota }}</span>{% endif %}
               {% if c.semana %}
               <dl class="horario chico">
                 {% for dia, franjas in c.semana %}<div><dt>{{ dia }}</dt><dd>{{ franjas }}</dd></div>{% endfor %}

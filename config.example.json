@@ -6,7 +6,6 @@
   "hoja_sheets_id": "EJEMPLO_ID_HOJA_GOOGLE_SHEETS",
   "credenciales_path": "credenciales/client_secret.json",
   "password_local": "cambiar-en-produccion",
-  "semanas_libre_adelante": 6,
   "intervalo_sync_segundos": 15,
   "ultimo_turno": "18:30",
   "empleadas": [

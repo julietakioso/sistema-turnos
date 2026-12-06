@@ -2,7 +2,11 @@
 {% block titulo %}Avanzados · Nosotras · Sistema de turnos{% endblock %}
 {% block contenido %}
 {% include "_nosotras_pestanas.html" %}
-<p class="texto-suave intro">Lo que vale para todo el local: los días que no se trabaja, el horario del local y hasta cuándo hay LIBRE en el Calendar.</p>
+<p class="texto-suave intro">Lo que vale para todo el local: los días que no se trabaja y el horario del local. Los LIBRE de cada una están en el Calendar desde hoy hasta dentro de 2 meses.</p>
+<p class="aviso-mail">Cada cambio que se hace acá llega por mail a <strong>{{ mail_para or 'la cuenta de Google del sistema' }}</strong>. Lo que se cambia en Empleadas, no.</p>
+{% if mails_sin_mandar %}
+<div class="mensaje aviso" role="status">{{ 'Hay un mail' if mails_sin_mandar == 1 else 'Hay ' ~ mails_sin_mandar ~ ' mails' }} con cambios que todavía no {{ 'salió' if mails_sin_mandar == 1 else 'salieron' }}.{% if error_mail %} {{ error_mail }}{% endif %}</div>
+{% endif %}
 
 <section class="tarjeta dias-cerrados" id="dias-cerrados">
   <h2>Feriados y días sin trabajar</h2>
@@ -75,19 +79,6 @@
       </tbody>
     </table>
     <button type="submit" class="boton">Guardar horario</button>
-  </form>
-</section>
-
-<section class="tarjeta libres-adelante" id="libres-adelante">
-  <h2>LIBRE en el Calendar</h2>
-  <p class="texto-suave">Hasta cuándo el sistema deja los LIBRE de cada una en el Calendar, para agendar desde el celular. Desde el sistema se puede agendar cualquier día, sin límite.</p>
-  <form method="post" action="{{ url_for('guardar_libres_adelante') }}" class="fila-adelante">
-    <input type="hidden" name="csrf" value="{{ token_csrf }}">
-    <label for="semanas-adelante">Desde hoy hasta dentro de</label>
-    <select id="semanas-adelante" name="semanas">
-      {% for n, texto in opciones_adelante %}<option value="{{ n }}"{% if n == semanas_adelante %} selected{% endif %}>{{ texto }}</option>{% endfor %}
-    </select>
-    <button type="submit" class="boton">Guardar</button>
   </form>
 </section>
 {% endblock %}

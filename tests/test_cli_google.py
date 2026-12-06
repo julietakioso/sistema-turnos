@@ -25,7 +25,7 @@ def _escribir_config(tmp_path: Path, **cambios) -> Path:
         "modo_solo_lectura": False,
         "calendario_id": "cal-prueba",
         "credenciales_path": "credenciales/client_secret.json",
-        "semanas_libre_adelante": 6,
+        "semanas_de_libre": 6,
         "empleadas": [
             {"id": 1, "nombre": "Elena", "color_id": "1", "bloque_habitual_min": 90, "horarios_por_dia": horario},
             {"id": 2, "nombre": "Paula", "color_id": "3", "bloque_habitual_min": 60, "horarios_por_dia": horario},

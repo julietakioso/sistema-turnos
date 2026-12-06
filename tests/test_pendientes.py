@@ -44,7 +44,7 @@ def _config(con_sofi: bool = False):
     return cargar_config_desde_dict({
         "zona_horaria": "America/Argentina/Buenos_Aires", "fecha_implementacion": "2026-12-01",
         "modo_solo_lectura": False, "calendario_id": "cal-prueba", "password_local": "x",
-        "semanas_libre_adelante": 1, "empleadas": empleadas,
+        "semanas_de_libre": 1, "empleadas": empleadas,
     })
 
 

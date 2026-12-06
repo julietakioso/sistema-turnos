@@ -131,7 +131,8 @@ def _describir_color(
 def _comando_login(rutas: RutasCredenciales, out: TextIO) -> int:
     if rutas.client_secret.exists():
         print("Se abre el navegador para iniciar sesión con Google.", file=out)
-        print("Elegí la cuenta del calendario y aceptá todos los permisos.", file=out)
+        print("Elegí la cuenta del calendario y aceptá todos los permisos (también el de mandar mails: con ese "
+              "el sistema te avisa los cambios de Avanzados).", file=out)
         print(
             "Si aparece el aviso de app no verificada, tocá 'Avanzado' (o 'Configuración avanzada') "
             "y después 'Ir a ... (no seguro)': es tu propia app.",
@@ -564,6 +565,8 @@ def _comando_migrar_libres(
               file=out)
         for aviso in pasada.avisos:  # por ejemplo, series sin el color de ninguna empleada que quedaron
             print(f"AVISO: {aviso}", file=out)
+        print("Siguiente paso: en el sistema, Clientas → Importar del Calendar, para agregar las clientas de los "
+              "turnos del último mes y de los ya agendados.", file=out)
         return 0
     except MigracionDetenida as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

@@ -18,7 +18,7 @@ def _config_valida() -> dict:
         "hoja_sheets_id": "sheet-prueba",
         "credenciales_path": "credenciales/client_secret.json",
         "password_local": "secreto",
-        "semanas_libre_adelante": 6,
+        "semanas_de_libre": 6,
         "empleadas": [
             {
                 "id": 1,
@@ -103,8 +103,8 @@ def test_rechaza_bloque_no_multiplo_de_15() -> None:
 
 def test_errores_formato_config_lanzan_config_error(tmp_path: Path) -> None:
     data = _config_valida()
-    data["semanas_libre_adelante"] = "seis"
-    with pytest.raises(ConfigError, match="semanas_libre_adelante"):
+    data["semanas_de_libre"] = "seis"
+    with pytest.raises(ConfigError, match="semanas_de_libre"):
         cargar_config_desde_dict(data)
 
     data2 = _config_valida()
@@ -194,3 +194,23 @@ def test_horario_cortado_multiples_franjas_roundtrip_y_rechaza_superpuestas(tmp_
     ]
     with pytest.raises(ConfigError, match="Franjas superpuestas"):
         cargar_config_desde_dict(data_bad)
+
+
+def test_los_libre_van_hasta_dentro_de_dos_meses_salvo_en_pruebas(tmp_path):
+    import json
+    from dataclasses import replace
+
+    ruta = tmp_path / "config.json"
+    datos = _config_valida()
+    del datos["semanas_de_libre"]
+    datos["semanas_libre_adelante"] = 6  # la clave de antes: ya no cuenta
+    ruta.write_text(json.dumps(datos), encoding="utf-8")
+    assert cargar_config(ruta).semanas_libre_adelante == 9
+    datos["semanas_de_libre"] = 2  # para pruebas, menos LIBRE
+    ruta.write_text(json.dumps(datos), encoding="utf-8")
+    cfg = cargar_config(ruta)
+    assert cfg.semanas_libre_adelante == 2
+    guardar_config(replace(cfg, semanas_libre_adelante=9), ruta)  # de nuevo lo de siempre: la clave se va
+    guardado = json.loads(ruta.read_text(encoding="utf-8"))
+    assert "semanas_de_libre" not in guardado and "semanas_libre_adelante" not in guardado
+    assert cargar_config(ruta).semanas_libre_adelante == 9

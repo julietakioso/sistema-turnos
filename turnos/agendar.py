@@ -117,14 +117,14 @@ def dia_corto(fecha: date) -> str:
     return f"{DIAS[fecha.weekday()][:3].lower()} {fecha.day}/{fecha.month}"
 
 
-def _horario_rige_desde(empleada: Empleada, fecha: date) -> date | None:
-    """Si ese día rige un horario nuevo (cargado «desde una fecha»), desde cuándo."""
-    desde = None
-    for cambio in empleada.cambios_de_horario:
-        if cambio.desde > fecha:
-            break
-        desde = cambio.desde
-    return desde
+def _su_horario_desde(empleada: Empleada, fecha: date) -> str:
+    """« (su horario desde el lun 14/12)» o « (su horario del lun 21/12 al dom 10/1)» si ese día rige un cambio."""
+    cambio = empleada.cambio_vigente(fecha)
+    if cambio is None:
+        return ""
+    if cambio.hasta is not None:
+        return f" (su horario del {dia_corto(cambio.desde)} al {dia_corto(cambio.hasta)})"
+    return f" (su horario desde el {dia_corto(cambio.desde)})"
 
 
 def aviso_de_su_horario(empleada: Empleada, inicio: datetime, fin: datetime, tz, *,  # noqa: ANN001
@@ -141,8 +141,7 @@ def aviso_de_su_horario(empleada: Empleada, inicio: datetime, fin: datetime, tz,
     dia = llega.date()
     franjas = empleada.franjas_para_fecha(dia, tz)
     especial = empleada.dia_especial(dia)
-    desde = None if especial else _horario_rige_desde(empleada, dia)
-    nuevo = f" (su horario desde el {dia_corto(desde)})" if desde else ""
+    nuevo = "" if especial else _su_horario_desde(empleada, dia)
     if not franjas:
         return f"{empleada.nombre} no trabaja los {_DIAS_MIN[dia.weekday()]}{nuevo}."
     if especial is not None:

@@ -33,7 +33,7 @@ def h(hhmm: str, dia: date = MIE) -> datetime:
 def _config(**cambios: Any):
     datos: dict[str, Any] = {
         "zona_horaria": "America/Argentina/Buenos_Aires", "fecha_implementacion": "2026-12-01",
-        "modo_solo_lectura": False, "calendario_id": "cal-prueba", "password_local": "x", "semanas_libre_adelante": 1,
+        "modo_solo_lectura": False, "calendario_id": "cal-prueba", "password_local": "x", "semanas_de_libre": 1,
         "empleadas": [
             {"id": 1, "nombre": "Lara", "color_id": LARA, "bloque_habitual_min": 90,
              "horarios_por_dia": {"miercoles": {"inicio": "15:00", "fin": "19:30"}}},
