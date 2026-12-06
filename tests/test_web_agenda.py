@@ -585,7 +585,8 @@ def test_importar_clientas_del_calendar(entorno):
     navegador = entorno["navegador"]
     assert 'href="/clientas/importar"' in _texto(navegador.get("/clientas"))
     texto = _texto(navegador.get("/clientas/importar"))
-    assert "Importar clientas del Calendar" in texto and "Buscar clientas" in texto and 'value="3"' in texto
+    assert "Importar clientas del Calendar" in texto and "Buscar clientas" in texto
+    assert '<option value="1" selected>1 mes</option>' in texto and '<option value="6">6 meses</option>' in texto
     hace_una_semana = datetime.now(TZ).date() - timedelta(days=7)
     inicio = datetime.combine(hace_una_semana, datetime.min.time(), tzinfo=TZ).replace(hour=12)
     for titulo, desde in (("Bea Sosa - Lara", inicio), ("Cami Díaz - Lara", inicio + timedelta(days=9))):
@@ -593,7 +594,7 @@ def test_importar_clientas_del_calendar(entorno):
                                            end={"dateTime": (desde + timedelta(hours=1)).isoformat()})
     vcf = b"BEGIN:VCARD\nVERSION:3.0\nFN:Bea Sosa\nTEL:11 5566 7788\nEND:VCARD\n"
     respuesta = navegador.post("/clientas/importar", data={
-        "semanas": "3", "futuras": "1", "contactos": (io.BytesIO(vcf), "contactos.vcf"), "csrf": _csrf(navegador)},
+        "meses": "1", "futuras": "1", "contactos": (io.BytesIO(vcf), "contactos.vcf"), "csrf": _csrf(navegador)},
         content_type="multipart/form-data")
     texto = _texto(respuesta)
     assert respuesta.status_code == 200 and "2 clientas que no están en la lista" in texto
@@ -617,18 +618,24 @@ def test_importar_clientas_del_calendar(entorno):
 def test_un_archivo_de_contactos_que_no_sirve_se_explica(entorno):
     import io
     respuesta = entorno["navegador"].post("/clientas/importar", data={
-        "semanas": "3", "contactos": (io.BytesIO(b"PK"), "lista.xlsx"), "csrf": _csrf(entorno["navegador"])},
+        "meses": "1", "contactos": (io.BytesIO(b"PK"), "lista.xlsx"), "csrf": _csrf(entorno["navegador"])},
         content_type="multipart/form-data")
     assert respuesta.status_code == 422 and "guardala como CSV" in _texto(respuesta)
 
 
-def test_libres_hasta_dentro_de_dos_meses(entorno):
+def test_los_libre_van_siempre_hasta_dentro_de_dos_meses(entorno):
+    # Ya no se elige en la pantalla: son 9 semanas. La clave de antes en config.json (6) se ignora y se saca.
+    datos = json.loads(entorno["ruta"].read_text(encoding="utf-8"))
+    datos.pop("semanas_de_libre", None)
+    datos["semanas_libre_adelante"] = 6
+    entorno["ruta"].write_text(json.dumps(datos), encoding="utf-8")
+    assert cargar_config(entorno["ruta"]).semanas_libre_adelante == 9
     navegador = entorno["navegador"]
     texto = _texto(navegador.get("/nosotras/avanzados"))
-    assert "LIBRE en el Calendar" in texto and '<option value="9">9 semanas (2 meses)</option>' in texto
-    respuesta = navegador.post("/nosotras/libres-adelante", data={"semanas": "9", "csrf": _csrf(navegador)})
-    assert respuesta.status_code == 302 and cargar_config(entorno["ruta"]).semanas_libre_adelante == 9
-    texto = _texto(navegador.get("/nosotras/avanzados"))
-    assert '<option value="9" selected>9 semanas (2 meses)</option>' in texto and "hasta dentro de 9 semanas" in texto
-    navegador.post("/nosotras/libres-adelante", data={"semanas": "40", "csrf": _csrf(navegador)})
-    assert cargar_config(entorno["ruta"]).semanas_libre_adelante == 9
+    assert "LIBRE en el Calendar" not in texto and "hasta dentro de 2 meses" in texto
+    assert navegador.post("/nosotras/libres-adelante", data={"semanas": "4", "csrf": _csrf(navegador)}).status_code == 404
+    assert "hasta dentro de 2 meses" in _texto(navegador.get("/clientas/importar"))
+    navegador.post("/nosotras/horario", data={"csrf": _csrf(navegador), **{f"no_abre_{i}": "1" for i in range(6)},
+                                              "abre_6": "9", "cierra_6": "13", "ultimo_6": "12"})
+    guardado = json.loads(entorno["ruta"].read_text(encoding="utf-8"))
+    assert "semanas_libre_adelante" not in guardado and "semanas_de_libre" not in guardado

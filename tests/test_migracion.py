@@ -30,7 +30,7 @@ CONFIG = {
     "modo_solo_lectura": False,
     "calendario_id": "cal-prueba",
     "password_local": "x",
-    "semanas_libre_adelante": 2,
+    "semanas_de_libre": 2,
     "empleadas": [{"id": 1, "nombre": "Lara", "color_id": "4", "bloque_habitual_min": 90,
                    "horarios_por_dia": {"miercoles": {"inicio": "15:00", "fin": "19:30"}}}],
 }
@@ -239,6 +239,7 @@ def test_consola_migra_y_crea_los_libre_sueltos(tmp_path, servicio_falso):
     texto = salida.getvalue()
     assert codigo == 0 and "1 turnos copiados" in texto and "LIBRE sueltos creados:" in texto
     assert servicio_falso.eventos["libre1"]["recurrence"][0].startswith("RRULE:FREQ=WEEKLY;BYDAY=WE;UNTIL=")
+    assert "Clientas → Importar del Calendar" in texto  # el paso siguiente: las clientas del último mes
 
 
 def test_consola_con_series_sin_color_dice_que_no_migro_nada(tmp_path, servicio_falso):

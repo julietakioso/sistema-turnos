@@ -62,7 +62,7 @@ def F(desde: str, hasta: str) -> FranjaHoraria:  # noqa: N802
 def _config(**extra) -> dict:  # noqa: ANN003
     return {
         "zona_horaria": "America/Argentina/Buenos_Aires", "fecha_implementacion": "2026-12-01",
-        "modo_solo_lectura": False, "calendario_id": "cal-prueba", "password_local": "x", "semanas_libre_adelante": 3,
+        "modo_solo_lectura": False, "calendario_id": "cal-prueba", "password_local": "x", "semanas_de_libre": 3,
         "empleadas": [
             {"id": 1, "nombre": "Lara", "color_id": LARA, "bloque_habitual_min": 60, "horarios_por_dia": MIERCOLES},
             {"id": 2, "nombre": "Nati", "color_id": NATI, "bloque_habitual_min": 60, "horarios_por_dia": MIERCOLES},
@@ -477,3 +477,67 @@ def test_una_base_de_antes_suma_la_columna_nueva(tmp_path):
     assert libre.del_sistema is False and libre.bloque.evento_google_id == "ev"
     conexion.close()
     conectar(ruta).close()  # la segunda vez no hace nada
+
+
+# --- Horario por un tiempo (desde una fecha hasta otra) ----------------------------------------------
+
+
+def _con_cambios() -> Empleada:
+    return Empleada(1, "Lara", LARA, 60, {2: (F("10:00", "14:00"),)}, cambios_de_horario=(
+        CambioDeHorario(date(2026, 12, 7), {0: (F("9:00", "13:00"),)}),  # desde el 7/12, hasta nuevo aviso
+        CambioDeHorario(date(2026, 12, 14), {3: (F("15:00", "19:00"),)}, date(2026, 12, 20)),  # una semana
+        CambioDeHorario(date(2026, 12, 28), {4: (F("9:00", "12:00"),)}),  # desde el 28/12
+        CambioDeHorario(date(2026, 12, 1), {1: (F("9:00", "10:00"),)}, date(2026, 12, 31)),  # empezó antes que el del 7/12
+        CambioDeHorario(date(2027, 1, 5), {5: (F("9:00", "13:00"),)}, date(2027, 1, 10)),
+    ))
+
+
+def test_un_horario_por_un_tiempo_y_despues_vuelve_el_de_antes():
+    lara = _con_cambios()
+    assert lara.franjas_del_dia(date(2026, 12, 2)) == ()  # 2/12: corre el del 1/12 (solo martes)
+    assert lara.franjas_del_dia(date(2026, 12, 1)) == (F("9:00", "10:00"),)
+    assert lara.franjas_del_dia(date(2026, 12, 8)) == ()  # desde el 7/12 manda el último que empezó
+    assert lara.franjas_del_dia(date(2026, 12, 14)) == ()
+    assert lara.franjas_del_dia(date(2026, 12, 17)) == (F("15:00", "19:00"),)  # la semana del 14 al 20/12
+    assert lara.franjas_del_dia(date(2026, 12, 21)) == (F("9:00", "13:00"),)  # vuelve el del 7/12
+    assert lara.franjas_del_dia(date(2027, 1, 1)) == (F("9:00", "12:00"),)
+    assert lara.franjas_del_dia(date(2027, 1, 9)) == (F("9:00", "13:00"),)  # sábado 9/1, por un tiempo
+    assert lara.franjas_del_dia(date(2027, 1, 16)) == ()  # y después vuelve el del 28/12 (solo viernes)
+    assert lara.cambio_vigente(date(2026, 12, 17)).hasta == date(2026, 12, 20)
+
+
+def test_sacar_lo_que_ya_paso_no_cambia_el_horario_de_hoy_en_adelante():
+    lara = _con_cambios()
+    hoy = date(2026, 11, 25)
+    while hoy <= date(2027, 1, 15):
+        al_dia = lara.al_dia(hoy)
+        for n in range(70):
+            d = hoy + timedelta(days=n)
+            assert al_dia.franjas_del_dia(d) == lara.franjas_del_dia(d), (hoy, d)
+        hoy += timedelta(days=1)
+    al_dia = lara.al_dia(date(2026, 12, 29))
+    assert al_dia.horarios_por_dia == {4: (F("9:00", "12:00"),)}  # el del 28/12 pasa a ser el de siempre
+    assert [c.desde for c in al_dia.cambios_de_horario] == [date(2027, 1, 5)]
+    assert lara.al_dia(date(2027, 1, 12)).cambios_de_horario == ()  # el del 5 al 10/1 ya terminó
+
+
+def test_horario_por_un_tiempo_en_config_y_al_guardarlo(e):
+    turno_dentro = _turno(e["repo"], date(2026, 12, 9), "11:00", "12:00")  # en el tiempo del cambio
+    _turno(e["repo"], date(2026, 12, 23), "11:00", "12:00")  # después: vuelve el de siempre, no cuenta
+    with pytest.raises(DatosHorarioInvalidosError) as exc:
+        guardar_cambio_de_horario(e["ruta"], e["repo"], empleada_id=1, desde=date(2026, 12, 7),
+                                  hasta=date(2026, 12, 6), horarios={3: [("15", "19")]}, ahora=AHORA)
+    assert exc.value.errores == {"cambio_hasta": "El último día no puede ser antes del primero."}
+    r = guardar_cambio_de_horario(e["ruta"], e["repo"], empleada_id=1, desde=date(2026, 12, 7), hasta=date(2026, 12, 20),
+                                  horarios={3: [("15", "19")]}, ahora=AHORA)
+    assert [g.turno.id for g in r.fuera] == [turno_dentro.turno.id]
+    lara = _lara(e["ruta"])
+    assert lara.cambios_de_horario == (CambioDeHorario(date(2026, 12, 7), {3: (F("15:00", "19:00"),)}, date(2026, 12, 20)),)
+    datos = json.loads(e["ruta"].read_text(encoding="utf-8"))
+    assert datos["empleadas"][0]["cambios_de_horario"][0]["hasta"] == "2026-12-20"
+    inicio = datetime(2026, 12, 10, 12, tzinfo=TZ)
+    assert aviso_de_su_horario(lara, inicio, inicio + timedelta(hours=1), TZ) == \
+        "Lara no trabaja a esa hora: el jueves está de 15:00 a 19:00 (su horario del lun 7/12 al dom 20/12)."
+    datos["empleadas"][0]["cambios_de_horario"][0]["hasta"] = "2026-12-01"
+    with pytest.raises(ConfigError, match="termina antes de empezar"):
+        cargar_config_desde_dict(datos)

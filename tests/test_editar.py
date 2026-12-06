@@ -37,7 +37,7 @@ CONFIG = cargar_config_desde_dict({
     "modo_solo_lectura": False,
     "calendario_id": "cal-prueba",
     "password_local": "x",
-    "semanas_libre_adelante": 2,
+    "semanas_de_libre": 2,
     "empleadas": [
         {"id": 1, "nombre": "Lara", "color_id": LARA, "bloque_habitual_min": 60,
          "horarios_por_dia": {"martes": {"inicio": "15:00", "fin": "19:30"},

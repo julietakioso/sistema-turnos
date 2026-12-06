@@ -90,6 +90,19 @@
       {% if errores.desde %}<p class="error-campo" id="error-desde">{{ errores.desde }}</p>
       {% else %}<p class="ayuda">Hasta el día anterior sigue el horario de ahora. Por ejemplo, cuando termina o empieza la facultad.</p>{% endif %}
     </div>
+    <fieldset class="campo{% if errores.cambio_hasta %} con-error{% endif %}">
+      <legend>¿Hasta cuándo?</legend>
+      <div class="opciones-bloque" data-muestra="cambio_fin">
+        <label class="opcion"><input type="radio" name="cambio_fin" value="aviso"{% if datos.cambio_fin != 'fecha' %} checked{% endif %}> Hasta nuevo aviso</label>
+        <label class="opcion"><input type="radio" name="cambio_fin" value="fecha"{% if datos.cambio_fin == 'fecha' %} checked{% endif %}> Hasta una fecha</label>
+      </div>
+      <div class="parte hasta-cambio" data-cambio_fin="fecha"{% if datos.cambio_fin != 'fecha' %} hidden{% endif %}>
+        <label class="campo-fecha">Hasta el
+          <input type="date" name="cambio_hasta" min="{{ hoy }}" value="{{ datos.cambio_hasta }}"{% if errores.cambio_hasta %} aria-invalid="true"{% endif %}></label>
+        <p class="ayuda">Ese día incluido. Después vuelve el horario de antes.</p>
+      </div>
+      {% if errores.cambio_hasta %}<p class="error-campo">{{ errores.cambio_hasta }}</p>{% endif %}
+    </fieldset>
     <fieldset class="campo{% if errores.horarios %} con-error{% endif %}">
       <legend>Días y horarios desde esa fecha</legend>
       {% if errores.horarios %}<p class="error-campo">{{ errores.horarios }}</p>{% endif %}

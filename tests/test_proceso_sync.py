@@ -44,7 +44,7 @@ CONFIG = {
     "modo_solo_lectura": False,
     "calendario_id": "cal-prueba",
     "password_local": "x",
-    "semanas_libre_adelante": 1,
+    "semanas_de_libre": 1,
     "empleadas": [{"id": 1, "nombre": "Lara", "color_id": "4", "bloque_habitual_min": 90,
                    "horarios_por_dia": {"miercoles": {"inicio": "15:00", "fin": "19:30"}}}],
 }
@@ -287,7 +287,7 @@ def _escribir_config(tmp_path, **cambios) -> str:
 def test_consola_simular_muestra_lo_que_haria_sin_escribir(tmp_path, servicio_falso):
     cliente = ClienteCalendar(servicio_falso, "cal-prueba", TZ, solo_lectura=False)
     salida = io.StringIO()
-    codigo = main_sync(["--config", _escribir_config(tmp_path, semanas_libre_adelante=2), "--simular"],
+    codigo = main_sync(["--config", _escribir_config(tmp_path, semanas_de_libre=2), "--simular"],
                        fabrica=lambda _c, _b: (lambda: cliente), salida=salida)
     texto = salida.getvalue()
     assert codigo == 0 and "Crear LIBRE (haría)" in texto and "Fue una simulación" in texto
@@ -297,7 +297,7 @@ def test_consola_simular_muestra_lo_que_haria_sin_escribir(tmp_path, servicio_fa
 def test_consola_una_vez_escribe_y_resume(tmp_path, servicio_falso):
     cliente = ClienteCalendar(servicio_falso, "cal-prueba", TZ, solo_lectura=False)
     salida = io.StringIO()
-    codigo = main_sync(["--config", _escribir_config(tmp_path, semanas_libre_adelante=2), "--una-vez"],
+    codigo = main_sync(["--config", _escribir_config(tmp_path, semanas_de_libre=2), "--una-vez"],
                        fabrica=lambda _c, _b: (lambda: cliente), salida=salida)
     assert codigo == 0 and "LIBRE creados:" in salida.getvalue()
 
@@ -310,7 +310,7 @@ def test_consola_sin_config(tmp_path, capsys):
 def test_consola_avisa_el_modo_solo_lectura(tmp_path, servicio_falso):
     cliente = ClienteCalendar(servicio_falso, "cal-prueba", TZ, solo_lectura=True)
     salida = io.StringIO()
-    main_sync(["--config", _escribir_config(tmp_path, modo_solo_lectura=True, semanas_libre_adelante=2), "--una-vez"],
+    main_sync(["--config", _escribir_config(tmp_path, modo_solo_lectura=True, semanas_de_libre=2), "--una-vez"],
               fabrica=lambda _c, _b: (lambda: cliente), salida=salida)
     assert "modo_solo_lectura" in salida.getvalue() and "(sin escribir)" in salida.getvalue()
 
@@ -337,7 +337,7 @@ def test_consola_continua_muestra_solo_lo_nuevo(tmp_path, servicio_falso, monkey
 
     monkeypatch.setattr("turnos.sincronizar.ProcesoSync", ProcesoDePrueba)
     salida = io.StringIO()
-    main_sync(["--config", _escribir_config(tmp_path, modo_solo_lectura=True, semanas_libre_adelante=2)],
+    main_sync(["--config", _escribir_config(tmp_path, modo_solo_lectura=True, semanas_de_libre=2)],
               fabrica=lambda _c, _b: (lambda: cliente), salida=salida)
     texto = salida.getvalue()
     assert ProcesoDePrueba.pasadas == 4

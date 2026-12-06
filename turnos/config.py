@@ -39,6 +39,14 @@ INTERVALO_SYNC_DEFECTO_SEG = 15
 INTERVALO_SYNC_MIN_SEG = 10
 INTERVALO_SYNC_MAX_SEG = 300
 ULTIMO_TURNO_DEFECTO = "18:30"  # más tarde es sobreturno
+# Los LIBRE van desde hoy hasta dentro de 2 meses: 9 semanas cubren dos meses enteros. No se elige en la
+# pantalla; ``"semanas_de_libre"`` en config.json solo hace falta para pruebas (por ejemplo, menos LIBRE).
+SEMANAS_DE_LIBRE = 9
+# Claves que el sistema ya no usa: se ignoran y se sacan del archivo la próxima vez que se guarda.
+# ``semanas_libre_adelante`` era la de antes (6 en config.example.json); ahora son siempre 2 meses.
+CLAVES_RETIRADAS = frozenset({"semanas_libre_adelante"})
+# Claves del sistema que se escriben solo si no tienen el valor de siempre: si no están, se borran del archivo.
+CLAVES_OPCIONALES = frozenset({"semanas_de_libre"})
 
 
 class ConfigError(ValueError):
@@ -193,10 +201,11 @@ def _parsear_cambios(nombre: str, valor: Any) -> tuple[CambioDeHorario, ...]:
             raise ConfigError(f"cambios_de_horario[{i}] de '{nombre}' debe tener desde y horarios_por_dia.")
         try:
             desde = date.fromisoformat(str(c.get("desde")))
+            hasta = date.fromisoformat(str(c["hasta"])) if c.get("hasta") else None
         except ValueError as exc:
             raise ConfigError(f"cambios_de_horario[{i}] de '{nombre}': fecha inválida (usar YYYY-MM-DD).") from exc
         cambios.append(CambioDeHorario(desde, _parsear_semana(nombre, c.get("horarios_por_dia"),
-                                                              f"horarios_por_dia desde el {desde.isoformat()}")))
+                                                              f"horarios_por_dia desde el {desde.isoformat()}"), hasta))
     return tuple(cambios)
 
 
@@ -248,12 +257,12 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
             f"fecha_implementacion inválida: {data.get('fecha_implementacion')!r} (usar YYYY-MM-DD)."
         ) from exc
 
-    semanas_raw = data.get("semanas_libre_adelante", 6)
+    semanas_raw = data.get("semanas_de_libre", SEMANAS_DE_LIBRE)
     if isinstance(semanas_raw, bool) or not isinstance(semanas_raw, int):
-        raise ConfigError("semanas_libre_adelante debe ser un número entero.")
+        raise ConfigError("semanas_de_libre debe ser un número entero.")
     semanas = semanas_raw
     if not (1 <= semanas <= 12):
-        raise ConfigError("semanas_libre_adelante debe estar entre 1 y 12.")
+        raise ConfigError("semanas_de_libre debe estar entre 1 y 12.")
 
     intervalo_raw = data.get("intervalo_sync_segundos", INTERVALO_SYNC_DEFECTO_SEG)
     if isinstance(intervalo_raw, bool) or not isinstance(intervalo_raw, int):
@@ -367,7 +376,8 @@ def config_a_dict(config: ConfigSistema) -> dict[str, Any]:
         "hoja_sheets_id": config.hoja_sheets_id,
         "credenciales_path": config.credenciales_path,
         "password_local": config.password_local,
-        "semanas_libre_adelante": config.semanas_libre_adelante,
+        **({"semanas_de_libre": config.semanas_libre_adelante}
+           if config.semanas_libre_adelante != SEMANAS_DE_LIBRE else {}),
         "intervalo_sync_segundos": config.intervalo_sync_segundos,
         "ultimo_turno": config.ultimo_turno.strftime("%H:%M"),
         **({"horario_local": {
@@ -391,7 +401,8 @@ def config_a_dict(config: ConfigSistema) -> dict[str, Any]:
                 **({"colores_anteriores": list(emp.colores_anteriores)} if emp.colores_anteriores else {}),
                 **({"nombres_anteriores": list(emp.nombres_anteriores)} if emp.nombres_anteriores else {}),
                 **({"cambios_de_horario": [
-                    {"desde": c.desde.isoformat(), "horarios_por_dia": _semana_a_dict(c.horarios_por_dia)}
+                    {"desde": c.desde.isoformat(), **({"hasta": c.hasta.isoformat()} if c.hasta else {}),
+                     "horarios_por_dia": _semana_a_dict(c.horarios_por_dia)}
                     for c in emp.cambios_de_horario
                 ]} if emp.cambios_de_horario else {}),
                 **({"dias_especiales": [
@@ -428,7 +439,8 @@ def _conservar_claves_ajenas(data: dict[str, Any], path: Path) -> dict[str, Any]
         return data
     if not isinstance(previo, dict):
         return data
-    resultado = _mezclar(previo, data, set(data))
+    resultado = _mezclar(previo, data, set(data) | CLAVES_OPCIONALES)
+    resultado = {k: v for k, v in resultado.items() if k not in CLAVES_RETIRADAS}
     previas = {
         str(e.get("id")): e for e in previo.get("empleadas") or [] if isinstance(e, dict)
     } if isinstance(previo.get("empleadas"), list) else {}

@@ -51,10 +51,20 @@ from turnos.clientas import (
     listar_clientas,
     obtener_clienta,
 )
-from turnos.config import ConfigError, cargar_config, empleadas_de_ejemplo, guardar_config
+from turnos.correo import (
+    Enviador,
+    cambios_del_horario_local,
+    cuerpo_del_mail,
+    encolar,
+    mail_del_calendario,
+    mandar_pendientes,
+    sin_mandar,
+)
+from turnos.config import SEMANAS_DE_LIBRE, ConfigError, cargar_config, empleadas_de_ejemplo, guardar_config
 from turnos.editar import TurnoEditado, TurnoParaEditar, editar_turno, turno_para_editar
 from turnos.importar import (
-    SEMANAS_ATRAS,
+    MAX_MESES_ATRAS,
+    MESES_ATRAS,
     ArchivoDeContactosError,
     Busqueda,
     Candidata,
@@ -157,12 +167,8 @@ COLOR_DESCONOCIDO = "#a38a97"
 _COLOR_HEX = re.compile(r"^#[0-9a-fA-F]{3,8}$")
 _DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 NOMBRE_ARCHIVO_CLAVE = ".clave_sesion"
-# Hasta cuántas semanas desde hoy hay LIBRE en el Calendar (config.semanas_libre_adelante, de 1 a 12).
-OPCIONES_ADELANTE: tuple[tuple[int, str], ...] = tuple(
-    # Los LIBRE van de hoy a hoy + n semanas: 5 semanas cubren un mes entero y 9, dos meses (8 no llegan).
-    (n, {1: "1 semana", 5: "5 semanas (1 mes)", 9: "9 semanas (2 meses)"}.get(n, f"{n} semanas"))
-    for n in range(1, 13)
-)
+# El mail de un cambio de Avanzados lo manda la pantalla en el momento; la sincronización lo toma solo si no salió.
+RESERVA_CORREO = timedelta(minutes=2)
 # Lo elegido en el formulario de la Agenda: se conserva al cambiar de día (y al volver de un pendiente).
 CLAVES_SELECCION = ("clienta_id", "clienta_nombre", "servicio", "modo", "empleada", "dur", "inicio", "manual",
                     "a", "da", "b", "db", "inicio_a")
@@ -272,6 +278,11 @@ def _cuando(inicio: datetime, fin: datetime) -> str:
     return f"{_DIAS_SEMANA[inicio.weekday()]} {inicio.day}/{inicio.month} {texto_hora(inicio.time())}–{texto_hora(fin.time())}"
 
 
+def texto_semanas(semanas: int) -> str:
+    """Hasta cuándo hay LIBRE, en palabras: «2 meses» (lo de siempre, 9 semanas) o «3 semanas»."""
+    return "2 meses" if semanas == SEMANAS_DE_LIBRE else f"{semanas} semana{'s' if semanas != 1 else ''}"
+
+
 def _fecha(texto: str | None) -> date | None:
     try:
         return date.fromisoformat((texto or "").strip())
@@ -283,6 +294,11 @@ def _juntar(nombres) -> str:  # noqa: ANN001
     """«Juli», «Juli y Nico», «Juli, Nico y Tito»."""
     lista = list(nombres)
     return " y ".join([", ".join(lista[:-1]), lista[-1]]) if len(lista) > 1 else "".join(lista)
+
+
+def _para_el_mail(texto: str) -> str:
+    """El mismo mensaje de la pantalla, sin el «Listo: »."""
+    return _mayuscula(texto.removeprefix("Listo: "))
 
 
 def _mayuscula(texto: str) -> str:
@@ -342,10 +358,12 @@ def crear_app(
     leer_colores: Callable[[], list[OpcionColor]] | None = None,
     fabrica_cliente: Callable[[], ClienteCalendar] | None = None,
     espera_sincronizar: float = ESPERA_SINCRONIZAR_AHORA,
+    fabrica_correo: Callable[[], Enviador] | None = None,
 ) -> Flask:
     """Arma la pantalla. Con ``ruta_config`` se habilita Nosotras (alta, edición y baja de empleadas);
     ``leer_colores`` trae los colores del calendario de Google para elegir el de cada empleada.
-    ``espera_sincronizar``: segundos que el botón «Sincronizar» espera la pasada antes de seguir."""
+    ``espera_sincronizar``: segundos que el botón «Sincronizar» espera la pasada antes de seguir.
+    ``fabrica_correo``: manda los mails con los cambios de Avanzados (Gmail)."""
     if not config.password_local.strip():
         raise ValueError("Falta 'password_local' en config.json: es la contraseña para entrar al sistema.")
     ruta = Path(ruta_base_datos)
@@ -1107,18 +1125,19 @@ def crear_app(
     def _mostrar_importar(**datos):  # noqa: ANN202
         cfg = config_vigente()
         datos.setdefault("errores", {})
-        return render_template("clientas_importar.html", pestana_activa="clientas", semanas=SEMANAS_ATRAS,
-                               semanas_adelante=cfg.semanas_libre_adelante, **datos)
+        return render_template("clientas_importar.html", pestana_activa="clientas", meses=MESES_ATRAS,
+                               opciones_meses=range(1, MAX_MESES_ATRAS + 1),
+                               hasta_cuando=texto_semanas(cfg.semanas_libre_adelante), **datos)
 
     @app.route("/clientas/importar", methods=["GET", "POST"])
     def importar_clientas():  # noqa: ANN202
         """Paso 1: elegir desde cuándo y, si hay, la lista de contactos. Paso 2: revisar lo encontrado."""
         if request.method == "GET":
             return _mostrar_importar(paso="buscar")
-        semanas = request.form.get("semanas", type=int)
+        meses = request.form.get("meses", type=int)
         futuras = request.form.get("futuras") == "1"
-        if semanas is None or not 1 <= semanas <= 26:
-            return _mostrar_importar(paso="buscar", error="Elegí de 1 a 26 semanas para atrás."), 422
+        if meses is None or not 1 <= meses <= MAX_MESES_ATRAS:
+            return _mostrar_importar(paso="buscar", error="Elegí desde hace cuántos meses."), 422
         contactos = []
         archivo = request.files.get("contactos")
         if archivo is not None and archivo.filename:
@@ -1132,7 +1151,7 @@ def crear_app(
                 raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
             with _Google("no se pudieron leer los turnos"):
                 busqueda = buscar_en_calendar(repositorio(), cliente, config_vigente(), ahora=ahora(),
-                                              semanas_atras=semanas, futuras=futuras, contactos=contactos)
+                                              meses_atras=meses, futuras=futuras, contactos=contactos)
         except NoSePuedeAgendar as exc:
             return _mostrar_importar(paso="buscar", error=str(exc)), 503
         return _mostrar_importar(paso="revisar", resumen=_resumen_importar(busqueda),
@@ -1189,6 +1208,16 @@ def crear_app(
             abort(404)
         return cfg, empleada
 
+    def avisar_por_mail(asunto: str, cambio: str) -> str:
+        """Lo cambiado en Avanzados va por mail al mail del calendario: se manda ya y, si no sale, lo reintenta
+        la sincronización. Devuelve qué agregar al mensaje en pantalla."""
+        repo, momento = repositorio(), ahora()
+        correo_id = encolar(repo, asunto, cuerpo_del_mail(cambio, momento), momento, reservado=RESERVA_CORREO)
+        r = mandar_pendientes(repo, config_vigente(), fabrica_correo, momento, solo=[correo_id])
+        if r.enviados:
+            return f" Te mandé un mail a {r.para} con el cambio."
+        return f" El mail con el cambio todavía no salió: {r.error}" if r.error else ""
+
     def avisar_y_sincronizar(cfg: ConfigSistema) -> None:
         pedir_sincronizacion(repositorio(), ahora())
         if cfg.modo_solo_lectura:
@@ -1220,14 +1249,19 @@ def crear_app(
     def _cambios_de(cfg: ConfigSistema, e: Empleada, hoy: date) -> list[dict]:
         """Lo que viene distinto en su horario: otro horario un día, uno nuevo desde una fecha, días sin trabajar."""
         cambios = []
-        for c in e.cambios_de_horario:
+        for c in e.al_dia(hoy).cambios_de_horario:  # los que vienen y los que corren por un tiempo
             if c.desde > hoy:
-                cambios.append({
-                    "orden": (c.desde, 0), "tipo": "desde", "titulo": f"Desde el {dia_corto(c.desde)}",
-                    "semana": resumen_semana(c.horarios_por_dia),
-                    "editar": url_for("cambiar_horario", empleada_id=e.id, desde=c.desde.isoformat()),
-                    "quitar": url_for("quitar_cambio_de_horario_ruta", empleada_id=e.id, fecha=c.desde.isoformat()),
-                })
+                titulo = (f"Del {dia_corto(c.desde)} al {dia_corto(c.hasta)}" if c.hasta
+                          else f"Desde el {dia_corto(c.desde)}")
+                nota = "después vuelve el de antes" if c.hasta else "hasta nuevo aviso"
+                semana = resumen_semana(c.horarios_por_dia)
+            else:  # ya empezó: es el de arriba, hasta esa fecha
+                titulo, nota, semana = f"Hasta el {dia_corto(c.hasta)}", "el de arriba; después vuelve el de antes", None
+            cambios.append({
+                "orden": (c.desde, 0), "tipo": "desde", "titulo": titulo, "nota": nota, "semana": semana,
+                "editar": url_for("cambiar_horario", empleada_id=e.id, desde=c.desde.isoformat()),
+                "quitar": url_for("quitar_cambio_de_horario_ruta", empleada_id=e.id, fecha=c.desde.isoformat()),
+            })
         for d in e.dias_especiales:
             if d.fecha >= hoy:
                 cambios.append({
@@ -1286,11 +1320,13 @@ def crear_app(
         } for d in cfg.dias_cerrados if d.hasta >= hoy]
         quienes = [{"valor": "local", "nombre": "Todas", "fondo": None}] + [
             {"valor": str(e.id), "nombre": e.nombre, "fondo": fondos[e.id]} for e in cfg.empleadas]
+        pendientes = sin_mandar(repositorio())
         return render_template("nosotras_avanzados.html", pestana_activa="nosotras", subpestana="avanzados",
                                horario=filas, horario_sin_cargar=sin_cargar, errores_horario=errores or {},
                                dias_cerrados=cerrados, hoy=hoy.isoformat(), quienes=quienes,
-                               cerrado_escrito=cerrado_escrito or {}, errores_cerrado=errores_cerrado or {},
-                               semanas_adelante=cfg.semanas_libre_adelante, opciones_adelante=OPCIONES_ADELANTE)
+                               mail_para=mail_del_calendario(cfg), mails_sin_mandar=len(pendientes),
+                               error_mail=next((c.ultimo_error for c in reversed(pendientes) if c.ultimo_error), None),
+                               cerrado_escrito=cerrado_escrito or {}, errores_cerrado=errores_cerrado or {})
 
     @app.get("/nosotras")
     def lista_empleadas():  # noqa: ANN202
@@ -1309,32 +1345,25 @@ def crear_app(
             horario = leer_horario_local(escrito)
         except DatosLocalInvalidosError as exc:
             return mostrar_avanzados(escrito=escrito, errores=exc.errores), 422
+        antes = cargar_config(ruta_config).horario_local
         cfg = replace(cargar_config(ruta_config), horario_local=horario)
         guardar_config(cfg, ruta_config)
         texto = "Listo: quedó guardado el horario del local. Fuera de ese horario se agenda como sobreturno."
         momento = ahora()
         fuera = turnos_fuera_del_horario(repositorio(), cfg, momento, momento + timedelta(weeks=26))
+        ojo = ""
         if fuera:
             g = fuera[0]
-            texto += (f" Ojo: hay {len(fuera)} turno{'s' if len(fuera) > 1 else ''} ya agendado{'s' if len(fuera) > 1 else ''} "
-                      f"fuera de ese horario (por ejemplo «{g.titulo}», {_cuando(g.turno.inicio, g.turno.fin)}): no se tocan.")
-        flash(texto, "exito")
+            ojo = (f" Ojo: hay {len(fuera)} turno{'s' if len(fuera) > 1 else ''} ya agendado{'s' if len(fuera) > 1 else ''} "
+                   f"fuera de ese horario (por ejemplo «{g.titulo}», {_cuando(g.turno.inicio, g.turno.fin)}): no se tocan.")
+        cambios = cambios_del_horario_local(antes, horario)
+        if cambios:  # si se guardó igual que estaba, no hace falta el mail
+            titulo = "Se guardó el horario del local:" if antes is None else "Cambió el horario del local:"
+            ojo += avisar_por_mail("Turnos: " + ("se guardó" if antes is None else "cambió") + " el horario del local",
+                                   "\n".join([titulo, *cambios]) + ("\n\n" + ojo.strip() if ojo else ""))
+        flash(texto + ojo, "exito")
         avisar_y_sincronizar(cfg)  # los LIBRE se acomodan al horario nuevo
         return redirect(url_for("nosotras_avanzados", _anchor="horario-local"))
-
-    @app.post("/nosotras/libres-adelante")
-    def guardar_libres_adelante():  # noqa: ANN202
-        """Hasta cuántas semanas desde hoy hay LIBRE en el Calendar (para agendar desde el celular)."""
-        semanas = request.form.get("semanas", type=int)
-        if semanas not in dict(OPCIONES_ADELANTE):
-            flash("Elegí hasta cuándo.", "error")
-            return redirect(url_for("nosotras_avanzados", _anchor="libres-adelante"))
-        cfg = replace(cargar_config(ruta_config), semanas_libre_adelante=semanas)
-        guardar_config(cfg, ruta_config)
-        flash(f"Listo: los LIBRE van a estar en el Calendar desde hoy hasta dentro de {dict(OPCIONES_ADELANTE)[semanas]}. "
-              "La sincronización los va creando de a poco.", "exito")
-        avisar_y_sincronizar(cfg)
-        return redirect(url_for("nosotras_avanzados", _anchor="libres-adelante"))
 
     # ---------------------------------------------------------------- feriados y días sin trabajar
     def agregar_dias_sin_trabajar(quienes: list[Empleada | None], *, desde: date, hasta: date, motivo: str,
@@ -1409,18 +1438,21 @@ def crear_app(
         if error:
             flash(error, "error")
             return redirect(url_for("nosotras_avanzados"))
+        entre_parentesis = f" ({motivo})" if motivo else ""
         if quien is not None:
-            flash(texto_dias_sin_trabajar([quien], desde, hasta, motivo), "exito")
-            return redirect(url_for("nosotras_avanzados"))
-        tz = cfg.zona_horaria
-        ya = repositorio().turnos_entre(datetime.combine(desde, datetime.min.time(), tzinfo=tz),
-                                        datetime.combine(hasta + timedelta(days=1), datetime.min.time(), tzinfo=tz))
-        texto = (f"Listo: {describir_dias(desde, hasta)} el local no trabaja. En el Calendar aparece "
-                 f"«{titulo_dia_cerrado(feriado, motivo)}».")
-        if ya:
-            texto += (f" Ojo: {'ese día' if desde == hasta else 'esos días'} ya hay {len(ya)} turno{'s' if len(ya) > 1 else ''}: "
-                      "no se borran y quedan en Verificación.")
-        flash(texto, "exito")
+            texto = texto_dias_sin_trabajar([quien], desde, hasta, motivo)
+            asunto = f"Turnos: {quien.nombre} no trabaja {describir_dias(desde, hasta)}{entre_parentesis}"
+        else:
+            tz = cfg.zona_horaria
+            ya = repositorio().turnos_entre(datetime.combine(desde, datetime.min.time(), tzinfo=tz),
+                                            datetime.combine(hasta + timedelta(days=1), datetime.min.time(), tzinfo=tz))
+            texto = (f"Listo: {describir_dias(desde, hasta)} el local no trabaja. En el Calendar aparece "
+                     f"«{titulo_dia_cerrado(feriado, motivo)}».")
+            if ya:
+                texto += (f" Ojo: {'ese día' if desde == hasta else 'esos días'} ya hay {len(ya)} turno{'s' if len(ya) > 1 else ''}: "
+                          "no se borran y quedan en Verificación.")
+            asunto = f"Turnos: el local no trabaja {describir_dias(desde, hasta)}{entre_parentesis}"
+        flash(texto + avisar_por_mail(asunto, _para_el_mail(texto)), "exito")
         return redirect(url_for("nosotras_avanzados"))
 
     @app.post("/nosotras/cerrados/<dia_id>/quitar")
@@ -1468,6 +1500,10 @@ def crear_app(
             else:
                 texto = f"Listo: se sacó {describir_dias(d.desde, d.hasta)}{motivo}. Esos días vuelven a tener turnos."
         guardar_config(cfg, ruta_config)
+        if request.args.get("volver") != "empleadas":  # desde Avanzados: va por mail (desde Empleadas, no)
+            quien = emp.nombre if emp else "el local"
+            texto += avisar_por_mail(f"Turnos: se sacó un día sin trabajar ({quien}, {describir_dias(d.desde, d.hasta)})",
+                                     _para_el_mail(texto))
         flash(texto, "exito")
         avisar_y_sincronizar(cfg)
         return redirect(volver)
@@ -1477,7 +1513,7 @@ def crear_app(
         """Lo que trae el formulario al abrirse: uno ya cargado para cambiarlo (?dia= o ?desde=), o uno nuevo."""
         datos = {"modo": "dia", "fecha": "", "ese_dia": "trabaja", "franjas": [("", "")], "hasta": "", "motivo": "",
                  "tambien": set(), "desde": "", "dias": _dias_del_formulario(empleada.horario_semanal(hoy)),
-                 "original_dia": "", "original_desde": ""}
+                 "cambio_fin": "aviso", "cambio_hasta": "", "original_dia": "", "original_desde": ""}
         especial = empleada.dia_especial(_fecha(request.args.get("dia", "")) or date.min)
         cambio = next((c for c in empleada.cambios_de_horario
                        if c.desde.isoformat() == request.args.get("desde")), None)
@@ -1487,6 +1523,8 @@ def crear_app(
                          original_dia=especial.fecha.isoformat())
         elif cambio is not None:
             datos.update(modo="desde", desde=cambio.desde.isoformat(), dias=_dias_del_formulario(cambio.horarios_por_dia),
+                         cambio_fin="fecha" if cambio.hasta else "aviso",
+                         cambio_hasta=cambio.hasta.isoformat() if cambio.hasta else "",
                          original_desde=cambio.desde.isoformat())
         elif request.args.get("modo") == "desde":
             datos["modo"] = "desde"
@@ -1527,21 +1565,30 @@ def crear_app(
                  "franjas": [p for p in franjas if p[0].strip() or p[1].strip()] or [("", "")],
                  "hasta": f.get("hasta", ""), "motivo": f.get("motivo", ""), "tambien": set(f.getlist("tambien")),
                  "desde": f.get("desde", ""), "dias": dias,
+                 "cambio_fin": "fecha" if f.get("cambio_fin") == "fecha" else "aviso", "cambio_hasta": f.get("cambio_hasta", ""),
                  "original_dia": f.get("original_dia", ""), "original_desde": f.get("original_desde", "")}
         momento = ahora()
         if datos["modo"] == "desde":
+            hasta = _fecha(datos["cambio_hasta"]) if datos["cambio_fin"] == "fecha" else None
+            if datos["cambio_fin"] == "fecha" and hasta is None:
+                return mostrar_cambiar_horario(cfg, empleada, datos, {
+                    "cambio_hasta": "Elegí hasta qué día, o «Hasta nuevo aviso»."}), 422
             try:
                 r = guardar_cambio_de_horario(ruta_config, repositorio(), empleada_id=empleada_id,
                                               desde=_fecha(datos["desde"]), horarios=horarios, ahora=momento,
-                                              original=_fecha(datos["original_desde"]))
+                                              hasta=hasta, original=_fecha(datos["original_desde"]))
             except DatosHorarioInvalidosError as exc:
                 return mostrar_cambiar_horario(cfg, empleada, datos, exc.errores), 422
             desde = _fecha(datos["desde"])
             assert desde is not None
             cuando = "hoy" if desde == hoy else f"el {dia_corto(desde)}"
-            texto = f"Listo: desde {cuando} {empleada.nombre} tiene el horario nuevo."
-            if desde > hoy:
-                texto += " Hasta entonces sigue el de ahora."
+            if hasta is not None:
+                texto = (f"Listo: {empleada.nombre} tiene otro horario desde {cuando} hasta el {dia_corto(hasta)}; "
+                         "después vuelve el de antes.")
+            else:
+                texto = f"Listo: desde {cuando} {empleada.nombre} tiene el horario nuevo, hasta nuevo aviso."
+                if desde > hoy:
+                    texto += " Hasta entonces sigue el de ahora."
             flash(texto + _aviso_fuera(r.fuera, "desde esa fecha"), "exito")
         else:
             elegidas = [empleada] + [e for e in cfg.empleadas if e.id != empleada_id and str(e.id) in datos["tambien"]]

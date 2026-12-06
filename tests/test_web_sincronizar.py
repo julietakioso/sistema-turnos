@@ -26,7 +26,7 @@ CONFIG = {
     "modo_solo_lectura": False,
     "calendario_id": "cal-prueba",
     "password_local": CONTRASENA,
-    "semanas_libre_adelante": 1,
+    "semanas_de_libre": 1,
     "empleadas": [{"id": 1, "nombre": "Lara", "color_id": "4", "bloque_habitual_min": 60,
                    "horarios_por_dia": TODOS_LOS_DIAS}],
 }

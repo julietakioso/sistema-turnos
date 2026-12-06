@@ -647,15 +647,11 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
   .linea-tiempo { margin-left: 52px; }
 }
 
-/* Nosotras: hasta cuándo hay LIBRE en el Calendar */
-.fila-adelante { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
-.fila-adelante select { font: inherit; padding: 0.5rem 0.6rem; border: 1px solid var(--borde); border-radius: 10px; background: var(--superficie); min-height: 42px; }
-
 /* Clientas: importar del Calendar */
 .importar { display: grid; gap: 12px; }
 .form-importar { display: grid; gap: 12px; }
 .form-importar .fila-semanas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.form-importar .fila-semanas input { width: 4.5rem; font: inherit; padding: 0.45rem 0.6rem; border: 1px solid var(--borde); border-radius: 10px; }
+.form-importar .fila-semanas select { font: inherit; padding: 0.45rem 0.6rem; border: 1px solid var(--borde); border-radius: 10px; background: var(--superficie); min-height: 40px; }
 .form-importar .check { display: flex; align-items: center; gap: 8px; }
 .form-importar .check input { width: 18px; height: 18px; accent-color: var(--acento); }
 .form-importar .archivo { display: grid; gap: 4px; }
@@ -687,9 +683,8 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .segmentos a.activo { background: var(--superficie); color: var(--texto); box-shadow: var(--sombra); font-weight: 600; }
 .intro-empleadas { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
 .intro-empleadas .intro { margin: 0; flex: 1 1 22rem; }
-.horario-local, .dias-cerrados, .libres-adelante { margin-top: 1.25rem; }
-.libres-adelante h2 { font-size: 1.05rem; margin: 0 0 0.3rem; }
-.libres-adelante > p { margin: 0 0 0.75rem; font-size: 0.92rem; }
+.aviso-mail { margin: -0.5rem 0 1rem; font-size: 0.9rem; color: var(--texto-suave); }
+.aviso-mail strong { color: var(--texto); font-weight: 600; }
 .empleada-acciones { flex-wrap: wrap; justify-content: flex-end; }
 
 /* Lo que viene distinto en el horario de cada una */
@@ -699,6 +694,9 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .cambio { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.25rem 0.75rem; flex-wrap: wrap; font-size: 0.9rem; }
 .cambio-texto { min-width: 0; }
 .cambio-texto .horas { font-variant-numeric: tabular-nums; }
+.cambio-texto .nota-cambio { color: var(--texto-suave); font-size: 0.85rem; }
+.hasta-cambio { display: grid; gap: 0.35rem; margin-top: 0.6rem; }
+.hasta-cambio[hidden] { display: none; }
 .cambio-libre .cambio-texto b { color: var(--acento-oscuro); }
 .cambio-acciones { display: flex; align-items: center; gap: 0.1rem; }
 .cambio-acciones form { margin: 0; }

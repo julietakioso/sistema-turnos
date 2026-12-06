@@ -27,6 +27,7 @@ from pathlib import Path
 from turnos.base_datos import conectar
 from turnos.calendario_google import ClienteCalendar
 from turnos.config import ConfigError, ConfigSistema, cargar_config
+from turnos.correo import Enviador, mandar_pendientes
 from turnos.repositorio import Repositorio, a_texto, de_texto
 from turnos.sesion_google import ErrorGoogle, SesionRequeridaError, SinConexionError
 from turnos.sincronizacion import ResultadoSync, Sincronizador
@@ -170,8 +171,11 @@ class ProcesoSync:
         reloj: Callable[[], datetime] | None = None,
         dormir: Callable[[float, threading.Event], bool] | None = None,
         ruta_config: str | Path | None = None,
+        fabrica_correo: Callable[[], Enviador] | None = None,
     ) -> None:
         self.ruta = Path(ruta_base_datos)
+        # Los mails que no salieron al momento (por ejemplo sin internet) se mandan en cada pasada.
+        self.fabrica_correo = fabrica_correo
         self.config = config
         self.fabrica_cliente = fabrica_cliente
         self.simular = simular
@@ -236,6 +240,7 @@ class ProcesoSync:
                     cliente, errores = None, errores + 1
                     self._registrar_falla(repo, f"Error inesperado en la sincronización ({type(exc).__name__}: {exc})", exc)
                     espera = min(self.config.intervalo_sync_segundos * 2 ** (errores - 1), ESPERA_MAX_ERROR)
+                self._mandar_correos(repo)
                 if not self.simular:
                     # Con esto el pedido queda atendido aunque la pasada falle (si no, reintentaría cada segundo).
                     repo.guardar_estado(CLAVE_INTENTO, a_texto(inicio))
@@ -251,6 +256,21 @@ class ProcesoSync:
                     self._soltar_turno(repo)
             finally:
                 conexion.close()
+
+    def _mandar_correos(self, repo: Repositorio) -> None:
+        """Los mails de Avanzados que quedaron sin mandar. Nunca frena la sincronización."""
+        if self.simular or self.fabrica_correo is None:
+            return
+        try:
+            r = mandar_pendientes(repo, self.config, self.fabrica_correo, self.reloj())
+        except Exception as exc:  # noqa: BLE001
+            repo.conexion.rollback()
+            self.avisar(f"No se pudieron revisar los mails para mandar ({type(exc).__name__}: {exc}).")
+            return
+        for c in r.enviados:
+            self.avisar(f"Mail mandado a {r.para}: {c.asunto}")
+        if r.error:
+            self.avisar(f"Mail sin mandar: {r.error}")
 
     def _version_de_config(self) -> float | None:
         try:
