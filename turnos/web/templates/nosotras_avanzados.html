@@ -55,6 +55,48 @@
   </form>
 </section>
 
+<section class="tarjeta bloqueos-horas" id="bloqueos-horas">
+  <h2>Bloqueos de unas horas</h2>
+  <p class="texto-suave">Para cuando alguien no está un rato (médico, trámite) o el local cierra unas horas. En el Calendar aparece «NO DISPONIBLE - motivo - Juli» (o «CERRADO - motivo» si es todo el local) con ese horario, y en ese rato no hay LIBRE. Los turnos que ya estaban no se borran: quedan en Verificación.</p>
+  <ul class="lista-cerrados">
+    {% for b in bloqueos_horas %}
+    <li>
+      <span class="cerrado-texto">
+        <span class="quien{% if not b.fondo %} todas{% endif %}">{% if b.fondo %}<span class="punto" style="background-color: {{ b.fondo }}" aria-hidden="true"></span>{% endif %}{{ b.quien }}</span>
+        <b>{{ b.cuando[:1] | upper }}{{ b.cuando[1:] }}</b>{% if b.titulo %} · {{ b.titulo }}{% endif %}
+      </span>
+      {% if b.con_evento and not b.empezo %}
+      <form method="post" action="{{ url_for('quitar_bloqueo_horas', bloqueo_id=b.id) }}">
+        <input type="hidden" name="csrf" value="{{ token_csrf }}">
+        <button type="submit" class="boton-texto chico">Quitar</button>
+      </form>
+      {% elif b.empezo %}<span class="texto-suave">Ya empezó</span>{% endif %}
+    </li>
+    {% else %}
+    <li class="texto-suave">No hay ninguno cargado.</li>
+    {% endfor %}
+  </ul>
+  {% set quien_bloqueo = bloqueo_escrito.quien or 'local' %}
+  <form class="agregar-cerrado" method="post" action="{{ url_for('agregar_bloqueo_horas') }}" id="form-bloqueo-horas">
+    <input type="hidden" name="csrf" value="{{ token_csrf }}">
+    <fieldset class="ancho quien-no-trabaja">
+      <legend>¿Quién no está?</legend>
+      <div class="opciones-bloque">
+        {% for q in quienes %}
+        <label class="opcion"><input type="radio" name="quien" value="{{ q.valor }}"{% if q.valor == quien_bloqueo %} checked{% endif %}>{% if q.fondo %}<span class="punto" style="background-color: {{ q.fondo }}" aria-hidden="true"></span>{% endif %} {{ 'Todo el local' if q.valor == 'local' else q.nombre }}</label>
+        {% endfor %}
+      </div>
+      {% if errores_bloqueo.quien %}<p class="error-campo">{{ errores_bloqueo.quien }}</p>{% endif %}
+    </fieldset>
+    <label>Día<input type="date" name="fecha" min="{{ hoy }}" value="{{ bloqueo_escrito.fecha or '' }}" required{% if errores_bloqueo.fecha %} aria-invalid="true"{% endif %}></label>
+    <label>Desde<input class="hora" name="desde" value="{{ bloqueo_escrito.desde or '' }}" inputmode="decimal" maxlength="5" placeholder="15:00" autocomplete="off" required{% if errores_bloqueo.horario %} aria-invalid="true"{% endif %}></label>
+    <label>Hasta<input class="hora" name="hasta" value="{{ bloqueo_escrito.hasta or '' }}" inputmode="decimal" maxlength="5" placeholder="17:00" autocomplete="off" required{% if errores_bloqueo.horario %} aria-invalid="true"{% endif %}></label>
+    <label class="ancho"><span>Motivo <span class="opcional">(opcional)</span></span><input name="motivo" maxlength="60" placeholder="Médico, trámite…" value="{{ bloqueo_escrito.motivo or '' }}" autocomplete="off"{% if errores_bloqueo.motivo %} aria-invalid="true"{% endif %}></label>
+    {% for clave, texto in errores_bloqueo.items() if clave != 'quien' %}<p class="error-campo ancho">{{ texto }}</p>{% endfor %}
+    <button type="submit" class="boton-secundario">Agregar</button>
+  </form>
+</section>
+
 <section class="tarjeta horario-local" id="horario-local">
   <h2>Horario del local</h2>
   <p class="texto-suave">Fuera de este horario, los días que no abre y los feriados no se ofrecen turnos ni LIBRE. Si hace falta, se agenda igual como <strong>sobreturno</strong> (pide confirmar). El último turno es la hora más tarde en que empieza un turno; el local puede cerrar después, por si se alarga. El horario de cada empleada no cuenta para el sobreturno: si no trabaja a esa hora, solo avisa y pide confirmar.</p>

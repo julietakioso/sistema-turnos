@@ -156,7 +156,7 @@ def test_muestra_mañana_un_mensaje_por_clienta_con_su_link_de_whatsapp(navegado
     assert "15:00–16:00 con Lara · Kapping" in fila and "16:30–17:30 con Nati" in fila
     dia = f"mañana {['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'][manana.weekday()]}"
     mensaje = f"¡Hola, Ana! Te recordamos tu turno para {dia} {manana.day}/{manana.month} a las 15:00. ¡Te esperamos!"
-    assert f'href="https://wa.me/{ana.telefono}?text={quote(mensaje)}"' in fila
+    assert f'href="https://web.whatsapp.com/send?phone={ana.telefono}&amp;text={quote(mensaje)}"' in fila
     assert 'target="whatsapp"' in fila
     assert "Así le llega a Bea" in texto  # el ejemplo es el de la primera de la lista
     assert "<b class=\"cuantos\">0</b> de 2 enviados" in texto
@@ -168,7 +168,7 @@ def test_sin_telefono_avisa_y_lleva_a_cargarlo(navegador, repo, bea):
 
     fila = _fila(_texto(navegador.get("/recordatorios")), bea.id)
 
-    assert "wa.me" not in fila
+    assert "whatsapp.com" not in fila
     assert "No tiene teléfono cargado." in fila
     assert f'href="/clientas/{bea.id}/editar?volver=/recordatorios?fecha%3D{manana.isoformat()}">Cargarlo</a>' in fila
     assert "Ya se lo mandé" in fila  # si se le avisó por otro lado
@@ -187,7 +187,7 @@ def test_cargar_el_telefono_desde_recordatorios_vuelve_a_la_lista(navegador, rep
         "csrf": _csrf(navegador), "nombre": "Bea", "apellido": "Gómez", "telefono": "11 5555-6666", "pais": "AR",
         "volver": volver})
     assert respuesta.status_code == 302 and respuesta.headers["Location"] == volver
-    assert "wa.me/5491155556666" in _fila(_texto(navegador.get(volver)), bea.id)
+    assert "phone=5491155556666" in _fila(_texto(navegador.get(volver)), bea.id)
 
 
 def test_volver_solo_a_una_pagina_del_sistema(navegador, repo, bea):

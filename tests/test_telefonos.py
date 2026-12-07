@@ -106,5 +106,5 @@ def test_formatear_telefono_visual() -> None:
 
 def test_generar_link_whatsapp() -> None:
     link = generar_link_whatsapp("5491122334455", "Hola Ana, te recordamos tu turno mañana a las 15:00")
-    assert link.startswith("https://wa.me/5491122334455?text=")
+    assert link.startswith("https://web.whatsapp.com/send?phone=5491122334455&text=")
     assert "15%3A00" in link

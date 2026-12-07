@@ -12,7 +12,7 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
 - [x] **Etapa 1 — Lógica de dominio pura en Python y pruebas unitarias**
   - `turnos/modelos.py`: modelos de dominio (`Empleada` con soporte de múltiples franjas por día / horario cortado, `Clienta`, `ordenar_clientas_alfabeticamente`, `Turno`, `BloqueLibre`, `Bloqueo`, `Verificacion`, `ConfigSistema` con `intervalo_sync_segundos`, estados y motivos incluido `CONFLICTO_BLOQUEO`).
   - `turnos/config.py`: carga, validación estricta y guardado (`guardar_config`) de configuración (`config.example.json` como plantilla, zona horaria `America/Argentina/Buenos_Aires`, una o más franjas por día por empleada sin superposición, `color_id` único e `intervalo_sync_segundos` por defecto 15 s).
-  - `turnos/telefonos.py`: validación y normalización nativa con `phonenumbers` (E.164 sin `+` para BD/WhatsApp, formato visual estándar `+54 9 11 2233-4455` para pantalla), teléfono opcional pero único, extracción desde títulos de Calendar y link `wa.me`.
+  - `turnos/telefonos.py`: validación y normalización nativa con `phonenumbers` (E.164 sin `+` para BD/WhatsApp, formato visual estándar `+54 9 11 2233-4455` para pantalla), teléfono opcional pero único, extracción desde títulos de Calendar y link de WhatsApp Web.
   - `turnos/titulos.py`: normalización de títulos y colores (RF14–RF17), detección de `LIBRE`/`Turno libre` y bloqueos por convención, conflictos color vs. empleada, homónimas, nombres compuestos y teléfono ya existente.
   - `turnos/agenda.py`: tramos libres reales (incluyendo horario cortado), sugerencias pegadas, opción OTROS cada 15m, **huecos cortos (únicamente 15m o 30m)**, sobreturnos y verificación fuera de franja, hasta 2 servicios en simultáneo por clienta, turnos seguidos con 2 empleadas, bloqueos sin borrar turnos tomados + `empleadas_disponibles_para_reasignar` y recálculo/diff de `LIBRE`.
   - `tests/`: suite completa con `pytest` (78 pruebas cubriendo todas las reglas anteriores).
@@ -146,7 +146,10 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - Si la sesión sigue andando después de los 7 días (la app pasó a Producción), deja de avisar.
     - También avisa si la sesión guardada es de antes de algún permiso nuevo (los mails, la hoja de clientas), con el mismo botón.
     - Pruebas: 25 nuevas (699 en total).
-  - Los bloqueos de unas horas (por ejemplo, médico de 15 a 17) se cargan en el Calendar («NO DISPONIBLE - motivo - Juli») o desde Verificación (Es un bloqueo).
+  - [x] **Bloqueos de unas horas y WhatsApp Web directo** (06/12/2026):
+    - En Nosotras → Avanzados, **Bloqueos de unas horas**: quién no está (una empleada o todo el local), el día y de qué hora a qué hora, con motivo opcional. En el Calendar queda «NO DISPONIBLE - Médico - Juli» (con su color) o «CERRADO - Reunión» con ese horario, sin notificaciones; la sincronización lo reconoce, saca los `LIBRE` de ese rato y manda a Verificación los turnos que queden debajo (no se borran). La lista muestra los que vienen, con **Quitar** (si ya empezó no se borra, RNF9), y cada cambio llega por mail como los demás de Avanzados. Los días enteros siguen en «Feriados y días sin trabajar». También se pueden cargar en el Calendar a mano o desde Verificación (Es un bloqueo).
+    - El botón de **Recordatorios** abre el chat directo en **WhatsApp Web** (`web.whatsapp.com/send`) en lugar de pasar por la página intermedia de `wa.me`.
+    - Pruebas: 4 nuevas (y 3 ajustadas del link).
 - [x] **Etapa 5 — Importación de clientas y Google Sheets:** completa desde el 06/12/2026.
   - [x] **Hoja de Google Sheets con la lista de clientas** (06/12/2026): en Clientas, **Crear la hoja** y después **Actualizar**. Ver [Hoja de Google](#hoja-de-google).
     - `turnos/hoja.py`: crea la hoja «Clientas - Sistema de turnos» en el Drive de la cuenta del sistema y le pasa nombre, apellido y teléfono, ordenadas como en Clientas. El número de la clienta va en una columna oculta: cada una se actualiza en su fila aunque en la hoja se reordene, y lo anotado a mano en otras columnas o filas no se toca. Va en un solo sentido (sistema → hoja). Si la hoja se borró (o es de otra cuenta), crea otra.
@@ -161,8 +164,12 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - Pruebas: 9 nuevas; con las 2 de `LIBRE` hasta 2 meses y las 3 de la baja de empleadas, 554 en total.
 
 ### Pendiente de implementar
-- [ ] **Etapa 6 (prueba):** mandar un recordatorio a un número real para confirmar que el link `wa.me` abre bien el chat con el mensaje (en la PC y en el celular).
-- [ ] **Etapa 7:** Paso seguro al local (primero unos días en `modo_solo_lectura: true`, luego fijar `fecha_implementacion`, migrar y habilitar escritura).
+- [ ] **Etapa 6 (prueba):** mandar un recordatorio a un número real para confirmar que el link de WhatsApp Web abre bien el chat con el mensaje en la PC del local.
+- [ ] **Etapa 7 (hecho en el sistema, falta hacerla en el local):** pase seguro al local, desde la pantalla de Nosotras → **Pase al local** (06/12/2026). Ver [Pase al local](#pase-al-local).
+  - `turnos/pase.py`: la lista de cómo estamos (empleadas reales, horario del local, calendario, sesión de Google, clientas, hoja, días de solo lectura y pendientes), **fijar la fecha de implementación** (copia de la base en `datos/copias/`, reinicio de lo que el sistema anotó mirando y la fecha en `config.json`) y **migrar y habilitar la escritura** en segundo plano.
+  - La sincronización se **pausa** sola mientras la pantalla trabaja con el Calendar (`turnos/proceso_sync.py`: suelta el turno y lo vuelve a tomar al terminar; si quien pidió la pausa se cae, sigue sola a los 20 minutos) y anota desde cuándo corre en solo lectura para contar los días.
+  - Pruebas: 20 nuevas (719 en total).
+  - Falta, en la PC del local: iniciar sesión con la cuenta del local, `calendario_id` del local, empleadas y colores reales, importar las clientas, unos días en solo lectura y los pasos 2 y 3 de la pantalla.
 
 > **Nota para continuar sin cuenta de Google todavía:** la base **SQLite local** (parte local de Etapa 3) y la **pantalla web en modo demo local** (Etapa 4) pueden construirse antes de la Etapa 2 y luego enchufar OAuth 2.0 + Google Calendar sin cambiar la UI ni la lógica de dominio. La **prueba de migración única de `LIBRE` repetidos** (Etapa 3) sí requiere el calendario de prueba de la Etapa 2.
 
@@ -301,7 +308,7 @@ En modo solo lectura la agenda se puede ver, pero no agendar.
 
 Pestaña **Recordatorios**: los turnos de **mañana**, un renglón por clienta, para mandarle el recordatorio por WhatsApp. Con ◀ ▶ se ve otro día (desde hoy): por ejemplo, el sábado se pueden mandar los del lunes, o el lunes a la mañana los de ese día. Si un día no tiene turnos, lo dice (y si el local está cerrado) y ofrece el próximo que tenga.
 
-- **WhatsApp:** abre el chat de la clienta con el mensaje ya escrito (su nombre, el día y la hora de su primer turno) en una pestaña aparte, siempre la misma. Se revisa, se toca enviar en WhatsApp y se vuelve a la lista: el renglón ya queda como **Enviado**, con la hora.
+- **WhatsApp:** abre el chat de la clienta en **WhatsApp Web** con el mensaje ya escrito (su nombre, el día y la hora de su primer turno), en una pestaña aparte, siempre la misma. Hay que tener WhatsApp Web con la sesión iniciada en ese navegador (la primera vez pide escanear el código con el celular del local). Se revisa, se toca enviar en WhatsApp y se vuelve a la lista: el renglón ya queda como **Enviado**, con la hora.
 - **Ya se lo mandé:** para marcarlo sin abrir WhatsApp (por ejemplo, si se le avisó desde el celular). **Desmarcar** lo vuelve a pendiente; **Abrir de nuevo** abre el chat sin cambiar nada.
 - **Varios turnos el mismo día** (seguidos, en simultáneo o cargados aparte): un solo mensaje con la hora del primero.
 - **Si se reprograma** después de avisarle, o el turno pasa a otra clienta, vuelve a pendiente: «Se le avisó para las 15:00 y ahora es a las 17:30: mandale el horario nuevo». Otro turno más tarde ese mismo día no cambia el mensaje, así que sigue como enviado.
@@ -339,10 +346,11 @@ En la pantalla, pestaña **Nosotras**, con dos partes: **Empleadas** y **Avanzad
   - **Todas:** el local no abre. En el Calendar aparece «FERIADO - motivo» (o «CERRADO - motivo») de todo el día para que lo vean todas, no se ofrecen turnos ni LIBRE, y lo que se agende es sobreturno.
   - **Una empleada:** solo ella no trabaja. En el Calendar aparece «NO DISPONIBLE - motivo - Juli» de todo el día, con su color; esos días no tiene LIBRE y al agendarla avisa. El motivo no puede ser el nombre de una empleada (el título se confundiría).
   - En los dos casos, los turnos que ya estaban no se borran: quedan en Verificación. Con «Quitar» se saca del Calendar; si ya empezó, «Quitar desde hoy» deja como estaban los días que pasaron.
-  - Se guardan en `config.json` como `"dias_cerrados"` (los de una empleada, con `"empleada_id"`).
+  - Se guardan en `config.json` como `"dias_cerrados"` (los de una empleada, con `"empleada_id"`). Para unas horas, ver Bloqueos de unas horas.
+- **Bloqueos de unas horas:** para cuando alguien no está un rato (médico, trámite) o el local cierra unas horas. **¿Quién no está?** (una empleada o todo el local), el día, **desde y hasta qué hora** y el motivo (opcional; no puede ser el nombre de una empleada). En el Calendar queda «NO DISPONIBLE - motivo - Juli» con su color, o «CERRADO - motivo» para todo el local, con ese horario. En ese rato no hay `LIBRE`, y los turnos que ya estaban no se borran: quedan en Verificación. La lista de abajo muestra los que vienen, con **Quitar** (si ya empezó no se borra). Cada cambio llega por mail.
 - **Horario del local:** por día, a qué hora abre, a qué hora cierra y el último turno (la hora más tarde en que empieza un turno), o «No abre». Fuera de ese horario no se ofrecen turnos ni LIBRE; si hace falta, se agenda como sobreturno. Es lo único que define el sobreturno: el horario de cada empleada no cuenta (si no trabaja a esa hora, avisa y pide confirmar). Mientras no se guarde, rige el último turno de siempre (`"ultimo_turno"`, 18:30) para todos los días, y Empleadas avisa que falta. Se guarda en `config.json` como `"horario_local"`.
 - **Mensaje de los recordatorios:** el texto que queda escrito en WhatsApp desde [Recordatorios](#recordatorios). Las marcas `{nombre}`, `{dia}` y `{hora}` se agregan tocándolas y la vista previa muestra cómo le llega a una clienta. **Volver al mensaje de siempre** deshace los cambios. Se guarda en `config.json` como `"mensaje_recordatorio"` (solo si es distinto del de siempre).
-- **Mails:** cada cambio que se hace en Avanzados (agregar o sacar un feriado o día sin trabajar, guardar el horario del local, cambiar el mensaje de los recordatorios) llega por mail al mail del calendario (`calendario_id`; si es un calendario compartido, a la cuenta con la que se inició sesión), con lo que cambió. Lo que se cambia en Empleadas no manda mail. Los mails se mandan con Gmail desde la misma cuenta de Google: hace falta habilitar **Gmail API** en Google Cloud y aceptar el permiso de mandar mails al iniciar sesión (ver [Mails de Avanzados](#mails-de-avanzados)). Si un mail no sale (sin internet, falta el permiso), queda guardado y la sincronización lo reintenta sola; Avanzados avisa cuántos faltan y por qué.
+- **Mails:** cada cambio que se hace en Avanzados (agregar o sacar un feriado, un día sin trabajar o un bloqueo de unas horas, guardar el horario del local, cambiar el mensaje de los recordatorios) llega por mail al mail del calendario (`calendario_id`; si es un calendario compartido, a la cuenta con la que se inició sesión), con lo que cambió. Lo que se cambia en Empleadas no manda mail. Los mails se mandan con Gmail desde la misma cuenta de Google: hace falta habilitar **Gmail API** en Google Cloud y aceptar el permiso de mandar mails al iniciar sesión (ver [Mails de Avanzados](#mails-de-avanzados)). Si un mail no sale (sin internet, falta el permiso), queda guardado y la sincronización lo reintenta sola; Avanzados avisa cuántos faltan y por qué.
 - Los `LIBRE` de cada una están en el Calendar desde hoy hasta dentro de 2 meses; no se elige en la pantalla.
 - En `"modo_solo_lectura": true`, los cambios se guardan pero los `LIBRE` del Calendar se actualizan recién al desactivarlo.
 
@@ -376,6 +384,27 @@ python -m turnos.sincronizar             # queda andando (Ctrl+C para cortar)
 - Con `"modo_solo_lectura": true` en `config.json` lee y registra, pero no escribe en el Calendar (para los primeros días en el local, Etapa 7).
 - Para abrir la pantalla sin sincronizar: `python -m turnos.web --sin-sincronizar`.
 - **Lo que ya pasó no se toca (RNF9):** ni la sincronización ni la migración borran o cambian en el Calendar lo que ya terminó, sea de antes de empezar a usar el sistema o de después. La migración corta las series `LIBRE` en el momento de la puesta en marcha y deja todas las ocurrencias anteriores como estaban (también las que ya eran turnos). Tampoco se cancela un turno que ya empezó, «Es un bloqueo» no aparece para algo que ya empezó, y quitar un feriado o cierre que ya empezó lo acorta hasta ayer. Las pruebas de `tests/test_el_pasado_no_se_toca.py` simulan la puesta en marcha y el paso de los días y controlan que no se toque nada viejo.
+
+---
+
+## Pase al local
+
+Para pasar del modo de prueba a usar el sistema en el local, sin riesgo para el Calendar real. Se hace desde **Nosotras → Pase al local**, que muestra qué falta y deja los botones de cada paso. Lo que ya pasó en el Calendar no se toca nunca (RNF9).
+
+**Antes (una sola vez, en la PC del local):**
+1. Clonar el proyecto, instalar (`pip install -r requirements-dev.txt`) y copiar `config.example.json` a `config.json`. Dejar `"modo_solo_lectura": true`.
+2. En Google Cloud, con la cuenta del local en **Usuarios de prueba**: habilitar Calendar, Gmail y Sheets API y crear el cliente «App de escritorio» (`credenciales/client_secret.json`).
+3. Iniciar sesión con la cuenta del local (`py -m turnos.cli_google login`, o el aviso de la pantalla) aceptando **todos** los permisos. Con la app en modo Prueba la sesión dura 7 días: la pantalla avisa dos días antes y se renueva con un botón.
+4. `calendario_id` del local en `config.json`, y en Nosotras: las **empleadas reales** (nombre, color, horarios) y el **horario del local**. Los colores se vuelven a elegir en el calendario del local: las etiquetas tienen IDs distintos en cada calendario. Con `py -m turnos.cli_google colores` se revisa si los `LIBRE` viejos traen un `colorId` clásico; si para una misma empleada conviven los dos, hay que soportar los dos.
+5. En Clientas → **Importar del Calendar** (con la lista de contactos del celular del local, si se consigue) y, si se quiere, **Crear la hoja**.
+
+**Paso 1 · Dejarlo andando unos días** (`py -m turnos.web`, en solo lectura). El sistema lee el Calendar y anota, pero no escribe nada. La pantalla cuenta los días («día 3»), muestra la última pasada y cuántos pendientes hay en Verificación. Mientras tanto se revisa que lo que ve coincida con lo que hay.
+
+**Paso 2 · Fijar la fecha de implementación.** Elegir desde qué día (hoy hasta dentro de 30 días) y confirmar. El sistema frena la sincronización un momento y: (a) guarda una **copia de la base** en `datos/copias/turnos-AAAAMMDD-HHMMSS.db`, (b) **reinicia lo que anotó mirando** (turnos, `LIBRE`, bloqueos, pendientes de Verificación y recordatorios marcados; las clientas, las empleadas y la hoja se quedan) y (c) guarda la fecha en `config.json`. Después la sincronización lee el Calendar de nuevo. Solo en modo solo lectura.
+
+**Paso 3 · Migrar y habilitar la escritura.** **Ver el plan** (no cambia nada) muestra qué series `LIBRE` se cortan, qué turnos ya agendados se copian como eventos sueltos y qué no se toca. Después, marcar que se revisó y **Migrar y habilitar la escritura**: corre en segundo plano con la sincronización pausada (la pantalla va mostrando el avance, y no hay que cerrarla): copia, verifica las copias, corta las series, crea los `LIBRE` sueltos y **recién al final** saca `modo_solo_lectura`. Si algo falla, queda en solo lectura y se puede volver a correr sin duplicar nada. Es lo mismo que `py -m turnos.cli_google migrar-libres`, que sigue andando por consola.
+
+**Después:** revisar Verificación, mandar un recordatorio de prueba a un número real y dejar el sistema abierto en la PC del local.
 
 ---
 

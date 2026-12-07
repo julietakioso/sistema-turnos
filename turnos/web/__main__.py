@@ -76,7 +76,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         login = LoginGoogle(rutas_credenciales(config, base))  # iniciar o renovar la sesión desde la pantalla
         app = crear_app(config, ruta_base, ruta_config=ruta_config, leer_colores=lector_de_colores(ruta_config),
                         fabrica_cliente=fabrica_desde_config(config, base, ruta_config), fabrica_correo=correo,
-                        fabrica_hoja=hoja, login_google=login)
+                        fabrica_hoja=hoja, login_google=login,
+                        fabrica_cliente_escritura=lambda cfg: ClienteCalendar.desde_config(cfg, base))
     except (ConfigError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

@@ -232,7 +232,8 @@ def test_link_para_abre_el_chat_con_el_mensaje_escrito(repo, ana, bea) -> None:
     link = link_para(r_ana, "¡Hola, Ana! Mañana a las 15:00 & listo")
 
     partes = urlparse(link)
-    assert (partes.netloc, partes.path) == ("wa.me", f"/{ana.telefono}")
+    assert (partes.netloc, partes.path) == ("web.whatsapp.com", "/send")
+    assert parse_qs(partes.query)["phone"] == [ana.telefono]
     assert parse_qs(partes.query)["text"] == ["¡Hola, Ana! Mañana a las 15:00 & listo"]
     assert link_para(r_bea, "Hola") is None  # sin teléfono cargado
 

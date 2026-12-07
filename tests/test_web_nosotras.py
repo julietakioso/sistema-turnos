@@ -670,3 +670,101 @@ def test_un_horario_por_un_tiempo_que_ya_empezo_se_puede_alargar(navegador, ruta
     assert respuesta.status_code == 302
     [cambio] = cargar_config(ruta_config).empleadas[0].cambios_de_horario
     assert (cambio.desde, cambio.hasta) == (desde, nuevo)
+
+
+# ---------------------------------------------------------------- bloqueos de unas horas
+def _miercoles_en(dias: int = 5):
+    hoy = datetime.now(TZ).date() + timedelta(days=dias)
+    return hoy
+
+
+def test_bloqueo_de_unas_horas_de_una_empleada(navegador_google, ruta_config, servicio_falso, tmp_path, correo):
+    navegador = navegador_google
+    dia = _miercoles_en()
+    repo = _repo(tmp_path)
+    repo.sincronizar_empleadas(cargar_config(ruta_config).empleadas)
+    inicio = datetime.combine(dia, time(16), tzinfo=TZ)
+    repo.insertar_turno(Turno(inicio, inicio + timedelta(hours=1), empleada_id=1, evento_google_id="t1"),
+                        "Ana Ruiz - Lara", "4", ORIGEN_CALENDAR)
+    repo.commit()
+
+    respuesta = navegador.post("/nosotras/bloqueos-horas", data={
+        "quien": "1", "fecha": dia.isoformat(), "desde": "15", "hasta": "17:30", "motivo": "médico",
+        "csrf": _csrf(navegador)})
+
+    assert respuesta.status_code == 302
+    [evento] = servicio_falso.eventos_activos()
+    assert evento["summary"] == "NO DISPONIBLE - Médico - Lara" and evento["colorId"] == "4"
+    assert evento["start"]["dateTime"].startswith(f"{dia.isoformat()}T15:00:00")
+    assert evento["end"]["dateTime"].startswith(f"{dia.isoformat()}T17:30:00")
+    assert evento["reminders"] == {"useDefault": False, "overrides": []}
+    texto = _texto(navegador.get("/nosotras/avanzados"))
+    assert "Lara no está" in texto and "de 15:00 a 17:30" in texto
+    assert "«NO DISPONIBLE - Médico - Lara»" in texto and "ya hay 1 turno" in texto
+    assert len(correo.mandados) == 1 and "Lara no está" in correo.mandados[0][1]
+
+
+def test_bloqueo_de_unas_horas_de_todo_el_local(navegador_google, servicio_falso):
+    navegador = navegador_google
+    dia = _miercoles_en(3)
+    respuesta = navegador.post("/nosotras/bloqueos-horas", data={
+        "quien": "local", "fecha": dia.isoformat(), "desde": "10", "hasta": "12", "motivo": "reunión",
+        "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302
+    [evento] = servicio_falso.eventos_activos()
+    assert evento["summary"] == "CERRADO - Reunión" and "colorId" not in evento
+
+
+def test_bloqueo_de_unas_horas_con_datos_malos(navegador_google, servicio_falso):
+    navegador = navegador_google
+    dia = _miercoles_en()
+
+    def probar(**cambios):
+        datos = {"quien": "1", "fecha": dia.isoformat(), "desde": "15", "hasta": "17", "motivo": "",
+                 "csrf": _csrf(navegador)} | cambios
+        return navegador.post("/nosotras/bloqueos-horas", data=datos)
+
+    assert "La hora de fin tiene que ser después" in _texto(probar(hasta="14"))
+    assert "Escribí desde y hasta qué hora" in _texto(probar(desde="tarde"))
+    assert "El motivo no puede ser el nombre de una empleada." in _texto(probar(motivo="nati"))
+    assert "Elegí el día." in _texto(probar(fecha=""))
+    ayer = (datetime.now(TZ).date() - timedelta(days=2)).isoformat()
+    assert "Ese horario ya pasó." in _texto(probar(fecha=ayer))
+    assert probar(quien="99").status_code == 422
+    assert servicio_falso.eventos_activos() == []
+
+
+def test_quitar_un_bloqueo_de_unas_horas(navegador_google, ruta_config, servicio_falso, tmp_path):
+    navegador = navegador_google
+    repo = _repo(tmp_path)
+    repo.sincronizar_empleadas(cargar_config(ruta_config).empleadas)
+    ahora = datetime.now(TZ)
+    dia = _miercoles_en(4)
+    ini, fin = datetime.combine(dia, time(15), tzinfo=TZ), datetime.combine(dia, time(17), tzinfo=TZ)
+    evento = servicio_falso.agregar_evento(summary="NO DISPONIBLE - Médico - Lara", start={"dateTime": ini.isoformat()},
+                                           end={"dateTime": fin.isoformat()})
+    from turnos.modelos import Bloqueo
+    futuro = repo.insertar_bloqueo(Bloqueo(ini, fin, empleada_id=1, evento_google_id=evento["id"], motivo="Médico"),
+                                   "NO DISPONIBLE - Médico - Lara", "4")
+    # Uno de día completo no se lista acá (va en «Feriados y días sin trabajar»), y uno que ya empezó no se quita.
+    dia_completo = repo.insertar_bloqueo(
+        Bloqueo(datetime.combine(dia, time(0), tzinfo=TZ), datetime.combine(dia + timedelta(days=1), time(0), tzinfo=TZ),
+                evento_google_id="completo"), "CERRADO - Feriado", None)
+    empezado = repo.insertar_bloqueo(
+        Bloqueo(ahora - timedelta(minutes=30), ahora + timedelta(hours=1), empleada_id=2, evento_google_id="ya"),
+        "NO DISPONIBLE - Nati", "2")
+    repo.commit()
+
+    texto = _texto(navegador.get("/nosotras/avanzados"))
+    assert "NO DISPONIBLE - Médico - Lara" in texto and "Ya empezó" in texto
+    assert "CERRADO - Feriado" not in texto.split('id="bloqueos-horas"')[1].split("</section>")[0]
+    assert f"/nosotras/bloqueos-horas/{futuro.bloqueo.id}/quitar" in texto
+    assert f"/nosotras/bloqueos-horas/{empezado.bloqueo.id}/quitar" not in texto
+
+    respuesta = navegador.post(f"/nosotras/bloqueos-horas/{empezado.bloqueo.id}/quitar", data={"csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302 and "ya empezó" in _texto(navegador.get("/nosotras/avanzados"))
+    assert dia_completo.bloqueo.id is not None and len(servicio_falso.eventos_activos()) == 1
+
+    respuesta = navegador.post(f"/nosotras/bloqueos-horas/{futuro.bloqueo.id}/quitar", data={"csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302 and servicio_falso.eventos_activos() == []
+    assert "Listo: se sacó «NO DISPONIBLE - Médico - Lara»" in _texto(navegador.get("/nosotras/avanzados"))

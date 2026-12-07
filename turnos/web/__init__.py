@@ -109,14 +109,27 @@ from turnos.local import (
     dia_sin_trabajar,
     ultimo_inicio_del_dia,
     describir_dias,
+    describir_horas,
+    es_bloqueo_de_horas,
     horario_sugerido,
+    leer_bloqueo_horas,
     leer_dia_cerrado,
     leer_horario_local,
     motivo_cerrado,
+    titulo_bloqueo_horas,
     titulo_dia_cerrado,
     turnos_fuera_del_horario,
 )
 from turnos.modelos import MAX_MENSAJE_RECORDATORIO, MENSAJE_RECORDATORIO, ConfigSistema, DiaCerrado, Empleada
+from turnos.pase import (
+    PaseError,
+    TrabajoPase,
+    estado_del_pase,
+    fijar_fecha_de_implementacion,
+    migrar_y_habilitar_escritura,
+    texto_del_plan,
+)
+from turnos.migracion import planificar
 from turnos.pendientes import OpcionesDelPendiente, opciones_del_pendiente
 from turnos.pendientes import cancelar as cancelar_del_pendiente
 from turnos.pendientes import dejar_asi as dejar_asi_los_turnos
@@ -392,13 +405,16 @@ def crear_app(
     fabrica_correo: Callable[[], Enviador] | None = None,
     fabrica_hoja: Callable[[], ClienteHoja] | None = None,
     login_google: LoginGoogle | None = None,
+    fabrica_cliente_escritura: Callable[[ConfigSistema], ClienteCalendar] | None = None,
 ) -> Flask:
     """Arma la pantalla. Con ``ruta_config`` se habilita Nosotras (alta, edición y baja de empleadas);
     ``leer_colores`` trae los colores del calendario de Google para elegir el de cada empleada.
     ``espera_sincronizar``: segundos que el botón «Sincronizar» espera la pasada antes de seguir.
     ``fabrica_correo``: manda los mails con los cambios de Avanzados (Gmail).
     ``fabrica_hoja``: pasa la lista de clientas a la hoja de Google Sheets (RF20).
-    ``login_google``: iniciar (o renovar) la sesión de Google desde la pantalla, sin la consola (RNF3)."""
+    ``login_google``: iniciar (o renovar) la sesión de Google desde la pantalla, sin la consola (RNF3).
+    ``fabrica_cliente_escritura``: cliente de Google que puede escribir (con la config en modo escritura) para la
+    migración del pase al local (Etapa 7)."""
     if not config.password_local.strip():
         raise ValueError("Falta 'password_local' en config.json: es la contraseña para entrar al sistema.")
     ruta = Path(ruta_base_datos)
@@ -1528,6 +1544,7 @@ def crear_app(
 
     def mostrar_avanzados(*, escrito: dict | None = None, errores: dict | None = None,
                           cerrado_escrito: dict | None = None, errores_cerrado: dict | None = None,
+                          bloqueo_escrito: dict | None = None, errores_bloqueo: dict | None = None,
                           mensaje_escrito: str | None = None, error_mensaje: str | None = None):  # noqa: ANN202
         cfg = config_actual()
         filas, sin_cargar = filas_del_horario(cfg, escrito)
@@ -1544,6 +1561,16 @@ def crear_app(
             {"valor": str(e.id), "nombre": e.nombre, "fondo": fondos[e.id]} for e in cfg.empleadas]
         pendientes = sin_mandar(repositorio())
         manana = hoy + timedelta(days=1)
+        momento = ahora()
+        bloqueos_horas = [{
+            "id": b.bloqueo.id, "titulo": b.titulo,
+            "quien": nombres.get(b.bloqueo.empleada_id, "Empleada borrada") if b.bloqueo.empleada_id is not None
+            else "Todo el local",
+            "fondo": fondos.get(b.bloqueo.empleada_id) if b.bloqueo.empleada_id is not None else None,
+            "cuando": describir_horas(b.bloqueo.inicio, b.bloqueo.fin, cfg.zona_horaria),
+            "empezo": b.bloqueo.inicio <= momento, "con_evento": bool(b.bloqueo.evento_google_id),
+        } for b in repositorio().bloqueos_entre(momento, momento + timedelta(days=400))
+            if es_bloqueo_de_horas(b.bloqueo, cfg.zona_horaria)]
         return render_template("nosotras_avanzados.html", pestana_activa="nosotras", subpestana="avanzados",
                                mensaje=cfg.mensaje_recordatorio if mensaje_escrito is None else mensaje_escrito,
                                mensaje_original=MENSAJE_RECORDATORIO, error_mensaje=error_mensaje,
@@ -1557,7 +1584,9 @@ def crear_app(
                                dias_cerrados=cerrados, hoy=hoy.isoformat(), quienes=quienes,
                                mail_para=mail_del_calendario(cfg), mails_sin_mandar=len(pendientes),
                                error_mail=next((c.ultimo_error for c in reversed(pendientes) if c.ultimo_error), None),
-                               cerrado_escrito=cerrado_escrito or {}, errores_cerrado=errores_cerrado or {})
+                               cerrado_escrito=cerrado_escrito or {}, errores_cerrado=errores_cerrado or {},
+                               bloqueos_horas=bloqueos_horas, bloqueo_escrito=bloqueo_escrito or {},
+                               errores_bloqueo=errores_bloqueo or {})
 
     @app.get("/nosotras")
     def lista_empleadas():  # noqa: ANN202
@@ -1762,6 +1791,156 @@ def crear_app(
             texto += avisar_por_mail(f"Turnos: se sacó un día sin trabajar ({quien}, {describir_dias(d.desde, d.hasta)})",
                                      _para_el_mail(texto))
         flash(texto, "exito")
+        avisar_y_sincronizar(cfg)
+        return redirect(volver)
+
+    # ---------------------------------------------------------------- pase al local (Etapa 7)
+    trabajo_pase = TrabajoPase()
+    app.extensions["trabajo_pase"] = trabajo_pase
+
+    def mostrar_pase(*, plan: str | None = None, error_plan: str | None = None, status: int = 200):  # noqa: ANN202
+        cfg = config_actual()
+        repo, momento = repositorio(), ahora()
+        sync = estado_actual(repo, momento)
+        aviso = presentar_aviso_de_sesion(sync, momento)
+        sesion_ok = sync.error != AVISO_SESION and (aviso is None or aviso["tipo"] == "por_vencer")
+        estado = estado_del_pase(
+            repo, cfg, momento, sesion_ok=sesion_ok, clientas=len(listar_clientas(conexion())),
+            pendientes=len(repo.verificaciones()), resumen_pasada=repo.leer_estado(CLAVE_RESUMEN) or None,
+            hoja_creada=estado_de_la_hoja(repo, listar_clientas(conexion())) is not None)
+        hoy = momento.date()
+        return render_template(
+            "nosotras_pase.html", pestana_activa="nosotras", subpestana="pase", estado=estado, plan=plan,
+            error_plan=error_plan, avance=trabajo_pase.avance(), hoy=hoy.isoformat(),
+            hasta=(hoy + timedelta(days=30)).isoformat(),
+            fecha_en_config=cfg.fecha_implementacion.isoformat(),
+            fecha_fijada=estado.fecha_fijada.isoformat() if estado.fecha_fijada else None,
+            puede_escribir_desde_aca=fabrica_cliente_escritura is not None), status
+
+    @app.get("/nosotras/pase")
+    def nosotras_pase():  # noqa: ANN202
+        return mostrar_pase()
+
+    @app.post("/nosotras/pase/plan")
+    def pase_ver_plan():  # noqa: ANN202
+        """Muestra qué haría la migración (solo lee el Calendar)."""
+        cfg = config_actual()
+        try:
+            cliente = cliente_google()
+            if cliente is None:
+                raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
+            with _Google("no se pudo leer el Calendar"):
+                plan = planificar(cliente, cfg, ahora())
+        except NoSePuedeAgendar as exc:
+            return mostrar_pase(error_plan=str(exc), status=502)
+        return mostrar_pase(plan=texto_del_plan(plan, cfg) if (plan.series or plan.sin_empleada)
+                            else "No hay LIBRE repetidos para migrar: solo se van a crear los LIBRE sueltos.")
+
+    @app.post("/nosotras/pase/fecha")
+    def pase_fijar_fecha():  # noqa: ANN202
+        if request.form.get("confirmo") != "1":
+            flash("Marcá que entendés qué se reinicia antes de fijar la fecha.", "error")
+            return redirect(url_for("nosotras_pase", _anchor="paso-fecha"))
+        try:
+            r = fijar_fecha_de_implementacion(repositorio(), ruta_config, ruta, _fecha(request.form.get("fecha")), ahora)
+        except PaseError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("nosotras_pase", _anchor="paso-fecha"))
+        borrados = sum(r.borrados.values())
+        flash(f"Listo: el sistema se usa desde el {r.fecha.day}/{r.fecha.month}. Antes se guardó una copia de la base "
+              f"({r.copia.name}, en la carpeta copias de datos) y se reiniciaron {borrados} registros de lo que había "
+              "anotado mirando el Calendar; las clientas y las empleadas siguen. En unos segundos la sincronización "
+              "lo vuelve a leer.", "exito")
+        return redirect(url_for("nosotras_pase", _anchor="paso-migrar"))
+
+    @app.post("/nosotras/pase/migrar")
+    def pase_migrar():  # noqa: ANN202
+        if fabrica_cliente_escritura is None:
+            flash("Esta pantalla no tiene cómo escribir en Google Calendar.", "error")
+            return redirect(url_for("nosotras_pase"))
+        if request.form.get("confirmo") != "1":
+            flash("Marcá que revisaste el plan antes de migrar.", "error")
+            return redirect(url_for("nosotras_pase", _anchor="paso-migrar"))
+
+        def trabajo(anotar: Callable[[str], None]) -> None:
+            conn = conectar(ruta)  # el hilo usa su propia conexión
+            try:
+                migrar_y_habilitar_escritura(Repositorio(conn, config.zona_horaria), ruta_config,
+                                             fabrica_cliente_escritura, ahora, anotar)
+            finally:
+                conn.close()
+
+        if not trabajo_pase.empezar(trabajo):
+            flash("Ya hay una migración andando.", "aviso")
+        return redirect(url_for("nosotras_pase", _anchor="paso-migrar"))
+
+    # ---------------------------------------------------------------- bloqueos de unas horas
+    @app.post("/nosotras/bloqueos-horas")
+    def agregar_bloqueo_horas():  # noqa: ANN202
+        """«Médico de 15 a 17»: crea en el Calendar «NO DISPONIBLE - motivo - Juli» (o «CERRADO - motivo») con
+        horario. La sincronización lo reconoce y saca los LIBRE de ese rato; los turnos que queden debajo no se
+        borran: van a Verificación."""
+        f = request.form
+        escrito = {k: f.get(k, "") for k in ("quien", "fecha", "desde", "hasta", "motivo")}
+        cfg = cargar_config(ruta_config)
+        quien = next((e for e in cfg.empleadas if str(e.id) == escrito["quien"]), None)
+        if quien is None and escrito["quien"] not in ("local", ""):
+            return mostrar_avanzados(bloqueo_escrito=escrito, errores_bloqueo={"quien": "Elegí quién no está."}), 422
+        try:
+            inicio, fin, motivo = leer_bloqueo_horas(
+                fecha=_fecha(escrito["fecha"]), desde=leer_hora(escrito["desde"]), hasta=leer_hora(escrito["hasta"]),
+                motivo=escrito["motivo"], ahora=ahora(), tz=cfg.zona_horaria, empleada=quien, empleadas=cfg.empleadas)
+        except DatosLocalInvalidosError as exc:
+            return mostrar_avanzados(bloqueo_escrito=escrito, errores_bloqueo=exc.errores), 422
+        titulo = titulo_bloqueo_horas(motivo, quien)
+        try:
+            cliente = cliente_google()
+            if cliente is None:
+                raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
+            with _Google("no se agregó el bloqueo"):
+                cliente.crear_evento(titulo, inicio, fin, color_id=quien.color_id if quien else None)
+        except NoSePuedeAgendar as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("nosotras_avanzados", _anchor="bloqueos-horas"))
+        tz = cfg.zona_horaria
+        debajo = [g for g in repositorio().turnos_entre(inicio, fin)
+                  if g.turno.fin > ahora() and (quien is None or g.turno.afecta_a_empleada(quien.id))]
+        de_quien = quien.nombre if quien else "El local"
+        texto = f"Listo: {de_quien} no está {describir_horas(inicio, fin, tz)}. En el Calendar aparece «{titulo}»."
+        if debajo:
+            n = len(debajo)
+            texto += (f" Ojo: en ese horario ya hay {n} turno{'s' if n > 1 else ''}: no se borra{'n' if n > 1 else ''} "
+                      f"y queda{'n' if n > 1 else ''} en Verificación.")
+        entre_parentesis = f" ({motivo})" if motivo else ""
+        asunto = f"Turnos: {de_quien} no está {describir_horas(inicio, fin, tz)}{entre_parentesis}"
+        flash(texto + avisar_por_mail(asunto, _para_el_mail(texto)), "exito")
+        avisar_y_sincronizar(cfg)
+        return redirect(url_for("nosotras_avanzados", _anchor="bloqueos-horas"))
+
+    @app.post("/nosotras/bloqueos-horas/<int:bloqueo_id>/quitar")
+    def quitar_bloqueo_horas(bloqueo_id: int):  # noqa: ANN202
+        """Saca un bloqueo de unas horas del Calendar. Si ya empezó no se borra (RNF9)."""
+        volver = url_for("nosotras_avanzados", _anchor="bloqueos-horas")
+        cfg = cargar_config(ruta_config)
+        b = repositorio().obtener_bloqueo(bloqueo_id)
+        if b is None or not b.bloqueo.evento_google_id:
+            flash("Ese bloqueo ya no estaba.", "error")
+            return redirect(volver)
+        if b.bloqueo.inicio <= ahora():
+            flash("Ese bloqueo ya empezó, y lo que ya pasó no se borra del Calendar.", "error")
+            return redirect(volver)
+        try:
+            cliente = cliente_google()
+            if cliente is None:
+                raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
+            with _Google("no se quitó el bloqueo"):
+                cliente.borrar_evento(b.bloqueo.evento_google_id)
+        except NoSePuedeAgendar as exc:
+            flash(str(exc), "error")
+            return redirect(volver)
+        cuando = describir_horas(b.bloqueo.inicio, b.bloqueo.fin, cfg.zona_horaria)
+        texto = f"Listo: se sacó «{b.titulo}» ({cuando}). Ese rato vuelve a tener LIBRE."
+        flash(texto + avisar_por_mail(f"Turnos: se sacó un bloqueo ({b.titulo}, {cuando})", _para_el_mail(texto)), "exito")
         avisar_y_sincronizar(cfg)
         return redirect(volver)
 

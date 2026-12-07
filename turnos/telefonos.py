@@ -235,9 +235,12 @@ def separar_telefono_para_formulario(telefono_normalizado: str | None) -> tuple[
 
 
 def generar_link_whatsapp(telefono_normalizado: str, mensaje: str) -> str:
-    """Construye el link de WhatsApp (`wa.me`) con mensaje preescrito (RF21)."""
+    """Construye el link de WhatsApp Web con el chat abierto y el mensaje preescrito (RF21).
+
+    Va directo a ``web.whatsapp.com/send`` (en la PC del local): ``wa.me`` pasa antes por una página
+    intermedia que pide tocar otro botón para abrir el chat."""
     if not telefono_normalizado or not telefono_normalizado.isdigit():
         raise TelefonoInvalidoError(
             "Para generar el link de WhatsApp se requiere un teléfono normalizado solo con dígitos."
         )
-    return f"https://wa.me/{telefono_normalizado}?text={quote(mensaje)}"
+    return f"https://web.whatsapp.com/send?phone={telefono_normalizado}&text={quote(mensaje)}"

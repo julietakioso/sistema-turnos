@@ -3,5 +3,6 @@
   <nav class="segmentos subpestanas" aria-label="Nosotras">
     <a href="{{ url_for('lista_empleadas') }}"{% if subpestana == 'empleadas' %} class="activo" aria-current="page"{% endif %}>Empleadas</a>
     <a href="{{ url_for('nosotras_avanzados') }}"{% if subpestana == 'avanzados' %} class="activo" aria-current="page"{% endif %}>Avanzados</a>
+    <a href="{{ url_for('nosotras_pase') }}"{% if subpestana == 'pase' %} class="activo" aria-current="page"{% endif %}>Pase al local</a>
   </nav>
 </div>
