@@ -41,3 +41,43 @@
     });
   });
 })();
+
+// Sesión de Google: el botón abre Google en otra pestaña; mientras tanto, acá se espera a que termine.
+(() => {
+  const form = document.querySelector("form[data-login-google]");
+  if (!form) return;
+  const aviso = document.getElementById("aviso-sesion");
+  const texto = aviso.querySelector(".aviso-sesion-texto");
+  const boton = form.querySelector("button");
+  let esperando = null;
+
+  function mostrar(clase, mensaje) {
+    aviso.className = "aviso-sesion " + clase;
+    texto.textContent = mensaje;
+  }
+
+  async function revisar() {
+    try {
+      const resp = await fetch(form.dataset.loginGoogle, { headers: { "Accept": "application/json" } });
+      const datos = await resp.json();
+      if (datos.estado === "listo") {
+        clearInterval(esperando);
+        mostrar("listo", datos.mensaje);
+        form.hidden = true;
+        setTimeout(() => window.location.reload(), 4000);
+      } else if (datos.estado === "error") {
+        clearInterval(esperando);
+        mostrar("falta", datos.mensaje);
+        boton.textContent = "Probar de nuevo";
+      }
+    } catch (e) { /* sin respuesta por un momento: se vuelve a preguntar */ }
+  }
+
+  form.addEventListener("submit", () => {
+    mostrar("esperando", "Se abrió Google en otra pestaña: elegí la cuenta, aceptá todos los permisos y volvé acá.");
+    boton.textContent = "Abrir Google de nuevo";
+    clearInterval(esperando);
+    esperando = setInterval(revisar, 2000);
+  });
+  if (aviso.classList.contains("esperando")) esperando = setInterval(revisar, 2000);
+})();

@@ -46,8 +46,8 @@ CLAVE_ACTUALIZADA = "hoja_clientas_actualizada"
 CLAVE_FIRMA = "hoja_clientas_firma"
 TIMEOUT_SEGUNDOS = 30
 
-FALTA_PERMISO = ("Falta darle permiso al sistema para la hoja de Google: cerrá el sistema, corré "
-                 "«py -m turnos.cli_google login» y aceptá todos los permisos.")
+FALTA_PERMISO = ("Falta darle permiso al sistema para la hoja de Google: tocá «Iniciar sesión con Google» "
+                 "arriba (o corré «py -m turnos.cli_google login») y aceptá todos los permisos.")
 FALTA_SHEETS_API = ("Falta habilitar Google Sheets API en Google Cloud (APIs y servicios → Biblioteca → "
                     "Google Sheets API → Habilitar).")
 SIN_INTERNET = "Sin conexión a internet: probá de nuevo cuando vuelva."

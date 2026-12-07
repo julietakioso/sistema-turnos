@@ -39,6 +39,15 @@
   </header>
 
   <main class="contenido{% block ancho %}{% endblock %}">
+    {% if aviso_sesion %}
+    <div class="aviso-sesion {{ aviso_sesion.tipo }}" id="aviso-sesion" role="status">
+      <p class="aviso-sesion-texto">{{ aviso_sesion.texto }}</p>
+      <form method="post" action="{{ url_for('iniciar_sesion_google') }}" target="_blank" data-login-google="{{ url_for('estado_sesion_google') }}">
+        <input type="hidden" name="csrf" value="{{ token_csrf }}">
+        <button type="submit" class="boton chico">{{ aviso_sesion.boton }}</button>
+      </form>
+    </div>
+    {% endif %}
     {% if estado_sync and estado_sync.avisos %}
     <div class="avisos-sistema">
       {% for aviso in estado_sync.avisos %}<p class="aviso-sistema" role="status"><span aria-hidden="true">⚠</span> {{ aviso }}</p>{% endfor %}

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block titulo %}Iniciar sesión con Google · Sistema de turnos{% endblock %}
+{% block contenido %}
+<div class="tarjeta google-sesion">
+  <h1>No se pudo abrir Google</h1>
+  <p>{{ motivo }}</p>
+  <p class="texto-suave">Cerrá esta pestaña y probá de nuevo desde el sistema. Si sigue sin andar, se puede iniciar sesión desde la consola: <code>py -m turnos.cli_google login</code>.</p>
+</div>
+{% endblock %}

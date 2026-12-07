@@ -17,6 +17,7 @@ from turnos.empleadas import OpcionColor, colores_de_google
 from turnos.hoja import fabrica_desde_config as fabrica_de_hoja
 from turnos.proceso_sync import ProcesoSync, fabrica_desde_config
 from turnos.sesion_google import cargar_credenciales, rutas_credenciales
+from turnos.sesion_web import LoginGoogle
 from turnos.web import crear_app
 
 ESPERA_AL_CERRAR = 20  # segundos que se espera a la sincronización al cerrar con Ctrl+C
@@ -72,9 +73,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         base = ruta_config.resolve().parent
         correo = fabrica_de_correo(config, base, ruta_config)  # los cambios de Avanzados van por mail
         hoja = fabrica_de_hoja(config, base, ruta_config)  # la lista de clientas en Google Sheets
+        login = LoginGoogle(rutas_credenciales(config, base))  # iniciar o renovar la sesión desde la pantalla
         app = crear_app(config, ruta_base, ruta_config=ruta_config, leer_colores=lector_de_colores(ruta_config),
                         fabrica_cliente=fabrica_desde_config(config, base, ruta_config), fabrica_correo=correo,
-                        fabrica_hoja=hoja)
+                        fabrica_hoja=hoja, login_google=login)
     except (ConfigError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

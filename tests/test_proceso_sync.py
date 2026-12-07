@@ -24,6 +24,7 @@ from turnos.proceso_sync import (
     CLAVE_TURNO,
     CLAVE_ULTIMA,
     ProcesoSync,
+    avisar_sesion_nueva,
     esperar_pasada,
     estado_actual,
     pedir_sincronizacion,
@@ -380,3 +381,34 @@ def test_config_con_error_no_frena_la_sincronizacion(tmp_path, ruta, cliente):
     assert proceso._recargar_config_si_cambio() is False
     assert [e.nombre for e in proceso.config.empleadas] == ["Lara"] and "tiene un error" in avisos[-1]
     assert proceso._recargar_config_si_cambio() is False and len(avisos) == 1  # avisa una sola vez
+
+
+def test_si_se_renueva_la_sesion_desde_la_pantalla_usa_el_token_nuevo(ruta, config, cliente):
+    clientes = []
+
+    def fabrica():
+        clientes.append(cliente)
+        return cliente
+
+    reloj = Reloj()
+    avisado = []
+
+    def dormir(segundos, evento):  # mientras espera la próxima pasada, se inicia sesión desde la pantalla
+        if not avisado:
+            avisado.append(1)
+            otra = _repo(ruta)
+            avisar_sesion_nueva(otra, reloj.ahora + timedelta(seconds=1))
+            otra.conexion.close()
+        return reloj.dormir(segundos, evento)
+
+    pasadas = []
+
+    def informar(_resultado):
+        pasadas.append(1)
+        if len(pasadas) == 2:
+            proceso.detener.set()
+
+    proceso = ProcesoSync(ruta, config, fabrica, reloj=reloj, dormir=dormir, informar=informar)
+    assert proceso.correr() == 0
+    assert len(pasadas) == 2 and len(clientes) == 2  # el cliente viejo se dejó: venía con la sesión anterior
+    assert _repo(ruta).leer_estado(CLAVE_ERROR) == ""  # sin errores en el medio

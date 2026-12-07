@@ -814,3 +814,13 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .hoja-acciones { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; }
 .hoja-acciones a { font-weight: 600; }
 .hoja-acciones form { margin: 0; }
+
+/* Sesión de Google (RNF3): avisa antes de que venza y la renueva con un botón */
+.aviso-sesion { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin: 0 0 1rem; padding: 10px 12px 10px 16px; border-radius: 12px; border: 1px solid #f0d9a8; background: var(--aviso-suave); color: var(--aviso); }
+.aviso-sesion.falta { border-color: #f3c1bd; background: var(--error-suave); color: var(--error); }
+.aviso-sesion.esperando { border-color: var(--rosa-pastel); background: var(--acento-suave); color: var(--texto); }
+.aviso-sesion.listo { border-color: #b9e2cb; background: var(--exito-suave); color: var(--exito); }
+.aviso-sesion-texto { margin: 0; flex: 1 1 280px; font-weight: 600; }
+.aviso-sesion form { margin: 0; }
+.google-sesion { max-width: 560px; margin: 2rem auto 0; }
+.google-sesion h1 { font-size: 1.3rem; }
