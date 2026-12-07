@@ -824,3 +824,65 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .aviso-sesion form { margin: 0; }
 .google-sesion { max-width: 560px; margin: 2rem auto 0; }
 .google-sesion h1 { font-size: 1.3rem; }
+
+/* ---------------------------------------------------------------- horarios en pasos (Avanzados y «Cambiar horario») */
+.paso { border: 0; padding: 0; margin: 0 0 1rem; display: grid; gap: 8px; min-width: 0; }
+.paso > legend, .paso-titulo { font-weight: 800; font-size: 0.95rem; padding: 0; margin: 0 0 6px; }
+.num { display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--acento-suave); color: var(--acento-oscuro); font-size: 0.8rem; margin-right: 0.35rem; }
+.subtitulo-form { margin: 1.2rem 0 0.7rem; font-size: 1.05rem; }
+.fichas { display: flex; flex-wrap: wrap; gap: 8px; }
+.ficha { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border: 2px solid var(--apagado); border-radius: 999px; background: var(--superficie); font-weight: 700; cursor: pointer; }
+.ficha input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.ficha:has(input:checked) { background: var(--acento); border-color: var(--acento); color: #fff; }
+.ficha:has(input:checked) .punto { box-shadow: 0 0 0 2px #fff; }
+.ficha:has(input:focus-visible), .segmentado label:has(input:focus-visible) { outline: 3px solid var(--acento-oscuro); outline-offset: 2px; }
+.segmentado { display: flex; background: var(--acento-suave); border-radius: 14px; padding: 4px; gap: 4px; max-width: 420px; }
+.segmentado label { position: relative; flex: 1; min-height: 44px; display: grid; place-items: center; padding: 0 8px; border-radius: 11px; font-weight: 800; color: var(--texto-suave); cursor: pointer; text-align: center; }
+.segmentado input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.segmentado label:has(input:checked) { background: var(--superficie); color: var(--acento-oscuro); box-shadow: 0 1px 3px rgba(156, 44, 95, 0.18); }
+.opciones-grandes { display: grid; gap: 8px; max-width: 520px; }
+.opcion-grande { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; min-height: 56px; border: 2px solid var(--apagado); border-radius: 14px; background: var(--superficie); cursor: pointer; }
+.opcion-grande input { accent-color: var(--acento); margin-top: 5px; flex: none; }
+.opcion-grande small { display: block; color: var(--texto-suave); font-size: 0.82rem; font-weight: 400; line-height: 1.35; }
+.opcion-grande:has(input:checked) { border-color: var(--acento); background: var(--acento-suave); }
+.campos-cuando, .par-horas { display: grid; grid-template-columns: repeat(2, minmax(0, 11rem)); gap: 10px; }
+.campos-cuando label, .par-horas label, .campo-motivo { display: grid; gap: 4px; font-size: 0.85rem; color: var(--texto-suave); font-weight: 600; }
+.campos-cuando input, .par-horas input, .campo-motivo input { font: inherit; font-weight: 400; color: var(--texto); min-height: 46px; padding: 0 12px; border: 1.5px solid var(--apagado); border-radius: 12px; background: var(--superficie); box-sizing: border-box; width: 100%; }
+.campos-cuando input.hora, .par-horas input.hora { text-align: center; }
+.campo-motivo { max-width: 520px; }
+.campos-cuando input[aria-invalid="true"], .par-horas input[aria-invalid="true"], .campo-motivo input[aria-invalid="true"] { border-color: var(--error); }
+.sin-trabajar .tipo-cerrado { display: flex; gap: 8px 16px; flex-wrap: wrap; margin-top: 4px; }
+.sin-trabajar .tipo-cerrado label { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-weight: 600; }
+.sin-trabajar .tipo-cerrado input { accent-color: var(--acento); }
+.resumen-previo { background: var(--acento-suave); border-radius: 14px; padding: 12px 14px; margin: 0 0 1rem; display: grid; gap: 6px; max-width: 520px; }
+.rotulo { font-size: 0.75rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--acento-oscuro); }
+.resumen-texto { margin: 0; font-weight: 700; line-height: 1.4; }
+.resumen-calendar { margin: 0; font-size: 0.85rem; color: var(--texto-suave); }
+.ficha-fecha { flex: none; display: grid; place-items: center; min-width: 46px; padding: 4px 0; border-radius: 10px; background: var(--acento); color: #fff; font-size: 0.72rem; font-weight: 800; line-height: 1.15; }
+.ficha-fecha b { font-size: 1.05rem; }
+.ficha-fecha.todas { background: var(--texto-suave); }
+.lista-cerrados li { gap: 10px; }
+.lista-cerrados .cerrado-texto { flex: 1; min-width: 0; }
+
+/* ---------------------------------------------------------------- horario del local: una tarjeta por día */
+.como-leerlo { background: var(--fondo); border-radius: 14px; padding: 12px 14px; margin: 0 0 0.8rem; display: grid; gap: 8px; max-width: 520px; }
+.regla { position: relative; height: 18px; }
+.regla::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 6px; border-radius: 3px; background: var(--rosa-pastel); }
+.regla::after { content: ""; position: absolute; left: 0; width: 82%; top: 6px; height: 6px; border-radius: 3px; background: var(--acento); }
+.punto-regla { position: absolute; top: 1px; width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 3px solid var(--acento); box-sizing: border-box; z-index: 1; }
+.punto-regla.abre { left: 0; }
+.punto-regla.ultimo { left: calc(78% - 8px); }
+.punto-regla.cierra { right: 0; border-color: var(--acento-oscuro); }
+.regla-textos { display: flex; justify-content: space-between; font-size: 0.78rem; font-weight: 700; }
+.dias-local { display: grid; gap: 8px; margin: 0 0 1rem; max-width: 520px; }
+.tarjeta-dia { border: 1.5px solid var(--borde); border-radius: 14px; padding: 8px 14px 12px; display: grid; gap: 8px; background: var(--superficie); }
+.tarjeta-dia.con-error { border-color: var(--error); }
+.tarjeta-dia.no-abre { border-style: dashed; background: var(--fondo); }
+.tarjeta-dia.no-abre .horas-del-dia, .tarjeta-dia.no-abre #copiar-lunes { display: none; }
+.dia-cabecera { display: flex; justify-content: space-between; align-items: center; min-height: 44px; gap: 10px; }
+.no-abre-opcion { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-weight: 600; font-size: 0.9rem; }
+.no-abre-opcion input { width: 18px; height: 18px; accent-color: var(--acento); }
+.horas-del-dia { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.horas-del-dia label { display: grid; gap: 4px; font-size: 0.8rem; color: var(--texto-suave); font-weight: 600; line-height: 1.2; }
+.horas-del-dia input.hora { font: inherit; font-weight: 400; color: var(--texto); width: 100%; min-height: 46px; padding: 0 6px; text-align: center; box-sizing: border-box; border: 1.5px solid var(--apagado); border-radius: 12px; background: var(--superficie); }
+.tarjeta-dia #copiar-lunes { justify-self: start; }

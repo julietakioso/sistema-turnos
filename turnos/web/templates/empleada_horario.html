@@ -20,29 +20,54 @@
     </dl>
   </div>
 
-  <fieldset class="campo">
-    <legend>¿Qué cambia?</legend>
-    <div class="opciones-bloque" data-muestra="modo">
-      <label class="opcion"><input type="radio" name="modo" value="dia"{% if datos.modo == 'dia' %} checked{% endif %}> Un día</label>
-      <label class="opcion"><input type="radio" name="modo" value="desde"{% if datos.modo == 'desde' %} checked{% endif %}> Desde una fecha</label>
+  <fieldset class="campo paso">
+    <legend><span class="num">1</span> ¿Para cuándo?</legend>
+    <div class="segmentado" data-muestra="modo">
+      <label><input type="radio" name="modo" value="dia"{% if datos.modo == 'dia' %} checked{% endif %}> Unos días</label>
+      <label><input type="radio" name="modo" value="desde"{% if datos.modo == 'desde' %} checked{% endif %}> Desde una fecha</label>
     </div>
+    <p class="ayuda">«Unos días» es un día puntual o varios seguidos. «Desde una fecha» cambia su semana, por ejemplo cuando empieza o termina la facultad.</p>
   </fieldset>
 
   {# ---------------------------------------------------------------- un día #}
   <div class="parte" data-modo="dia"{% if datos.modo != 'dia' %} hidden{% endif %}>
-    <div class="campo campo-corto{% if errores.fecha %} con-error{% endif %}">
-      <label for="fecha">Día</label>
-      <input type="date" id="fecha" name="fecha" min="{{ hoy }}" value="{{ datos.fecha }}"{% if errores.fecha %} aria-invalid="true" aria-describedby="error-fecha"{% endif %}>
-      {% if errores.fecha %}<p class="error-campo" id="error-fecha">{{ errores.fecha }}</p>{% endif %}
-    </div>
-
-    <fieldset class="campo{% if errores.franjas or errores.hasta %} con-error{% endif %}">
-      <legend>Ese día</legend>
-      <div class="opciones-bloque" data-muestra="ese_dia">
-        <label class="opcion"><input type="radio" name="ese_dia" value="trabaja"{% if datos.ese_dia != 'no' %} checked{% endif %}> Trabaja en otro horario</label>
-        <label class="opcion"><input type="radio" name="ese_dia" value="no"{% if datos.ese_dia == 'no' %} checked{% endif %}> No trabaja</label>
+    <fieldset class="campo paso">
+      <legend><span class="num">2</span> ¿Qué pasa?</legend>
+      <div class="opciones-grandes" data-muestra="ese_dia">
+        <label class="opcion-grande"><input type="radio" name="ese_dia" value="no"{% if datos.ese_dia == 'no' %} checked{% endif %}><span><b>No trabaja</b><small>Todo el día</small></span></label>
+        <label class="opcion-grande"><input type="radio" name="ese_dia" value="horas"{% if datos.ese_dia == 'horas' %} checked{% endif %}><span><b>No está unas horas</b><small>Médico, trámite… el resto del día trabaja normal</small></span></label>
+        <label class="opcion-grande"><input type="radio" name="ese_dia" value="trabaja"{% if datos.ese_dia not in ('no', 'horas') %} checked{% endif %}><span><b>Trabaja en otro horario</b><small>Entra más tarde, sale antes o con horario cortado</small></span></label>
       </div>
-      <div class="parte franjas franjas-del-dia" data-ese_dia="trabaja"{% if datos.ese_dia == 'no' %} hidden{% endif %}>
+    </fieldset>
+
+    <fieldset class="campo paso{% if errores.franjas or errores.hasta or errores.fecha or errores.horario %} con-error{% endif %}">
+      <legend><span class="num">3</span> ¿Cuándo?</legend>
+      <div class="campo campo-corto{% if errores.fecha %} con-error{% endif %}">
+        <label for="fecha">Día</label>
+        <input type="date" id="fecha" name="fecha" min="{{ hoy }}" value="{{ datos.fecha }}"{% if errores.fecha %} aria-invalid="true" aria-describedby="error-fecha"{% endif %}>
+        {% if errores.fecha %}<p class="error-campo" id="error-fecha">{{ errores.fecha }}</p>{% endif %}
+      </div>
+
+      <div class="parte no-trabaja" data-ese_dia="no"{% if datos.ese_dia != 'no' %} hidden{% endif %}>
+        <label class="campo-fecha">Hasta <span class="opcional">(si son varios días)</span>
+          <input type="date" name="hasta" min="{{ hoy }}" value="{{ datos.hasta }}"{% if errores.hasta %} aria-invalid="true"{% endif %}></label>
+        {% if errores.hasta %}<p class="error-campo">{{ errores.hasta }}</p>{% endif %}
+        <p class="ayuda">En el Calendar aparece «NO DISPONIBLE - motivo - {{ empleada.nombre }}» todo el día, para que lo vean todas. Sus turnos de esos días no se borran: quedan en Verificación.</p>
+      </div>
+
+      <div class="parte franjas-horas" data-ese_dia="horas"{% if datos.ese_dia != 'horas' %} hidden{% endif %}>
+        <div class="par-horas">
+          <label>No está desde las
+            <input class="hora" name="bloq_desde" value="{{ datos.bloq_desde }}" inputmode="decimal" maxlength="5" placeholder="15:00" autocomplete="off"{% if errores.horario %} aria-invalid="true"{% endif %}></label>
+          <label>Hasta las
+            <input class="hora" name="bloq_hasta" value="{{ datos.bloq_hasta }}" inputmode="decimal" maxlength="5" placeholder="17:00" autocomplete="off"{% if errores.horario %} aria-invalid="true"{% endif %}></label>
+        </div>
+        {% if errores.horario %}<p class="error-campo">{{ errores.horario }}</p>
+        {% else %}<p class="ayuda">En el Calendar aparece «NO DISPONIBLE - motivo - {{ empleada.nombre }}» solo ese rato, y en ese rato no hay LIBRE. Los turnos que ya estaban no se borran: quedan en Verificación.</p>{% endif %}
+      </div>
+
+      <div class="parte franjas franjas-del-dia" data-ese_dia="trabaja"{% if datos.ese_dia in ('no', 'horas') %} hidden{% endif %}>
+        <span class="ayuda">Ese día trabaja de:</span>
         {% for desde, hasta in datos.franjas %}
         <div class="franja">
           <input class="hora" name="franja_desde" value="{{ desde }}" inputmode="decimal" maxlength="5" placeholder="9:00" autocomplete="off" aria-label="Ese día: desde">
@@ -55,12 +80,6 @@
         {% if errores.franjas %}<p class="error-campo">{{ errores.franjas }}</p>
         {% else %}<p class="ayuda">Solo ese día. Los LIBRE se arman con este horario.</p>{% endif %}
       </div>
-      <div class="parte no-trabaja" data-ese_dia="no"{% if datos.ese_dia != 'no' %} hidden{% endif %}>
-        <label class="campo-fecha">Hasta <span class="opcional">(si son varios días)</span>
-          <input type="date" name="hasta" min="{{ hoy }}" value="{{ datos.hasta }}"{% if errores.hasta %} aria-invalid="true"{% endif %}></label>
-        {% if errores.hasta %}<p class="error-campo">{{ errores.hasta }}</p>{% endif %}
-        <p class="ayuda">En el Calendar aparece «NO DISPONIBLE - motivo - {{ empleada.nombre }}» todo el día, para que lo vean todas. Sus turnos de esos días no se borran: quedan en Verificación.</p>
-      </div>
     </fieldset>
 
     <div class="campo campo-corto{% if errores.motivo %} con-error{% endif %}">
@@ -71,7 +90,7 @@
 
     {% if otras %}
     <fieldset class="campo">
-      <legend>También para <span class="opcional">(opcional)</span></legend>
+      <legend>Lo mismo para <span class="opcional">(opcional)</span></legend>
       <div class="opciones-bloque">
         {% for e in otras %}
         <label class="opcion"><input type="checkbox" name="tambien" value="{{ e.id }}"{% if e.id|string in datos.tambien %} checked{% endif %}> {{ e.nombre }}</label>
@@ -108,6 +127,11 @@
       {% if errores.horarios %}<p class="error-campo">{{ errores.horarios }}</p>{% endif %}
       {{ editor_semana(dias, datos.dias, errores) }}
     </fieldset>
+  </div>
+
+  <div class="resumen-previo" id="resumen-previo" data-empleada="{{ empleada.nombre }}" data-rige="{{ ahora_rige | map('join', ' ') | join(' · ') }}" aria-live="polite" hidden>
+    <span class="rotulo">Va a quedar así</span>
+    <p class="resumen-texto" id="resumen-texto"></p>
   </div>
 
   <div class="acciones">

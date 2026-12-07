@@ -198,6 +198,7 @@ PREFIJOS = {region: prefijo_telefono(region) for region, _ in PAISES_TELEFONO}
 COLOR_DESCONOCIDO = "#a38a97"
 _COLOR_HEX = re.compile(r"^#[0-9a-fA-F]{3,8}$")
 _DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
+_DIAS_CHICOS = ("LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM")
 NOMBRE_ARCHIVO_CLAVE = ".clave_sesion"
 # Con qué datos se muestra el mensaje de los recordatorios de ejemplo (Avanzados y el mail del cambio).
 EJEMPLO_MENSAJE = {"nombre": "Ana", "hora": "15:00"}
@@ -1553,11 +1554,12 @@ def crear_app(
         nombres = {e.id: e.nombre for e in cfg.empleadas}
         cerrados = [{
             "id": d.id, "cuando": describir_dias(d.desde, d.hasta), "motivo": d.motivo, "feriado": d.feriado,
+            "desde": d.desde, "dia_corto": _DIAS_CHICOS[d.desde.weekday()], "dia_num": d.desde.day,
             "empezo": d.desde < hoy, "de_una": d.empleada_id is not None,
-            "quien": "Todas" if d.empleada_id is None else nombres.get(d.empleada_id, "Empleada borrada"),
+            "quien": "Todo el local" if d.empleada_id is None else nombres.get(d.empleada_id, "Empleada borrada"),
             "fondo": fondos.get(d.empleada_id) if d.empleada_id is not None else None,
         } for d in cfg.dias_cerrados if d.hasta >= hoy]
-        quienes = [{"valor": "local", "nombre": "Todas", "fondo": None}] + [
+        quienes = [{"valor": "local", "nombre": "Todo el local", "fondo": None}] + [
             {"valor": str(e.id), "nombre": e.nombre, "fondo": fondos[e.id]} for e in cfg.empleadas]
         pendientes = sin_mandar(repositorio())
         manana = hoy + timedelta(days=1)
@@ -1568,9 +1570,23 @@ def crear_app(
             else "Todo el local",
             "fondo": fondos.get(b.bloqueo.empleada_id) if b.bloqueo.empleada_id is not None else None,
             "cuando": describir_horas(b.bloqueo.inicio, b.bloqueo.fin, cfg.zona_horaria),
+            "dia": b.bloqueo.inicio.astimezone(cfg.zona_horaria).date(),
+            "dia_corto": _DIAS_CHICOS[b.bloqueo.inicio.astimezone(cfg.zona_horaria).weekday()],
+            "dia_num": b.bloqueo.inicio.astimezone(cfg.zona_horaria).day,
             "empezo": b.bloqueo.inicio <= momento, "con_evento": bool(b.bloqueo.evento_google_id),
         } for b in repositorio().bloqueos_entre(momento, momento + timedelta(days=400))
             if es_bloqueo_de_horas(b.bloqueo, cfg.zona_horaria)]
+        sin_trabajar = sorted(
+            [dict(c, tipo="dia", orden=(c["desde"], 0)) for c in cerrados]
+            + [dict(h, tipo="horas", orden=(h["dia"], 1)) for h in bloqueos_horas], key=lambda x: x["orden"])
+        if bloqueo_escrito:
+            sin = {"cuanto": "horas", "quien": bloqueo_escrito.get("quien", ""), "desde": bloqueo_escrito.get("fecha", ""),
+                   "hasta": "", "hora_desde": bloqueo_escrito.get("desde", ""), "hora_hasta": bloqueo_escrito.get("hasta", ""),
+                   "motivo": bloqueo_escrito.get("motivo", ""), "tipo": ""}
+            errores_sin = {("desde" if k == "fecha" else k): v for k, v in (errores_bloqueo or {}).items()}
+        else:
+            sin = dict({"cuanto": "dia", "hora_desde": "", "hora_hasta": ""}, **(cerrado_escrito or {}))
+            errores_sin = dict(errores_cerrado or {})
         return render_template("nosotras_avanzados.html", pestana_activa="nosotras", subpestana="avanzados",
                                mensaje=cfg.mensaje_recordatorio if mensaje_escrito is None else mensaje_escrito,
                                mensaje_original=MENSAJE_RECORDATORIO, error_mensaje=error_mensaje,
@@ -1584,9 +1600,7 @@ def crear_app(
                                dias_cerrados=cerrados, hoy=hoy.isoformat(), quienes=quienes,
                                mail_para=mail_del_calendario(cfg), mails_sin_mandar=len(pendientes),
                                error_mail=next((c.ultimo_error for c in reversed(pendientes) if c.ultimo_error), None),
-                               cerrado_escrito=cerrado_escrito or {}, errores_cerrado=errores_cerrado or {},
-                               bloqueos_horas=bloqueos_horas, bloqueo_escrito=bloqueo_escrito or {},
-                               errores_bloqueo=errores_bloqueo or {})
+                               sin_trabajar=sin_trabajar, sin=sin, errores_sin=errores_sin)
 
     @app.get("/nosotras")
     def lista_empleadas():  # noqa: ANN202
@@ -1706,7 +1720,19 @@ def crear_app(
 
     @app.post("/nosotras/cerrados")
     def agregar_dia_cerrado():  # noqa: ANN202
+        return _cargar_dia_cerrado(request.form)
+
+    @app.post("/nosotras/sin-trabajar")
+    def agregar_sin_trabajar():  # noqa: ANN202
+        """El formulario único de Avanzados: «Todo el día» o «Unas horas» (mismo camino que las dos rutas de antes)."""
         f = request.form
+        if f.get("cuanto") == "horas":
+            return _cargar_bloqueo_horas({"quien": f.get("quien", ""), "fecha": f.get("desde", ""),
+                                          "desde": f.get("hora_desde", ""), "hasta": f.get("hora_hasta", ""),
+                                          "motivo": f.get("motivo", "")})
+        return _cargar_dia_cerrado(f)
+
+    def _cargar_dia_cerrado(f):  # noqa: ANN001, ANN202
         escrito = {k: f.get(k, "") for k in ("desde", "hasta", "motivo", "tipo", "quien")}
         cfg = cargar_config(ruta_config)
         quien = next((e for e in cfg.empleadas if str(e.id) == escrito["quien"]), None)
@@ -1875,33 +1901,18 @@ def crear_app(
         return redirect(url_for("nosotras_pase", _anchor="paso-migrar"))
 
     # ---------------------------------------------------------------- bloqueos de unas horas
-    @app.post("/nosotras/bloqueos-horas")
-    def agregar_bloqueo_horas():  # noqa: ANN202
-        """«Médico de 15 a 17»: crea en el Calendar «NO DISPONIBLE - motivo - Juli» (o «CERRADO - motivo») con
-        horario. La sincronización lo reconoce y saca los LIBRE de ese rato; los turnos que queden debajo no se
-        borran: van a Verificación."""
-        f = request.form
-        escrito = {k: f.get(k, "") for k in ("quien", "fecha", "desde", "hasta", "motivo")}
-        cfg = cargar_config(ruta_config)
-        quien = next((e for e in cfg.empleadas if str(e.id) == escrito["quien"]), None)
-        if quien is None and escrito["quien"] not in ("local", ""):
-            return mostrar_avanzados(bloqueo_escrito=escrito, errores_bloqueo={"quien": "Elegí quién no está."}), 422
-        try:
-            inicio, fin, motivo = leer_bloqueo_horas(
-                fecha=_fecha(escrito["fecha"]), desde=leer_hora(escrito["desde"]), hasta=leer_hora(escrito["hasta"]),
-                motivo=escrito["motivo"], ahora=ahora(), tz=cfg.zona_horaria, empleada=quien, empleadas=cfg.empleadas)
-        except DatosLocalInvalidosError as exc:
-            return mostrar_avanzados(bloqueo_escrito=escrito, errores_bloqueo=exc.errores), 422
+    def _leer_bloqueo(cfg, quien, *, fecha, desde, hasta, motivo):  # noqa: ANN001, ANN202
+        return leer_bloqueo_horas(fecha=_fecha(fecha), desde=leer_hora(desde), hasta=leer_hora(hasta), motivo=motivo,
+                                  ahora=ahora(), tz=cfg.zona_horaria, empleada=quien, empleadas=cfg.empleadas)
+
+    def _crear_bloqueo(cfg, quien, inicio, fin, motivo) -> tuple[str, str]:  # noqa: ANN001
+        """Lo crea en el Calendar. Devuelve (texto para la pantalla, asunto del mail). Si Google falla, NoSePuedeAgendar."""
         titulo = titulo_bloqueo_horas(motivo, quien)
-        try:
-            cliente = cliente_google()
-            if cliente is None:
-                raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
-            with _Google("no se agregó el bloqueo"):
-                cliente.crear_evento(titulo, inicio, fin, color_id=quien.color_id if quien else None)
-        except NoSePuedeAgendar as exc:
-            flash(str(exc), "error")
-            return redirect(url_for("nosotras_avanzados", _anchor="bloqueos-horas"))
+        cliente = cliente_google()
+        if cliente is None:
+            raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
+        with _Google("no se agregó el bloqueo"):
+            cliente.crear_evento(titulo, inicio, fin, color_id=quien.color_id if quien else None)
         tz = cfg.zona_horaria
         debajo = [g for g in repositorio().turnos_entre(inicio, fin)
                   if g.turno.fin > ahora() and (quien is None or g.turno.afecta_a_empleada(quien.id))]
@@ -1912,15 +1923,39 @@ def crear_app(
             texto += (f" Ojo: en ese horario ya hay {n} turno{'s' if n > 1 else ''}: no se borra{'n' if n > 1 else ''} "
                       f"y queda{'n' if n > 1 else ''} en Verificación.")
         entre_parentesis = f" ({motivo})" if motivo else ""
-        asunto = f"Turnos: {de_quien} no está {describir_horas(inicio, fin, tz)}{entre_parentesis}"
+        return texto, f"Turnos: {de_quien} no está {describir_horas(inicio, fin, tz)}{entre_parentesis}"
+
+    @app.post("/nosotras/bloqueos-horas")
+    def agregar_bloqueo_horas():  # noqa: ANN202
+        return _cargar_bloqueo_horas(request.form)
+
+    def _cargar_bloqueo_horas(f):  # noqa: ANN001, ANN202
+        """«Médico de 15 a 17»: crea en el Calendar «NO DISPONIBLE - motivo - Juli» (o «CERRADO - motivo») con
+        horario. La sincronización lo reconoce y saca los LIBRE de ese rato; los turnos que queden debajo no se
+        borran: van a Verificación."""
+        escrito = {k: f.get(k, "") for k in ("quien", "fecha", "desde", "hasta", "motivo")}
+        cfg = cargar_config(ruta_config)
+        quien = next((e for e in cfg.empleadas if str(e.id) == escrito["quien"]), None)
+        if quien is None and escrito["quien"] not in ("local", ""):
+            return mostrar_avanzados(bloqueo_escrito=escrito, errores_bloqueo={"quien": "Elegí quién no está."}), 422
+        try:
+            inicio, fin, motivo = _leer_bloqueo(cfg, quien, fecha=escrito["fecha"], desde=escrito["desde"],
+                                                hasta=escrito["hasta"], motivo=escrito["motivo"])
+        except DatosLocalInvalidosError as exc:
+            return mostrar_avanzados(bloqueo_escrito=escrito, errores_bloqueo=exc.errores), 422
+        try:
+            texto, asunto = _crear_bloqueo(cfg, quien, inicio, fin, motivo)
+        except NoSePuedeAgendar as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("nosotras_avanzados", _anchor="dias-cerrados"))
         flash(texto + avisar_por_mail(asunto, _para_el_mail(texto)), "exito")
         avisar_y_sincronizar(cfg)
-        return redirect(url_for("nosotras_avanzados", _anchor="bloqueos-horas"))
+        return redirect(url_for("nosotras_avanzados", _anchor="dias-cerrados"))
 
     @app.post("/nosotras/bloqueos-horas/<int:bloqueo_id>/quitar")
     def quitar_bloqueo_horas(bloqueo_id: int):  # noqa: ANN202
         """Saca un bloqueo de unas horas del Calendar. Si ya empezó no se borra (RNF9)."""
-        volver = url_for("nosotras_avanzados", _anchor="bloqueos-horas")
+        volver = url_for("nosotras_avanzados", _anchor="dias-cerrados")
         cfg = cargar_config(ruta_config)
         b = repositorio().obtener_bloqueo(bloqueo_id)
         if b is None or not b.bloqueo.evento_google_id:
@@ -1948,6 +1983,7 @@ def crear_app(
     def _datos_cambiar_horario(empleada: Empleada, hoy: date) -> dict:
         """Lo que trae el formulario al abrirse: uno ya cargado para cambiarlo (?dia= o ?desde=), o uno nuevo."""
         datos = {"modo": "dia", "fecha": "", "ese_dia": "trabaja", "franjas": [("", "")], "hasta": "", "motivo": "",
+                 "bloq_desde": "", "bloq_hasta": "",
                  "tambien": set(), "desde": "", "dias": _dias_del_formulario(empleada.horario_semanal(hoy)),
                  "cambio_fin": "aviso", "cambio_hasta": "", "original_dia": "", "original_desde": ""}
         especial = empleada.dia_especial(_fecha(request.args.get("dia", "")) or date.min)
@@ -1997,7 +2033,8 @@ def crear_app(
                 horarios[d] = pares
         franjas = [(a, b) for a, b in zip_longest(f.getlist("franja_desde"), f.getlist("franja_hasta"), fillvalue="")]
         datos = {"modo": "desde" if f.get("modo") == "desde" else "dia", "fecha": f.get("fecha", ""),
-                 "ese_dia": "no" if f.get("ese_dia") == "no" else "trabaja",
+                 "ese_dia": f.get("ese_dia") if f.get("ese_dia") in ("no", "horas") else "trabaja",
+                 "bloq_desde": f.get("bloq_desde", ""), "bloq_hasta": f.get("bloq_hasta", ""),
                  "franjas": [p for p in franjas if p[0].strip() or p[1].strip()] or [("", "")],
                  "hasta": f.get("hasta", ""), "motivo": f.get("motivo", ""), "tambien": set(f.getlist("tambien")),
                  "desde": f.get("desde", ""), "dias": dias,
@@ -2029,6 +2066,32 @@ def crear_app(
         else:
             elegidas = [empleada] + [e for e in cfg.empleadas if e.id != empleada_id and str(e.id) in datos["tambien"]]
             fecha = _fecha(datos["fecha"])
+            if datos["ese_dia"] == "horas":
+                # «No está unas horas»: un bloqueo con horario en el Calendar, para ella (y las que se marquen).
+                leidos = []
+                for e in elegidas:
+                    try:
+                        leidos.append((e, *_leer_bloqueo(cfg, e, fecha=datos["fecha"], desde=datos["bloq_desde"],
+                                                         hasta=datos["bloq_hasta"], motivo=datos["motivo"])))
+                    except DatosLocalInvalidosError as exc:
+                        quien = "" if e.id == empleada_id else f"{e.nombre}: "
+                        return mostrar_cambiar_horario(cfg, empleada, datos,
+                                                       {k: quien + v for k, v in exc.errores.items()}), 422
+                hechos, fallo = [], None
+                for e, inicio, fin, limpio in leidos:
+                    try:
+                        texto, asunto = _crear_bloqueo(cfg, e, inicio, fin, limpio)
+                    except NoSePuedeAgendar as exc:
+                        fallo = str(exc)
+                        break
+                    hechos.append(e)
+                    flash(texto, "exito")
+                if fallo:
+                    flash(fallo, "error")
+                    if not hechos:
+                        return mostrar_cambiar_horario(cfg, empleada, datos), 503
+                avisar_y_sincronizar(cfg)
+                return redirect(url_for("lista_empleadas", resaltar=empleada_id, _anchor=f"empleada-{empleada_id}"))
             if datos["ese_dia"] == "no":
                 errores: dict[str, str] = {}
                 if fecha is None:

@@ -440,7 +440,7 @@ def test_nosotras_tiene_empleadas_y_avanzados(navegador):
     assert 'href="/nosotras/1/horario">Cambiar horario' in texto and "form-horario-local" not in texto
     texto = _texto(navegador.get("/nosotras/avanzados"))
     assert 'aria-current="page">Avanzados' in texto
-    for seccion in ("Feriados y días sin trabajar", "Horario del local", "¿Quién no trabaja?"):
+    for seccion in ("Días y horas sin trabajar", "Horario del local", "¿Quién no está?", "¿Cuánto tiempo?", "¿Cuándo?"):
         assert seccion in texto
     assert all(f'name="quien" value="{v}"' in texto for v in ("local", "1", "2"))
 
@@ -746,7 +746,7 @@ def test_quitar_un_bloqueo_de_unas_horas(navegador_google, ruta_config, servicio
     from turnos.modelos import Bloqueo
     futuro = repo.insertar_bloqueo(Bloqueo(ini, fin, empleada_id=1, evento_google_id=evento["id"], motivo="Médico"),
                                    "NO DISPONIBLE - Médico - Lara", "4")
-    # Uno de día completo no se lista acá (va en «Feriados y días sin trabajar»), y uno que ya empezó no se quita.
+    # Uno de día completo no se lista como bloqueo de horas (va con los días sin trabajar), y uno que ya empezó no se quita.
     dia_completo = repo.insertar_bloqueo(
         Bloqueo(datetime.combine(dia, time(0), tzinfo=TZ), datetime.combine(dia + timedelta(days=1), time(0), tzinfo=TZ),
                 evento_google_id="completo"), "CERRADO - Feriado", None)
@@ -757,7 +757,7 @@ def test_quitar_un_bloqueo_de_unas_horas(navegador_google, ruta_config, servicio
 
     texto = _texto(navegador.get("/nosotras/avanzados"))
     assert "NO DISPONIBLE - Médico - Lara" in texto and "Ya empezó" in texto
-    assert "CERRADO - Feriado" not in texto.split('id="bloqueos-horas"')[1].split("</section>")[0]
+    assert "CERRADO - Feriado" not in texto
     assert f"/nosotras/bloqueos-horas/{futuro.bloqueo.id}/quitar" in texto
     assert f"/nosotras/bloqueos-horas/{empezado.bloqueo.id}/quitar" not in texto
 
@@ -768,3 +768,89 @@ def test_quitar_un_bloqueo_de_unas_horas(navegador_google, ruta_config, servicio
     respuesta = navegador.post(f"/nosotras/bloqueos-horas/{futuro.bloqueo.id}/quitar", data={"csrf": _csrf(navegador)})
     assert respuesta.status_code == 302 and servicio_falso.eventos_activos() == []
     assert "Listo: se sacó «NO DISPONIBLE - Médico - Lara»" in _texto(navegador.get("/nosotras/avanzados"))
+
+
+# ---------------------------------------------------------------- formulario único de Avanzados y «No está unas horas»
+def test_avanzados_junta_dias_y_horas_en_un_solo_formulario(navegador_google):
+    texto = _texto(navegador_google.get("/nosotras/avanzados"))
+    assert texto.count('<form class="sin-trabajar"') == 1 and 'action="/nosotras/sin-trabajar"' in texto
+    for pedazo in ('name="cuanto" value="dia"', 'name="cuanto" value="horas"', 'name="hora_desde"', 'name="hora_hasta"',
+                   'id="resumen-previo"', "Va a quedar así"):
+        assert pedazo in texto
+    assert 'id="bloqueos-horas"' not in texto and "Feriados y días sin trabajar" not in texto
+
+
+def test_formulario_unico_unas_horas(navegador_google, servicio_falso):
+    navegador = navegador_google
+    dia = _miercoles_en()
+    respuesta = navegador.post("/nosotras/sin-trabajar", data={
+        "quien": "1", "cuanto": "horas", "desde": dia.isoformat(), "hora_desde": "15", "hora_hasta": "17:30",
+        "motivo": "médico", "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302
+    [evento] = servicio_falso.eventos_activos()
+    assert evento["summary"] == "NO DISPONIBLE - Médico - Lara"
+    assert evento["start"]["dateTime"].startswith(f"{dia.isoformat()}T15:00:00")
+    texto = _texto(navegador.get("/nosotras/avanzados"))
+    assert "Lara no está" in texto and "de 15:00 a 17:30" in texto  # el aviso; la lista lo muestra al sincronizar
+
+
+def test_formulario_unico_todo_el_dia(navegador_google, ruta_config):
+    navegador = navegador_google
+    dia = _miercoles_en(6)
+    respuesta = navegador.post("/nosotras/sin-trabajar", data={
+        "quien": "local", "cuanto": "dia", "desde": dia.isoformat(), "hasta": "", "motivo": "Navidad",
+        "tipo": "feriado", "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302
+    [cerrado] = cargar_config(ruta_config).dias_cerrados
+    assert cerrado.desde == dia and cerrado.feriado and cerrado.motivo == "Navidad"
+    texto = _texto(navegador.get("/nosotras/avanzados"))
+    assert "Todo el local" in texto and "Navidad" in texto
+
+
+def test_formulario_unico_con_errores_vuelve_con_lo_escrito(navegador_google, servicio_falso):
+    navegador = navegador_google
+    dia = _miercoles_en()
+    respuesta = navegador.post("/nosotras/sin-trabajar", data={
+        "quien": "1", "cuanto": "horas", "desde": dia.isoformat(), "hora_desde": "17", "hora_hasta": "15",
+        "motivo": "Médico", "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 422
+    texto = _texto(respuesta)
+    assert "La hora de fin tiene que ser después" in texto
+    assert 'name="hora_desde" value="17"' in texto and 'value="horas" checked' in texto
+    assert servicio_falso.eventos_activos() == []
+
+
+def test_horario_del_local_en_tarjetas_por_dia(navegador):
+    texto = _texto(navegador.get("/nosotras/avanzados"))
+    assert texto.count('class="tarjeta-dia') == 7 and 'id="copiar-lunes"' in texto
+    assert all(f'name="{campo}_{i}"' in texto for i in range(7) for campo in ("abre", "ultimo", "cierra", "no_abre"))
+    assert texto.index('name="abre_0"') < texto.index('name="ultimo_0"') < texto.index('name="cierra_0"')
+
+
+def test_cambiar_horario_no_esta_unas_horas(navegador_google, servicio_falso):
+    navegador = navegador_google
+    dia = _miercoles_en()
+    texto = _texto(navegador.get("/nosotras/1/horario"))
+    assert "¿Qué pasa?" in texto and 'name="bloq_desde"' in texto and 'value="horas"' in texto
+    respuesta = navegador.post("/nosotras/1/horario", data={
+        "modo": "dia", "fecha": dia.isoformat(), "ese_dia": "horas", "bloq_desde": "15", "bloq_hasta": "17",
+        "motivo": "médico", "tambien": "2", "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302
+    titulos = sorted(e["summary"] for e in servicio_falso.eventos_activos())
+    assert titulos == ["NO DISPONIBLE - Médico - Lara", "NO DISPONIBLE - Médico - Nati"]
+
+
+def test_cambiar_horario_no_esta_unas_horas_con_datos_malos(navegador_google, servicio_falso):
+    navegador = navegador_google
+    dia = _miercoles_en()
+
+    def probar(**cambios):
+        datos = {"modo": "dia", "fecha": dia.isoformat(), "ese_dia": "horas", "bloq_desde": "15", "bloq_hasta": "17",
+                 "motivo": "", "csrf": _csrf(navegador)} | cambios
+        return navegador.post("/nosotras/1/horario", data=datos)
+
+    assert "La hora de fin tiene que ser después" in _texto(probar(bloq_hasta="14"))
+    assert "Elegí el día." in _texto(probar(fecha=""))
+    resp = probar(bloq_desde="19")
+    assert resp.status_code == 422 and 'name="bloq_desde" value="19"' in _texto(resp)
+    assert servicio_falso.eventos_activos() == []
