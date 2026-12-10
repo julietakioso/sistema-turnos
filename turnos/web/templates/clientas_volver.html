@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% block titulo %}Invitar a volver · MiAgendita{% endblock %}
+{% block contenido %}
+<a href="{{ url_for('lista_clientas') }}" class="volver">‹ Volver a Clientas</a>
+<h1>Invitar a volver</h1>
+<p class="bajada-volver">Las clientas que hace más de un mes que no vienen y no tienen turno agendado. Mandales un mensaje con <b>{{ descuento_guardado }}</b> de descuento.</p>
+
+<details class="tarjeta ajustes-volver" id="descuento-mensaje"{% if errores %} open{% endif %}>
+  <summary><span>Descuento: <b>{{ descuento_guardado }}</b></span> <span class="cambiar">Cambiar el descuento o el mensaje</span></summary>
+  <form method="post" action="{{ url_for('guardar_volver') }}" id="form-mensaje" novalidate>
+    <input type="hidden" name="csrf" value="{{ token_csrf }}">
+    <div class="campo campo-descuento{% if errores.descuento %} con-error{% endif %}">
+      <label for="descuento">Descuento</label>
+      <input id="descuento" name="descuento" value="{{ descuento }}" maxlength="{{ max_descuento }}" placeholder="10% o $5.000" autocomplete="off"{% if errores.descuento %} aria-invalid="true" aria-describedby="error-descuento" autofocus{% endif %}>
+      {% if errores.descuento %}<p class="error-campo" id="error-descuento">{{ errores.descuento }}</p>
+      {% else %}<p class="ayuda-campo">Por ejemplo, 10% o $5.000.</p>{% endif %}
+    </div>
+    <p class="etiqueta-mensaje">Mensaje <span class="texto-suave">(tocá una marca para agregarla donde está el cursor)</span></p>
+    <ul class="marcas" aria-label="Marcas que se reemplazan">
+      <li><button type="button" class="marca" data-marca="{nombre}">{nombre}</button> su nombre</li>
+      <li><button type="button" class="marca" data-marca="{descuento}">{descuento}</button> el descuento</li>
+    </ul>
+    <label class="visualmente-oculto" for="mensaje">Mensaje</label>
+    <textarea id="mensaje" name="mensaje" rows="4" maxlength="{{ max_mensaje }}"{% if errores.mensaje %} aria-invalid="true" aria-describedby="error-mensaje"{% if not errores.descuento %} autofocus{% endif %}{% endif %}>{{ mensaje }}</textarea>
+    {% if errores.mensaje %}<p class="error-campo" id="error-mensaje">{{ errores.mensaje }}</p>{% endif %}
+    <figure class="ejemplo-mensaje">
+      <figcaption>Así le llega a {{ ejemplo_nombre }}:</figcaption>
+      <p class="globo" id="vista-mensaje" data-nombre="{{ ejemplo_nombre }}" data-descuento="{{ descuento }}">{{ vista_mensaje }}</p>
+    </figure>
+    <div class="acciones">
+      <button type="submit" class="boton">Guardar</button>
+      {% if mensaje_cambiado %}<button type="submit" name="accion" value="original" class="boton-texto" title="{{ mensaje_original }}">Volver al mensaje de siempre</button>{% endif %}
+    </div>
+  </form>
+</details>
+
+{% if filas %}
+{% set total = filas | length %}
+<div class="progreso-recordatorios{% if enviadas == total %} completo{% endif %}" id="progreso" data-total="{{ total }}">
+  <p class="progreso-texto" role="status">
+    <span class="falta"><b class="cuantos">{{ enviadas }}</b> de {{ total }} {{ 'invitada' if total == 1 else 'invitadas' }}</span>
+    <span class="listo">Listo: {{ 'se la invitó' if total == 1 else 'se invitó a las ' ~ total }}.</span>
+  </p>
+  <div class="barra-progreso" aria-hidden="true"><span style="width: {{ (100 * enviadas / total) | round(1) }}%"></span></div>
+</div>
+
+<form method="post" action="{{ url_for('elegir_whatsapp') }}" class="como-abre-whatsapp">
+  <input type="hidden" name="csrf" value="{{ token_csrf }}">
+  <input type="hidden" name="volver" value="{{ volver }}">
+  {% if whatsapp_en == 'web' %}
+  <p>Los botones abren <b>WhatsApp Web</b>, en una pestaña aparte. <button type="submit" name="en" value="app" class="link-boton">Usar la app de WhatsApp</button></p>
+  {% else %}
+  <p>Los botones abren la <b>app de WhatsApp</b> con el chat y el mensaje listos. ¿Esta compu no tiene la app? <button type="submit" name="en" value="web" class="link-boton">Usar WhatsApp Web</button></p>
+  {% endif %}
+</form>
+
+<ol class="lista-recordatorios lista-volver">
+  {% for r in filas %}
+  <li class="recordatorio{% if r.enviada %} enviado{% endif %}" id="volver-{{ r.clienta_id }}">
+    <span class="hace-volver" aria-label="Hace {{ r.hace }} {{ r.hace_unidad }}"><b>{{ r.hace }}</b> {{ r.hace_unidad }}</span>
+    <div class="datos-recordatorio">
+      <p class="quien"><b>{{ r.nombre }}</b>{% if r.telefono %} <span class="telefono">{{ r.telefono }}</span>{% endif %}</p>
+      <p class="ultimo-turno">Último turno: {{ r.ultimo_texto }}</p>
+    </div>
+    <div class="acciones-recordatorio">
+      <div class="si-pendiente">
+        {% if r.link %}
+        <a class="boton abrir-whatsapp" href="{{ r.link }}"{% if whatsapp_en == 'web' %} target="whatsapp"{% endif %} title="{{ r.mensaje }}"><svg class="icono-chat" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5c-4.4 0-8 3-8 6.8 0 2 1 3.8 2.7 5L4 17.5l3.6-1.8c.8.2 1.6.3 2.4.3 4.4 0 8-3 8-6.7s-3.6-6.8-8-6.8z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>WhatsApp</a>
+        {% else %}
+        <p class="falta-telefono">No tiene teléfono cargado. <a href="{{ url_for('editar_clienta', clienta_id=r.clienta_id, volver=volver) }}">Cargarlo</a></p>
+        {% endif %}
+        <div class="otras-acciones">
+          <form method="post" action="{{ url_for('marcar_volver') }}" class="form-recordatorio marcar">
+            <input type="hidden" name="csrf" value="{{ token_csrf }}">
+            <input type="hidden" name="clienta_id" value="{{ r.clienta_id }}">
+            <input type="hidden" name="ultimo" value="{{ r.ultimo }}">
+            <button type="submit" class="boton-texto chico">Ya se lo mandé</button>
+          </form>
+          <form method="post" action="{{ url_for('ignorar_volver') }}" class="form-ignorar">
+            <input type="hidden" name="csrf" value="{{ token_csrf }}">
+            <input type="hidden" name="clienta_id" value="{{ r.clienta_id }}">
+            <input type="hidden" name="ultimo" value="{{ r.ultimo }}">
+            <button type="submit" class="boton-texto chico" title="Por esta vez: si vuelve a venir y pasa otro mes sin turno, aparece de nuevo">Ignorar</button>
+          </form>
+        </div>
+      </div>
+      <div class="si-enviado">
+        <p class="enviado-texto"><span aria-hidden="true">✓</span> Invitada <span class="enviado-cuando">{{ r.enviada or "" }}</span></p>
+        <div class="enviado-acciones">
+          {% if r.link %}<a class="boton-texto chico abrir-whatsapp" href="{{ r.link }}"{% if whatsapp_en == 'web' %} target="whatsapp"{% endif %} title="{{ r.mensaje }}">Abrir de nuevo</a>{% endif %}
+          <form method="post" action="{{ url_for('desmarcar_volver') }}" class="form-recordatorio desmarcar">
+            <input type="hidden" name="csrf" value="{{ token_csrf }}">
+            <input type="hidden" name="clienta_id" value="{{ r.clienta_id }}">
+            <button type="submit" class="boton-texto chico">Desmarcar</button>
+          </form>
+        </div>
+      </div>
+      <p class="error-recordatorio" role="alert" hidden></p>
+    </div>
+  </li>
+  {% endfor %}
+</ol>
+{% else %}
+<div class="tarjeta sin-turnos">
+  <p>Por ahora no hay a quién invitar: {{ 'las que quedan' if ignoradas else 'todas' }} vinieron en el último mes o tienen turno agendado.</p>
+  {% if not busqueda %}<p class="texto-suave">El sistema sabe cuándo vino cada una desde que anota los turnos. Para lo de antes, buscalo en el Calendar (abajo).</p>{% endif %}
+</div>
+{% endif %}
+
+{% if ignoradas %}
+<details class="ignoradas">
+  <summary>{{ ignoradas | length }} {{ 'ignorada' if ignoradas | length == 1 else 'ignoradas' }} por esta vez</summary>
+  <p class="texto-suave">No aparecen hasta que vuelvan a venir y pase otro mes sin turno.</p>
+  <ul>
+    {% for r in ignoradas %}
+    <li id="volver-{{ r.clienta_id }}">
+      <span><b>{{ r.nombre }}</b> <span class="texto-suave">· último turno: {{ r.ultimo_texto }}</span></span>
+      <form method="post" action="{{ url_for('desmarcar_volver') }}">
+        <input type="hidden" name="csrf" value="{{ token_csrf }}">
+        <input type="hidden" name="clienta_id" value="{{ r.clienta_id }}">
+        <input type="hidden" name="de" value="ignoradas">
+        <button type="submit" class="boton-texto chico">Volver a mostrar</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</details>
+{% endif %}
+
+<section class="tarjeta buscar-visitas" id="buscar-visitas">
+  <h2>¿Y las que vinieron antes?</h2>
+  <p class="texto-suave">El sistema anota cada turno desde que lo usás. Para saber cuándo vino cada una antes, se puede buscar en los turnos del Calendar: solo los lee, no cambia nada.{% if busqueda %} La última vez se buscó {{ busqueda.cuando }}, desde el {{ busqueda.desde }}.{% endif %}</p>
+  <form method="post" action="{{ url_for('buscar_visitas') }}" class="form-buscar-visitas" data-esperando="Buscando…">
+    <input type="hidden" name="csrf" value="{{ token_csrf }}">
+    <label for="meses">Los turnos de los últimos</label>
+    <select id="meses" name="meses">
+      {% for m in meses_a_buscar %}<option value="{{ m }}"{% if m == 6 %} selected{% endif %}>{{ m }} meses</option>{% endfor %}
+    </select>
+    <button type="submit" class="boton-secundario">Buscar en el Calendar</button>
+  </form>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='recordatorios.js') }}"></script>
+<script src="{{ url_for('static', filename='volver.js') }}"></script>{% endblock %}

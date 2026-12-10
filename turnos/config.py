@@ -14,8 +14,11 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from turnos.modelos import (
+    DESCUENTO_VOLVER,
+    MAX_DESCUENTO,
     MAX_MENSAJE_RECORDATORIO,
     MENSAJE_RECORDATORIO,
+    MENSAJE_VOLVER,
     CambioDeHorario,
     ConfigSistema,
     DiaCerrado,
@@ -48,7 +51,7 @@ SEMANAS_DE_LIBRE = 9
 # ``semanas_libre_adelante`` era la de antes (6 en config.example.json); ahora son siempre 2 meses.
 CLAVES_RETIRADAS = frozenset({"semanas_libre_adelante"})
 # Claves del sistema que se escriben solo si no tienen el valor de siempre: si no están, se borran del archivo.
-CLAVES_OPCIONALES = frozenset({"semanas_de_libre", "mensaje_recordatorio"})
+CLAVES_OPCIONALES = frozenset({"semanas_de_libre", "mensaje_recordatorio", "descuento_volver", "mensaje_volver"})
 
 
 class ConfigError(ValueError):
@@ -281,6 +284,13 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
     mensaje = data.get("mensaje_recordatorio", MENSAJE_RECORDATORIO)
     if not isinstance(mensaje, str) or not mensaje.strip() or len(mensaje) > MAX_MENSAJE_RECORDATORIO:
         raise ConfigError(f"mensaje_recordatorio debe ser un texto de 1 a {MAX_MENSAJE_RECORDATORIO} letras.")
+    descuento_volver = data.get("descuento_volver", DESCUENTO_VOLVER)
+    if not isinstance(descuento_volver, str) or not descuento_volver.strip() or len(descuento_volver) > MAX_DESCUENTO:
+        raise ConfigError(f"descuento_volver debe ser un texto de 1 a {MAX_DESCUENTO} letras (por ejemplo «10%»).")
+    mensaje_volver = data.get("mensaje_volver", MENSAJE_VOLVER)
+    if (not isinstance(mensaje_volver, str) or not mensaje_volver.strip()
+            or len(mensaje_volver) > MAX_MENSAJE_RECORDATORIO):
+        raise ConfigError(f"mensaje_volver debe ser un texto de 1 a {MAX_MENSAJE_RECORDATORIO} letras.")
 
     empleadas_raw = data.get("empleadas")
     if not isinstance(empleadas_raw, list) or not empleadas_raw:
@@ -369,6 +379,8 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
         horario_local=horario_local,
         dias_cerrados=dias_cerrados,
         mensaje_recordatorio=mensaje,
+        descuento_volver=descuento_volver,
+        mensaje_volver=mensaje_volver,
     )
 
 
@@ -386,6 +398,8 @@ def config_a_dict(config: ConfigSistema) -> dict[str, Any]:
            if config.semanas_libre_adelante != SEMANAS_DE_LIBRE else {}),
         **({"mensaje_recordatorio": config.mensaje_recordatorio}
            if config.mensaje_recordatorio != MENSAJE_RECORDATORIO else {}),
+        **({"descuento_volver": config.descuento_volver} if config.descuento_volver != DESCUENTO_VOLVER else {}),
+        **({"mensaje_volver": config.mensaje_volver} if config.mensaje_volver != MENSAJE_VOLVER else {}),
         "intervalo_sync_segundos": config.intervalo_sync_segundos,
         "ultimo_turno": config.ultimo_turno.strftime("%H:%M"),
         **({"horario_local": {

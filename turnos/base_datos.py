@@ -107,6 +107,22 @@ CREATE TABLE IF NOT EXISTS recordatorios (
     PRIMARY KEY (clienta_id, fecha)
 );
 
+-- Invitar a volver (Clientas). El último turno de cada clienta sale de la tabla turnos; para lo de antes de que el
+-- sistema anotara los turnos, el último que se encontró en el Calendar (se busca desde esa pantalla).
+CREATE TABLE IF NOT EXISTS visitas_del_calendar (
+    clienta_id INTEGER PRIMARY KEY REFERENCES clientas(id) ON DELETE CASCADE,
+    fecha TEXT NOT NULL            -- AAAA-MM-DD
+);
+
+-- A quién ya se le mandó el descuento (o se ignoró), para su último turno de ese momento. Si vuelve a venir, su
+-- último turno cambia y esto deja de valer: al mes, si no volvió, aparece de nuevo.
+CREATE TABLE IF NOT EXISTS invitaciones (
+    clienta_id INTEGER PRIMARY KEY REFERENCES clientas(id) ON DELETE CASCADE,
+    ultimo_turno TEXT NOT NULL,    -- AAAA-MM-DD
+    estado TEXT NOT NULL CHECK (estado IN ('enviada', 'ignorada')),
+    cuando TEXT NOT NULL           -- UTC
+);
+
 -- Mails del sistema (los cambios de Nosotras → Avanzados): se mandan enseguida y, si no se puede, la
 -- sincronización los reintenta.
 CREATE TABLE IF NOT EXISTS correos (

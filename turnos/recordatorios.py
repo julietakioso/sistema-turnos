@@ -142,10 +142,14 @@ def texto_del_dia(fecha: date, hoy: date) -> str:
     return f"mañana {dia}" if fecha == hoy + timedelta(days=1) else f"el {dia}"
 
 
+def reemplazar_marcas(plantilla: str, valores: dict[str, str]) -> str:
+    """Cambia cada marca ({nombre}, {dia}...) por su valor; las que no conoce quedan como están."""
+    return _MARCA.sub(lambda m: valores.get(_clave_de_marca(m.group(1)), m.group(0)), plantilla)
+
+
 def armar_mensaje(plantilla: str, *, nombre: str, fecha: date, hora: str, hoy: date) -> str:
     """El mensaje con {nombre}, {dia} y {hora} reemplazados."""
-    valores = {"nombre": nombre, "dia": texto_del_dia(fecha, hoy), "hora": hora}
-    return _MARCA.sub(lambda m: valores.get(_clave_de_marca(m.group(1)), m.group(0)), plantilla)
+    return reemplazar_marcas(plantilla, {"nombre": nombre, "dia": texto_del_dia(fecha, hoy), "hora": hora})
 
 
 def mensaje_para(recordatorio: Recordatorio, plantilla: str, hoy: date) -> str:
@@ -160,8 +164,9 @@ def link_para(recordatorio: Recordatorio, mensaje: str, *, en: str = ABRIR_EN_AP
     return generar_link_whatsapp(telefono, mensaje, en=en) if telefono else None
 
 
-def leer_mensaje(texto: str) -> str:
-    """Revisa el mensaje escrito en Avanzados y lo devuelve prolijo (sin espacios de más al final)."""
+def leer_mensaje(texto: str, marcas: tuple[str, ...] = MARCAS) -> str:
+    """Revisa el mensaje escrito (el de los recordatorios, en Avanzados, o el de otra pantalla con sus ``marcas``)
+    y lo devuelve prolijo (sin espacios de más al final)."""
     limpio = "\n".join(linea.rstrip() for linea in texto.replace("\r\n", "\n").strip().split("\n"))
     if not limpio:
         raise MensajeInvalidoError("Escribí el mensaje.")
@@ -169,10 +174,12 @@ def leer_mensaje(texto: str) -> str:
         raise MensajeInvalidoError(
             f"Es muy largo: puede tener hasta {MAX_MENSAJE_RECORDATORIO} letras (tiene {len(limpio)})."
         )
-    raras = [f"{{{m}}}" for m in dict.fromkeys(_MARCA.findall(limpio)) if _clave_de_marca(m) not in MARCAS]
+    raras = [f"{{{m}}}" for m in dict.fromkeys(_MARCA.findall(limpio)) if _clave_de_marca(m) not in marcas]
     if raras:
         que = " ni ".join(raras) if len(raras) <= 2 else ", ".join(raras)
-        raise MensajeInvalidoError(f"No sé qué poner en {que}: se puede usar {{nombre}}, {{dia}} y {{hora}}.")
+        validas = [f"{{{m}}}" for m in marcas]
+        lista = validas[0] if len(validas) == 1 else ", ".join(validas[:-1]) + " y " + validas[-1]
+        raise MensajeInvalidoError(f"No sé qué poner en {que}: se puede usar {lista}.")
     return limpio
 
 

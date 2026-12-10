@@ -122,7 +122,15 @@ from turnos.local import (
     titulo_dia_cerrado,
     turnos_fuera_del_horario,
 )
-from turnos.modelos import MAX_MENSAJE_RECORDATORIO, MENSAJE_RECORDATORIO, ConfigSistema, DiaCerrado, Empleada
+from turnos.modelos import (
+    MAX_DESCUENTO,
+    MAX_MENSAJE_RECORDATORIO,
+    MENSAJE_RECORDATORIO,
+    MENSAJE_VOLVER,
+    ConfigSistema,
+    DiaCerrado,
+    Empleada,
+)
 from turnos.pase import (
     PaseError,
     TrabajoPase,
@@ -170,6 +178,7 @@ from turnos.telefonos import (
     ABRIR_EN_WEB,
     PAISES_TELEFONO,
     formatear_telefono_visual,
+    generar_link_whatsapp,
     prefijo_telefono,
     separar_telefono_para_formulario,
 )
@@ -191,6 +200,21 @@ from turnos.verificacion import (
     pasar_a_bloqueo,
     vincular_clienta,
 )
+from turnos.volver import (
+    MESES_A_BUSCAR,
+    DescuentoInvalidoError,
+    ParaVolver,
+    anotar,
+    buscar_visitas_en_calendar,
+    leer_descuento,
+    leer_mensaje_volver,
+    para_volver,
+    pendientes,
+    turnos_de_la_clienta,
+    ultima_busqueda,
+)
+from turnos.volver import armar_mensaje as armar_mensaje_volver
+from turnos.volver import desmarcar as desmarcar_invitacion
 
 PESTANAS: tuple[tuple[str, str], ...] = (
     ("agenda", "Agenda"),
@@ -321,6 +345,21 @@ def _fecha_larga(fecha: date, hoy: date) -> str:
         texto += f" de {fecha.year}"
     cerca = {hoy: "Hoy", hoy + timedelta(days=1): "Mañana", hoy - timedelta(days=1): "Ayer"}.get(fecha)
     return f"{cerca}, {texto[0].lower()}{texto[1:]}" if cerca else texto
+
+
+def _dia_en_texto(fecha: date, hoy: date) -> str:
+    """«martes 10 de noviembre», «ayer, miércoles 9 de diciembre» o «10 de noviembre de 2025» si es de otro año."""
+    texto = _fecha_larga(fecha, hoy)
+    return texto[0].lower() + texto[1:]
+
+
+def _hace_cuanto(ultimo: date, hoy: date) -> tuple[str, str]:
+    """Cuánto hace que vino, en número y unidad: («1», «mes»), («3», «meses») o («+1», «año»)."""
+    meses = (hoy.year - ultimo.year) * 12 + hoy.month - ultimo.month - (hoy.day < ultimo.day)
+    if meses >= 12:
+        return "+1", "año"
+    meses = max(meses, 1)
+    return str(meses), "mes" if meses == 1 else "meses"
 
 
 def _dia_y_hora(momento: datetime, hoy: date) -> str:
@@ -628,6 +667,7 @@ def crear_app(
             busqueda=busqueda,
             resaltar=resaltar,
             recien=recien,
+            para_volver=pendientes(para_volver(repositorio(), ahora())),
             **datos_de_la_hoja(),
         )
 
@@ -713,6 +753,13 @@ def crear_app(
 
     def _mostrar_formulario(clienta, datos, errores=None, duplicada=None):  # noqa: ANN001, ANN202
         volver = request.values.get("volver", "")
+        ultimo_texto = proximo_texto = None
+        if clienta is not None:
+            momento = ahora()
+            ultimo, proximo = turnos_de_la_clienta(repositorio(), clienta.id, momento)
+            ultimo_texto = _dia_en_texto(ultimo, momento.date()) if ultimo else None
+            if proximo:
+                proximo_texto = f"{_dia_en_texto(proximo.date(), momento.date())} a las {texto_hora(proximo.time())}"
         return render_template(
             "clienta_form.html",
             pestana_activa="clientas",
@@ -723,6 +770,8 @@ def crear_app(
             paises=PAISES_TELEFONO,
             prefijos=PREFIJOS,
             volver=volver if _es_ruta_interna(volver) else None,
+            ultimo_turno=ultimo_texto,
+            proximo_turno=proximo_texto,
         )
 
     @app.route("/clientas/nueva", methods=["GET", "POST"])
@@ -1475,6 +1524,138 @@ def crear_app(
         clienta_id, fecha = _recordatorio_pedido()
         desmarcar(repositorio(), clienta_id=clienta_id, fecha=fecha)
         return _volver_al_recordatorio(clienta_id, fecha, enviado=None)
+
+    # ================================================================ Invitar a volver (Clientas)
+    def fila_para_volver(r: ParaVolver, cfg: ConfigSistema, hoy: date, en: str) -> dict:
+        mensaje = armar_mensaje_volver(cfg.mensaje_volver, nombre=r.nombre, descuento=cfg.descuento_volver)
+        numero, unidad = _hace_cuanto(r.ultimo, hoy)
+        telefono = r.clienta.telefono
+        return {
+            "clienta_id": r.clienta.id, "nombre": r.clienta.nombre_completo,
+            "telefono": formatear_telefono_visual(telefono), "ultimo": r.ultimo.isoformat(),
+            "ultimo_texto": _dia_en_texto(r.ultimo, hoy), "hace": numero, "hace_unidad": unidad, "mensaje": mensaje,
+            "link": generar_link_whatsapp(telefono, mensaje, en=en) if telefono else None,
+            "enviada": _dia_y_hora(r.enviada, hoy) if r.enviada else None,
+        }
+
+    def mostrar_volver(*, descuento_escrito: str | None = None, mensaje_escrito: str | None = None,
+                       errores: dict[str, str] | None = None):  # noqa: ANN202
+        cfg, repo, momento = config_vigente(), repositorio(), ahora()
+        hoy = momento.date()
+        en = _whatsapp_de_esta_compu()
+        lista = para_volver(repo, momento)
+        filas = [fila_para_volver(r, cfg, hoy, en) for r in lista if r.ignorada is None]
+        ignoradas = [fila_para_volver(r, cfg, hoy, en) for r in lista if r.ignorada is not None]
+        busqueda = ultima_busqueda(repo)
+        descuento = cfg.descuento_volver if descuento_escrito is None else descuento_escrito
+        mensaje = cfg.mensaje_volver if mensaje_escrito is None else mensaje_escrito
+        return render_template(
+            "clientas_volver.html", pestana_activa="clientas", filas=filas, ignoradas=ignoradas,
+            enviadas=sum(1 for f in filas if f["enviada"]), descuento=descuento,
+            descuento_guardado=cfg.descuento_volver,
+            mensaje=mensaje, mensaje_original=MENSAJE_VOLVER, mensaje_cambiado=cfg.mensaje_volver != MENSAJE_VOLVER,
+            vista_mensaje=armar_mensaje_volver(mensaje, nombre=EJEMPLO_MENSAJE["nombre"], descuento=descuento),
+            ejemplo_nombre=EJEMPLO_MENSAJE["nombre"], max_mensaje=MAX_MENSAJE_RECORDATORIO,
+            max_descuento=MAX_DESCUENTO, errores=errores or {}, meses_a_buscar=MESES_A_BUSCAR,
+            busqueda={"cuando": _dia_y_hora(busqueda[0], hoy), "desde": _dia_en_texto(busqueda[1], hoy)}
+            if busqueda else None,
+            whatsapp_en=en, volver=url_for("clientas_volver"),
+        )
+
+    @app.get("/clientas/volver")
+    def clientas_volver():  # noqa: ANN202
+        """Las que hace más de un mes que no vienen y no tienen turno: mandarles el descuento o ignorarlas."""
+        return mostrar_volver()
+
+    def _invitacion_pedida(*, con_ultimo: bool = True) -> tuple[int, date]:
+        clienta_id = request.form.get("clienta_id", type=int)
+        ultimo = _fecha(request.form.get("ultimo"))
+        if clienta_id is None or (con_ultimo and ultimo is None):
+            abort(400)
+        try:
+            obtener_clienta(conexion(), clienta_id)
+        except ClientaNoEncontradaError:
+            abort(404)
+        return clienta_id, ultimo or date.min
+
+    def _responder_invitacion(clienta_id: int, **datos: object):  # noqa: ANN202
+        """Desde la pantalla (con JavaScript) responde los datos; sin JavaScript vuelve a la lista."""
+        if request.accept_mimetypes.best == "application/json":
+            return jsonify(datos)
+        return redirect(url_for("clientas_volver", _anchor=f"volver-{clienta_id}"))
+
+    @app.post("/clientas/volver/enviada")
+    def marcar_volver():  # noqa: ANN202
+        """Al abrir el WhatsApp (o con «Ya se lo mandé»): queda anotado para su último turno."""
+        clienta_id, ultimo = _invitacion_pedida()
+        momento = ahora()
+        cuando = anotar(repositorio(), clienta_id=clienta_id, ultimo=ultimo, estado="enviada", ahora=momento)
+        return _responder_invitacion(clienta_id, enviado=_dia_y_hora(cuando, momento.date()))
+
+    @app.post("/clientas/volver/pendiente")
+    def desmarcar_volver():  # noqa: ANN202
+        """«Desmarcar» una enviada o «Volver a mostrar» una ignorada."""
+        clienta_id, _ = _invitacion_pedida(con_ultimo=False)
+        desmarcar_invitacion(repositorio(), clienta_id=clienta_id)
+        if request.form.get("de") == "ignoradas":
+            flash(f"Listo: {obtener_clienta(conexion(), clienta_id).nombre_completo} volvió a la lista.", "exito")
+        return _responder_invitacion(clienta_id, enviado=None)
+
+    @app.post("/clientas/volver/ignorar")
+    def ignorar_volver():  # noqa: ANN202
+        """Por esta vez: si después viene y pasa otro mes sin volver, aparece de nuevo."""
+        clienta_id, ultimo = _invitacion_pedida()
+        anotar(repositorio(), clienta_id=clienta_id, ultimo=ultimo, estado="ignorada", ahora=ahora())
+        flash(f"Listo: {obtener_clienta(conexion(), clienta_id).nombre_completo} no aparece más por ahora. Si vuelve "
+              "a venir y pasa otro mes sin turno, aparece de nuevo.", "exito")
+        return redirect(url_for("clientas_volver"))
+
+    @app.post("/clientas/volver/mensaje")
+    def guardar_volver():  # noqa: ANN202
+        cfg = config_actual()
+        descuento_escrito, mensaje_escrito = request.form.get("descuento", ""), request.form.get("mensaje", "")
+        errores: dict[str, str] = {}
+        descuento = mensaje = ""
+        try:
+            descuento = leer_descuento(descuento_escrito)
+        except DescuentoInvalidoError as exc:
+            errores["descuento"] = str(exc)
+        try:
+            original = request.form.get("accion") == "original"
+            mensaje = MENSAJE_VOLVER if original else leer_mensaje_volver(mensaje_escrito)
+        except MensajeInvalidoError as exc:
+            errores["mensaje"] = str(exc)
+        if errores:
+            return mostrar_volver(descuento_escrito=descuento_escrito, mensaje_escrito=mensaje_escrito,
+                                  errores=errores), 422
+        if (descuento, mensaje) == (cfg.descuento_volver, cfg.mensaje_volver):
+            flash("Ya estaba así: no cambió nada.", "exito")
+        else:
+            guardar_config(replace(cfg, descuento_volver=descuento, mensaje_volver=mensaje), ruta_config)
+            de_siempre = mensaje == MENSAJE_VOLVER != cfg.mensaje_volver
+            flash(f"Listo: se guardó. El descuento es {descuento}."
+                  + (" El mensaje volvió a ser el de siempre." if de_siempre else ""), "exito")
+        return redirect(url_for("clientas_volver"))
+
+    @app.post("/clientas/volver/buscar")
+    def buscar_visitas():  # noqa: ANN202
+        """Lo de antes de que el sistema anotara los turnos: el último turno de cada una, leído del Calendar."""
+        meses = request.form.get("meses", type=int)
+        if meses not in MESES_A_BUSCAR:
+            abort(400)
+        try:
+            cliente = cliente_google()
+            if cliente is None:
+                raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
+            with _Google("no se pudieron leer los turnos"):
+                r = buscar_visitas_en_calendar(repositorio(), cliente, config_vigente(), ahora=ahora(), meses=meses)
+        except NoSePuedeAgendar as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("clientas_volver", _anchor="buscar-visitas"))
+        flash(f"Listo: se leyeron {_cuantas(r.turnos_leidos, 'turno', 'turnos')} del Calendar desde el "
+              f"{_dia_en_texto(r.desde, ahora().date())} y se anotó el último de "
+              f"{_cuantas(r.clientas, 'clienta', 'clientas')} de la lista.", "exito")
+        return redirect(url_for("clientas_volver"))
 
     # ================================================================ Nosotras (RF7)
     def repositorio() -> Repositorio:

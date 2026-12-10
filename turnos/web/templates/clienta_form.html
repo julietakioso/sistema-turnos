@@ -4,6 +4,10 @@
 {% set a_recordatorios = volver and volver.startswith('/recordatorios') %}
 <a href="{{ volver or url_for('lista_clientas') }}" class="volver">‹ Volver a {{ 'Recordatorios' if a_recordatorios else ('la página anterior' if volver else 'Clientas') }}</a>
 <h1>{{ 'Editar clienta' if clienta else 'Nueva clienta' }}</h1>
+{% if clienta %}
+<p class="turnos-clienta">{% if ultimo_turno %}Último turno: <b>{{ ultimo_turno }}</b>{% else %}Todavía no tiene turnos anotados{% endif %}
+  · {% if proximo_turno %}Próximo: <b>{{ proximo_turno }}</b>{% else %}Sin turno agendado{% endif %}</p>
+{% endif %}
 
 {% if errores %}<div class="mensaje error" role="alert">Revisá los datos marcados.</div>{% endif %}
 

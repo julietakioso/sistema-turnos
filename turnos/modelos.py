@@ -395,6 +395,13 @@ class DiaCerrado:
 MENSAJE_RECORDATORIO = "¡Hola, {nombre}! Te recordamos tu turno para {dia} a las {hora}. ¡Te esperamos!"
 MAX_MENSAJE_RECORDATORIO = 500
 
+# Invitar a volver (Clientas): el mensaje por WhatsApp para las que hace más de un mes que no vienen y no tienen
+# turno, con {nombre} de la clienta y el {descuento} («10%» o «$5.000»). Los dos se cambian en esa pantalla.
+MENSAJE_VOLVER = ("¡Hola, {nombre}! Hace un tiempito que no te vemos. Te esperamos con {descuento} de descuento en "
+                  "tu próximo turno. ¿Querés que te agende uno?")
+DESCUENTO_VOLVER = "10%"
+MAX_DESCUENTO = 20
+
 
 @dataclass(frozen=True)
 class ConfigSistema:
@@ -416,3 +423,5 @@ class ConfigSistema:
     horario_local: Mapping[int, HorarioLocal | None] | None = None
     dias_cerrados: tuple[DiaCerrado, ...] = ()  # feriados y días sin trabajar
     mensaje_recordatorio: str = MENSAJE_RECORDATORIO
+    descuento_volver: str = DESCUENTO_VOLVER
+    mensaje_volver: str = MENSAJE_VOLVER
