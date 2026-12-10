@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import colorsys
 import hmac
+import mimetypes
 import os
 import re
 import secrets
 import sqlite3
+import threading
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -164,6 +166,8 @@ from turnos.sesion_google import DURACION_EN_PRUEBA, ErrorGoogle
 from turnos.sesion_web import LoginGoogle, aviso_de_sesion
 from turnos.sincronizacion import MOTIVOS_TEXTO
 from turnos.telefonos import (
+    ABRIR_EN_APP,
+    ABRIR_EN_WEB,
     PAISES_TELEFONO,
     formatear_telefono_visual,
     prefijo_telefono,
@@ -239,6 +243,16 @@ def _verificar_csrf() -> None:
     recibido = request.form.get("csrf", "")
     if not esperado or not hmac.compare_digest(recibido, esperado):
         abort(400, description="El formulario venció. Volvé a cargar la página y probá de nuevo.")
+
+
+mimetypes.add_type("application/manifest+json", ".webmanifest")  # la ficha del programa (ícono, nombre, colores)
+
+COOKIE_WHATSAPP = "whatsapp"  # en cada compu: «web» si los recordatorios se abren en WhatsApp Web y no en la app
+DURACION_COOKIE_WHATSAPP = 10 * 365 * 24 * 3600
+
+
+def _whatsapp_de_esta_compu() -> str:
+    return ABRIR_EN_WEB if request.cookies.get(COOKIE_WHATSAPP) == ABRIR_EN_WEB else ABRIR_EN_APP
 
 
 def _es_ruta_interna(destino: str | None) -> bool:
@@ -407,6 +421,9 @@ def crear_app(
     fabrica_hoja: Callable[[], ClienteHoja] | None = None,
     login_google: LoginGoogle | None = None,
     fabrica_cliente_escritura: Callable[[ConfigSistema], ClienteCalendar] | None = None,
+    version: str | None = None,
+    apagar: Callable[[], None] | None = None,
+    token_apagado: str | None = None,
 ) -> Flask:
     """Arma la pantalla. Con ``ruta_config`` se habilita Nosotras (alta, edición y baja de empleadas);
     ``leer_colores`` trae los colores del calendario de Google para elegir el de cada empleada.
@@ -415,7 +432,9 @@ def crear_app(
     ``fabrica_hoja``: pasa la lista de clientas a la hoja de Google Sheets (RF20).
     ``login_google``: iniciar (o renovar) la sesión de Google desde la pantalla, sin la consola (RNF3).
     ``fabrica_cliente_escritura``: cliente de Google que puede escribir (con la config en modo escritura) para la
-    migración del pase al local (Etapa 7)."""
+    migración del pase al local (Etapa 7).
+    ``version``, ``apagar`` y ``token_apagado``: para el programa de escritorio (``turnos.escritorio``), que pregunta
+    con qué código está andando y lo reinicia después de una actualización."""
     if not config.password_local.strip():
         raise ValueError("Falta 'password_local' en config.json: es la contraseña para entrar al sistema.")
     ruta = Path(ruta_base_datos)
@@ -521,9 +540,26 @@ def crear_app(
                                 f"{_dia_y_hora(vence, ahora().date())}.")
         return jsonify(datos)
 
+    # ---------------------------------------------------------------- para el programa de escritorio
+    @app.get("/sistema/estado")
+    def sistema_estado():  # noqa: ANN202
+        """Si el sistema está andando y con qué código (no dice nada de las clientas ni del local)."""
+        return jsonify({"sistema": "turnos", "version": version})
+
+    @app.post("/sistema/apagar")
+    def sistema_apagar():  # noqa: ANN202
+        """Lo cierra el programa de escritorio para abrirlo con el código nuevo. Pide el token que el sistema dejó en
+        ``datos/servidor.json`` al arrancar: una página de internet no lo conoce, así que no lo puede cerrar."""
+        if apagar is None or not token_apagado:
+            abort(404)
+        if not hmac.compare_digest(request.form.get("token", ""), token_apagado):
+            abort(403)
+        threading.Timer(0.2, apagar).start()  # primero responde
+        return jsonify({"apagando": True})
+
     @app.before_request
     def proteger():  # noqa: ANN202
-        if request.endpoint == "static":
+        if request.endpoint in ("static", "sistema_estado", "sistema_apagar"):  # el apagado tiene su propio token
             return None
         if request.method == "POST":
             _verificar_csrf()
@@ -1345,13 +1381,14 @@ def crear_app(
         return redirect(url_for("lista_clientas"))
 
     # ================================================================ Recordatorios (RF21)
-    def fila_de_recordatorio(r: Recordatorio, cfg: ConfigSistema, fondos: dict[int, str], hoy: date) -> dict:
+    def fila_de_recordatorio(r: Recordatorio, cfg: ConfigSistema, fondos: dict[int, str], hoy: date,
+                             en: str = ABRIR_EN_APP) -> dict:
         nombres = {e.id: e.nombre for e in cfg.empleadas}
         mensaje = mensaje_para(r, cfg.mensaje_recordatorio, hoy)
         return {
             "clienta_id": r.clienta.id, "nombre": r.clienta.nombre_completo, "nombre_corto": r.nombre, "hora": r.hora,
             "clave_hora": r.clave_hora, "telefono": formatear_telefono_visual(r.clienta.telefono),
-            "mensaje": mensaje, "link": link_para(r, mensaje), "avisado_para": r.avisado_para,
+            "mensaje": mensaje, "link": link_para(r, mensaje, en=en), "avisado_para": r.avisado_para,
             "enviado": _dia_y_hora(r.enviado, hoy) if r.enviado else None,
             "turnos": [{
                 "desde": texto_hora(t.turno.inicio.time()), "hasta": texto_hora(t.turno.fin.time()),
@@ -1369,7 +1406,8 @@ def crear_app(
         dia = recordatorios_del_dia(repo, fecha)
         fondos = _fondos_de_empleadas(cfg)
         nombres = {e.id: e.nombre for e in cfg.empleadas}
-        filas = [fila_de_recordatorio(r, cfg, fondos, hoy) for r in dia.recordatorios]
+        whatsapp_en = _whatsapp_de_esta_compu()
+        filas = [fila_de_recordatorio(r, cfg, fondos, hoy, whatsapp_en) for r in dia.recordatorios]
         sin_clienta = [{
             "desde": texto_hora(t.turno.inicio.time()), "hasta": texto_hora(t.turno.fin.time()), "titulo": t.titulo,
             "empleada": nombres.get(t.turno.empleada_id, ""), "fondo": fondos.get(t.turno.empleada_id, COLOR_DESCONOCIDO),
@@ -1386,8 +1424,23 @@ def crear_app(
             sin_clienta=sin_clienta, proximo=proximo.isoformat() if proximo else None, cerrado=cerrado,
             proximo_texto=f"{DIAS_LARGOS[proximo.weekday()]} {proximo.day}/{proximo.month}" if proximo else None,
             ejemplo=filas[0]["mensaje"] if filas else None,
-            volver=url_for("recordatorios", fecha=fecha.isoformat()),
+            volver=url_for("recordatorios", fecha=fecha.isoformat()), whatsapp_en=whatsapp_en,
         )
+
+    @app.post("/recordatorios/whatsapp")
+    def elegir_whatsapp():  # noqa: ANN202
+        """En esta compu, los botones abren la app de WhatsApp (lo de siempre) o WhatsApp Web (si no tiene la app).
+        Se guarda en el navegador: cada compu (y el celular) elige lo suyo."""
+        volver = request.form.get("volver", "")
+        respuesta = redirect(volver if _es_ruta_interna(volver) else url_for("recordatorios"))
+        if request.form.get("en") == ABRIR_EN_WEB:
+            respuesta.set_cookie(COOKIE_WHATSAPP, ABRIR_EN_WEB, max_age=DURACION_COOKIE_WHATSAPP, httponly=True,
+                                 samesite="Lax")
+            flash("Listo: en esta compu los recordatorios se abren en WhatsApp Web.", "exito")
+        else:
+            respuesta.delete_cookie(COOKIE_WHATSAPP, httponly=True, samesite="Lax")
+            flash("Listo: en esta compu los recordatorios se abren en la app de WhatsApp.", "exito")
+        return respuesta
 
     def _recordatorio_pedido() -> tuple[int, date]:
         clienta_id = request.form.get("clienta_id", type=int)

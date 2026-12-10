@@ -146,6 +146,11 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - Si la sesión sigue andando después de los 7 días (la app pasó a Producción), deja de avisar.
     - También avisa si la sesión guardada es de antes de algún permiso nuevo (los mails, la hoja de clientas), con el mismo botón.
     - Pruebas: 25 nuevas (699 en total).
+  - [x] **Programa de Windows y WhatsApp en la app** (09/12/2026): el sistema se abre como un programa, en su propia ventana y solo al prender la PC (RNF4). Ver [Abrirlo como un programa](#abrirlo-como-un-programa-windows).
+    - `turnos/escritorio.py` (`py -m turnos.escritorio`): arranca el sistema escondido (con `pythonw`, sin la ventana negra; lo que escribiría queda en `datos/servidor.log`), espera a que responda y abre la ventana con Chrome o Edge en modo aplicación. Si ya estaba andando, solo muestra la ventana; si se actualizó el código, lo reinicia solo. Un candado evita que dos doble clic arranquen dos sistemas. `instalar` crea los accesos directos «Turnos» con el ícono de la florcita (Escritorio, menú Inicio y al iniciar sesión en Windows); `desinstalar` los saca y `apagar` lo cierra esperando a que la sincronización termine su pasada.
+    - El sistema deja en `datos/servidor.json` el puerto, la versión del código y un token: `/sistema/estado` dice si está andando y con qué código, y `/sistema/apagar` solo lo cierra con ese token (una página de internet no lo conoce). La pantalla tiene ícono, nombre y color de programa (`manifest.webmanifest`).
+    - Los botones de **Recordatorios** abren la **app de WhatsApp** (`whatsapp://send`, en la compu o en el celular) con el chat y el mensaje listos. En una compu sin la app, «Usar WhatsApp Web» lo cambia solo para esa compu (se guarda en el navegador).
+    - Pruebas: 26 nuevas (752 en total).
   - [x] **Horarios más claros** (06/12/2026): en Avanzados, los feriados y los bloqueos de unas horas son **un solo formulario**, «Días y horas sin trabajar»: ¿Quién no está? → ¿Cuánto tiempo? (Todo el día / Unas horas) → ¿Cuándo? → motivo, con una lista única ordenada por fecha y un cuadro **«Va a quedar así»** (la frase y el título que queda en el Calendar). En Empleadas → Cambiar horario, la pregunta es **¿Para cuándo?** (Unos días / Desde una fecha) y **¿Qué pasa?** (No trabaja / **No está unas horas** / Trabaja en otro horario); «No está unas horas» crea el bloqueo con horario también para las que se marquen en «Lo mismo para». El **Horario del local** pasó de tabla a una tarjeta por día (Abre, Último turno, Cierra, en ese orden) con un botón para copiar el lunes a martes–viernes.
   - [x] **Bloqueos de unas horas y WhatsApp Web directo** (06/12/2026):
     - En Nosotras → Avanzados, **Bloqueos de unas horas**: quién no está (una empleada o todo el local), el día y de qué hora a qué hora, con motivo opcional. En el Calendar queda «NO DISPONIBLE - Médico - Juli» (con su color) o «CERRADO - Reunión» con ese horario, sin notificaciones; la sincronización lo reconoce, saca los `LIBRE` de ese rato y manda a Verificación los turnos que queden debajo (no se borran). La lista muestra los que vienen, con **Quitar** (si ya empezó no se borra, RNF9), y cada cambio llega por mail como los demás de Avanzados. Los días enteros siguen en «Feriados y días sin trabajar». También se pueden cargar en el Calendar a mano o desde Verificación (Es un bloqueo).
@@ -165,7 +170,8 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - Pruebas: 9 nuevas; con las 2 de `LIBRE` hasta 2 meses y las 3 de la baja de empleadas, 554 en total.
 
 ### Pendiente de implementar
-- [ ] **Etapa 6 (prueba):** mandar un recordatorio a un número real para confirmar que el link de WhatsApp Web abre bien el chat con el mensaje en la PC del local.
+- [ ] **Etapa 6 (prueba):** mandar un recordatorio a un número real para confirmar que el botón abre el chat con el mensaje en la app de WhatsApp de la PC del local (o en WhatsApp Web, si esa PC no tiene la app).
+- [ ] **Programa de Windows (prueba):** en la PC, `py -m turnos.escritorio instalar`, abrirlo con el ícono y reiniciar la PC para ver que se abre solo.
 - [ ] **Etapa 7 (hecho en el sistema, falta hacerla en el local):** pase seguro al local, desde la pantalla de Nosotras → **Pase al local** (06/12/2026). Ver [Pase al local](#pase-al-local).
   - `turnos/pase.py`: la lista de cómo estamos (empleadas reales, horario del local, calendario, sesión de Google, clientas, hoja, días de solo lectura y pendientes), **fijar la fecha de implementación** (copia de la base en `datos/copias/`, reinicio de lo que el sistema anotó mirando y la fecha en `config.json`) y **migrar y habilitar la escritura** en segundo plano.
   - La sincronización se **pausa** sola mientras la pantalla trabaja con el Calendar (`turnos/proceso_sync.py`: suelta el turno y lo vuelve a tomar al terminar; si quien pidió la pausa se cae, sigue sola a los 20 minutos) y anota desde cuándo corre en solo lectura para contar los días.
@@ -215,6 +221,30 @@ pytest -v
 ```
 
 > Copiá `config.example.json` a `config.json` (ignorado por Git). Las credenciales de Google van en `credenciales/` (también ignorada por Git): ver la sección siguiente.
+
+---
+
+## Abrirlo como un programa (Windows)
+
+Para que el sistema funcione como un programa: con un ícono **Turnos**, en su propia ventana (sin pestañas ni barra de direcciones) y que se abra solo al prender la PC (RNF4).
+
+**Una sola vez**, en la carpeta del sistema (donde está `config.json`):
+
+```powershell
+py -m turnos.escritorio instalar
+```
+
+Crea el ícono **Turnos** (la florcita) en el Escritorio, en el menú Inicio y en el Inicio de Windows, así se abre solo al iniciar sesión. Con `--sin-inicio` no se abre solo (solo Escritorio y menú Inicio). Si se mueve la carpeta del sistema o se cambia de Python, hay que volver a correrlo.
+
+**Al tocar el ícono:**
+- Si el sistema no estaba andando, lo arranca escondido (sin la ventana negra) y abre la ventana. Lo que antes salía en la ventana negra queda en `datos/servidor.log`; si no arranca, un cartel muestra el error.
+- Si ya estaba andando, solo muestra la ventana.
+- Si se actualizó el código (`git pull`), lo reinicia solo con el código nuevo.
+- La ventana es de Chrome (o de Edge si no está Chrome) en modo aplicación. Los links que abren otra pestaña, como el de Google, van a una ventana común del navegador.
+
+**Cerrar la ventana no apaga el sistema:** sigue sincronizando con el Calendar, y el ícono vuelve a mostrar la ventana al instante. Para apagarlo del todo: `py -m turnos.escritorio apagar` (espera a que la sincronización termine su pasada). Para sacar los íconos: `py -m turnos.escritorio desinstalar`.
+
+`py -m turnos.web` sigue andando igual, en una ventana de PowerShell (por ejemplo, para ver lo que va haciendo). Si el programa ya está abierto, avisa y no abre otro.
 
 ---
 
@@ -309,7 +339,8 @@ En modo solo lectura la agenda se puede ver, pero no agendar.
 
 Pestaña **Recordatorios**: los turnos de **mañana**, un renglón por clienta, para mandarle el recordatorio por WhatsApp. Con ◀ ▶ se ve otro día (desde hoy): por ejemplo, el sábado se pueden mandar los del lunes, o el lunes a la mañana los de ese día. Si un día no tiene turnos, lo dice (y si el local está cerrado) y ofrece el próximo que tenga.
 
-- **WhatsApp:** abre el chat de la clienta en **WhatsApp Web** con el mensaje ya escrito (su nombre, el día y la hora de su primer turno), en una pestaña aparte, siempre la misma. Hay que tener WhatsApp Web con la sesión iniciada en ese navegador (la primera vez pide escanear el código con el celular del local). Se revisa, se toca enviar en WhatsApp y se vuelve a la lista: el renglón ya queda como **Enviado**, con la hora.
+- **WhatsApp:** abre el chat de la clienta en la **app de WhatsApp** (la de la compu o la del celular) con el mensaje ya escrito (su nombre, el día y la hora de su primer turno). La primera vez el navegador pregunta si puede abrir WhatsApp: tildar «Permitir siempre» y aceptar. Se revisa, se toca enviar en WhatsApp y se vuelve a la lista: el renglón ya queda como **Enviado**, con la hora.
+- **Compu sin la app de WhatsApp:** debajo del ejemplo del mensaje, **¿Esta compu no tiene la app? Usar WhatsApp Web** hace que en esa compu los botones abran WhatsApp Web, en una pestaña aparte (siempre la misma; la primera vez pide escanear el código con el celular del local). Se guarda en el navegador, así que cada compu y el celular eligen lo suyo; **Usar la app de WhatsApp** lo vuelve atrás.
 - **Ya se lo mandé:** para marcarlo sin abrir WhatsApp (por ejemplo, si se le avisó desde el celular). **Desmarcar** lo vuelve a pendiente; **Abrir de nuevo** abre el chat sin cambiar nada.
 - **Varios turnos el mismo día** (seguidos, en simultáneo o cargados aparte): un solo mensaje con la hora del primero.
 - **Si se reprograma** después de avisarle, o el turno pasa a otra clienta, vuelve a pendiente: «Se le avisó para las 15:00 y ahora es a las 17:30: mandale el horario nuevo». Otro turno más tarde ese mismo día no cambia el mensaje, así que sigue como enviado.
@@ -398,14 +429,15 @@ Para pasar del modo de prueba a usar el sistema en el local, sin riesgo para el 
 3. Iniciar sesión con la cuenta del local (`py -m turnos.cli_google login`, o el aviso de la pantalla) aceptando **todos** los permisos. Con la app en modo Prueba la sesión dura 7 días: la pantalla avisa dos días antes y se renueva con un botón.
 4. `calendario_id` del local en `config.json`, y en Nosotras: las **empleadas reales** (nombre, color, horarios) y el **horario del local**. Los colores se vuelven a elegir en el calendario del local: las etiquetas tienen IDs distintos en cada calendario. Con `py -m turnos.cli_google colores` se revisa si los `LIBRE` viejos traen un `colorId` clásico; si para una misma empleada conviven los dos, hay que soportar los dos.
 5. En Clientas → **Importar del Calendar** (con la lista de contactos del celular del local, si se consigue) y, si se quiere, **Crear la hoja**.
+6. Dejarlo como programa: `py -m turnos.escritorio instalar` (ver [Abrirlo como un programa](#abrirlo-como-un-programa-windows)), así se abre solo al prender la PC.
 
-**Paso 1 · Dejarlo andando unos días** (`py -m turnos.web`, en solo lectura). El sistema lee el Calendar y anota, pero no escribe nada. La pantalla cuenta los días («día 3»), muestra la última pasada y cuántos pendientes hay en Verificación. Mientras tanto se revisa que lo que ve coincida con lo que hay.
+**Paso 1 · Dejarlo andando unos días** (con el ícono Turnos o `py -m turnos.web`, en solo lectura). El sistema lee el Calendar y anota, pero no escribe nada. La pantalla cuenta los días («día 3»), muestra la última pasada y cuántos pendientes hay en Verificación. Mientras tanto se revisa que lo que ve coincida con lo que hay.
 
 **Paso 2 · Fijar la fecha de implementación.** Elegir desde qué día (hoy hasta dentro de 30 días) y confirmar. El sistema frena la sincronización un momento y: (a) guarda una **copia de la base** en `datos/copias/turnos-AAAAMMDD-HHMMSS.db`, (b) **reinicia lo que anotó mirando** (turnos, `LIBRE`, bloqueos, pendientes de Verificación y recordatorios marcados; las clientas, las empleadas y la hoja se quedan) y (c) guarda la fecha en `config.json`. Después la sincronización lee el Calendar de nuevo. Solo en modo solo lectura.
 
 **Paso 3 · Migrar y habilitar la escritura.** **Ver el plan** (no cambia nada) muestra qué series `LIBRE` se cortan, qué turnos ya agendados se copian como eventos sueltos y qué no se toca. Después, marcar que se revisó y **Migrar y habilitar la escritura**: corre en segundo plano con la sincronización pausada (la pantalla va mostrando el avance, y no hay que cerrarla): copia, verifica las copias, corta las series, crea los `LIBRE` sueltos y **recién al final** saca `modo_solo_lectura`. Si algo falla, queda en solo lectura y se puede volver a correr sin duplicar nada. Es lo mismo que `py -m turnos.cli_google migrar-libres`, que sigue andando por consola.
 
-**Después:** revisar Verificación, mandar un recordatorio de prueba a un número real y dejar el sistema abierto en la PC del local.
+**Después:** revisar Verificación y mandar un recordatorio de prueba a un número real. Con el programa instalado, el sistema se abre solo cada vez que se prende la PC del local.
 
 ---
 

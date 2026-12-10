@@ -1,5 +1,5 @@
-// Recordatorios: al tocar «WhatsApp» se abre el chat con el mensaje escrito (en una pestaña aparte, siempre la
-// misma) y el recordatorio queda marcado como enviado. «Ya se lo mandé» y «Desmarcar» cambian la fila sin recargar.
+// Recordatorios: al tocar «WhatsApp» se abre el chat con el mensaje escrito (en la app de WhatsApp, o en WhatsApp Web
+// en una pestaña aparte, siempre la misma) y el recordatorio queda marcado como enviado. «Ya se lo mandé» y «Desmarcar» cambian la fila sin recargar.
 (function () {
   "use strict";
   var progreso = document.getElementById("progreso");

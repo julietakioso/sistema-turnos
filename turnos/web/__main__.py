@@ -1,19 +1,27 @@
-"""Arranca la pantalla web en esta PC: ``python -m turnos.web`` y abrir http://127.0.0.1:5000."""
+"""Arranca la pantalla web en esta PC: ``python -m turnos.web`` y abrir http://127.0.0.1:5000.
+
+Como programa (en su ventana, escondido y al prender la PC) lo arranca ``python -m turnos.escritorio``."""
 
 from __future__ import annotations
 
 import argparse
+import logging
+import os
+import secrets
 import socket
 import sys
 import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from werkzeug.serving import make_server
+
 from turnos.base_datos import RUTA_POR_DEFECTO
 from turnos.calendario_google import ClienteCalendar, crear_servicio
 from turnos.config import ConfigError, cargar_config
 from turnos.correo import fabrica_desde_config as fabrica_de_correo
 from turnos.empleadas import OpcionColor, colores_de_google
+from turnos.escritorio import ARCHIVO_SERVIDOR, InfoServidor, borrar_info, guardar_info, huella_del_codigo
 from turnos.hoja import fabrica_desde_config as fabrica_de_hoja
 from turnos.proceso_sync import ProcesoSync, fabrica_desde_config
 from turnos.sesion_google import cargar_credenciales, rutas_credenciales
@@ -58,7 +66,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--puerto", type=int, default=5000, help="Puerto local (por defecto 5000).")
     parser.add_argument("--sin-sincronizar", action="store_true",
                         help="No sincronizar con Google Calendar mientras la pantalla está abierta.")
+    parser.add_argument("--segundo-plano", action="store_true",
+                        help="Lo usa el programa de escritorio: sin anotar cada página que se abre.")
     args = parser.parse_args(argv)
+    if args.segundo_plano:
+        logging.getLogger("werkzeug").setLevel(logging.WARNING)  # el log queda para lo que importa
 
     ruta_config = Path(args.config)
     if not ruta_config.exists():
@@ -67,25 +79,35 @@ def main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+    servidor = None
+    token = secrets.token_urlsafe(32)
+
+    def apagar() -> None:  # lo pide el programa de escritorio (con el token): sigue como un Ctrl+C
+        if servidor is not None:
+            servidor.shutdown()
+
     try:
         config = cargar_config(ruta_config)
         ruta_base = Path(args.base_datos) if args.base_datos else ruta_config.resolve().parent / RUTA_POR_DEFECTO
         base = ruta_config.resolve().parent
+        version = huella_del_codigo()
         correo = fabrica_de_correo(config, base, ruta_config)  # los cambios de Avanzados van por mail
         hoja = fabrica_de_hoja(config, base, ruta_config)  # la lista de clientas en Google Sheets
         login = LoginGoogle(rutas_credenciales(config, base))  # iniciar o renovar la sesión desde la pantalla
         app = crear_app(config, ruta_base, ruta_config=ruta_config, leer_colores=lector_de_colores(ruta_config),
                         fabrica_cliente=fabrica_desde_config(config, base, ruta_config), fabrica_correo=correo,
                         fabrica_hoja=hoja, login_google=login,
-                        fabrica_cliente_escritura=lambda cfg: ClienteCalendar.desde_config(cfg, base))
+                        fabrica_cliente_escritura=lambda cfg: ClienteCalendar.desde_config(cfg, base),
+                        version=version, apagar=apagar, token_apagado=token)
     except (ConfigError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
     if ya_esta_abierto(args.puerto):
         print(
-            f"ERROR: ya hay un sistema abierto en http://127.0.0.1:{args.puerto} (seguramente en otra ventana de "
-            "PowerShell). Usá ese, o cerralo con Ctrl+C antes de abrir otro.",
+            f"ERROR: ya hay un sistema abierto en http://127.0.0.1:{args.puerto} (seguramente el programa Turnos, o "
+            "en otra ventana de PowerShell). Usá ese, o cerralo antes de abrir otro: Ctrl+C en su ventana, o "
+            "py -m turnos.escritorio apagar si es el programa.",
             file=sys.stderr,
         )
         return 1
@@ -101,9 +123,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         hilo.start()
         print(f"Sincronizando con Google Calendar cada {config.intervalo_sync_segundos} s.")
     print(f"Sistema de turnos: abrí http://127.0.0.1:{args.puerto} en el navegador. Para cerrarlo, Ctrl+C.")
+    info = Path(ruta_base).parent / ARCHIVO_SERVIDOR  # para que el programa de escritorio lo reconozca y lo reinicie
     try:
-        app.run(host="127.0.0.1", port=args.puerto, debug=False)
+        servidor = make_server("127.0.0.1", args.puerto, app, threaded=True)
+        guardar_info(info, InfoServidor(puerto=args.puerto, token=token, version=version, pid=os.getpid()))
+        servidor.serve_forever()
+    except KeyboardInterrupt:
+        pass
     finally:
+        borrar_info(info, token)
         if proceso is not None:
             proceso.detener.set()
             proceso.despertar.set()

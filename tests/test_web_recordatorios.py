@@ -156,8 +156,9 @@ def test_muestra_mañana_un_mensaje_por_clienta_con_su_link_de_whatsapp(navegado
     assert "15:00–16:00 con Lara · Kapping" in fila and "16:30–17:30 con Nati" in fila
     dia = f"mañana {['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'][manana.weekday()]}"
     mensaje = f"¡Hola, Ana! Te recordamos tu turno para {dia} {manana.day}/{manana.month} a las 15:00. ¡Te esperamos!"
-    assert f'href="https://web.whatsapp.com/send?phone={ana.telefono}&amp;text={quote(mensaje)}"' in fila
-    assert 'target="whatsapp"' in fila
+    assert f'href="whatsapp://send?phone={ana.telefono}&amp;text={quote(mensaje)}"' in fila
+    assert 'target=' not in fila  # la app se abre sin dejar una pestaña vacía
+    assert "Los botones abren la <b>app de WhatsApp</b>" in texto
     assert "Así le llega a Bea" in texto  # el ejemplo es el de la primera de la lista
     assert "<b class=\"cuantos\">0</b> de 2 enviados" in texto
 
@@ -389,3 +390,24 @@ def test_sin_config_funciona_con_el_mensaje_de_siempre(tmp_path, ruta_config):
     assert quote("¡Hola, Ana! Te recordamos") in texto
     assert "Cambiar el mensaje" not in texto
     repo.conexion.close()
+
+
+def test_en_una_compu_sin_la_app_se_usa_whatsapp_web(navegador, repo, ana):
+    manana = _manana()
+    _turno(repo, manana, "15:00", "16:00", ana)
+    token = _csrf(navegador)
+
+    respuesta = navegador.post("/recordatorios/whatsapp", data={"en": "web", "volver": "/recordatorios", "csrf": token})
+    assert respuesta.status_code == 302 and respuesta.headers["Location"].endswith("/recordatorios")
+    assert "whatsapp=web" in respuesta.headers["Set-Cookie"] and "HttpOnly" in respuesta.headers["Set-Cookie"]
+    texto = _texto(navegador.get("/recordatorios"))
+    fila = _fila(texto, ana.id)
+    assert f'href="https://web.whatsapp.com/send?phone={ana.telefono}&amp;text=' in fila
+    assert 'target="whatsapp"' in fila  # en una pestaña aparte, siempre la misma
+    assert "en esta compu los recordatorios se abren en WhatsApp Web" in texto
+    assert "Usar la app de WhatsApp" in texto
+
+    # Y se vuelve a la app (y un «volver» de afuera no se sigue)
+    respuesta = navegador.post("/recordatorios/whatsapp", data={"en": "app", "volver": "//otro.sitio", "csrf": token})
+    assert respuesta.headers["Location"].endswith("/recordatorios")
+    assert 'href="whatsapp://send?' in _fila(_texto(navegador.get("/recordatorios")), ana.id)

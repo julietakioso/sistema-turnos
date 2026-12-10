@@ -886,3 +886,10 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .horas-del-dia label { display: grid; gap: 4px; font-size: 0.8rem; color: var(--texto-suave); font-weight: 600; line-height: 1.2; }
 .horas-del-dia input.hora { font: inherit; font-weight: 400; color: var(--texto); width: 100%; min-height: 46px; padding: 0 6px; text-align: center; box-sizing: border-box; border: 1.5px solid var(--apagado); border-radius: 12px; background: var(--superficie); }
 .tarjeta-dia #copiar-lunes { justify-self: start; }
+
+/* ---------------------------------------------------------------- Recordatorios: app de WhatsApp o WhatsApp Web */
+.como-abre-whatsapp { margin: -0.5rem 0 1.1rem; }
+.como-abre-whatsapp p { margin: 0; font-size: 0.85rem; line-height: 1.5; color: var(--texto-suave); }
+.como-abre-whatsapp b { color: var(--texto); font-weight: 700; }
+.link-boton { font: inherit; font-weight: 700; color: var(--acento-oscuro); background: none; border: 0; padding: 12px 0; margin: -12px 0; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.link-boton:hover { color: var(--acento); }

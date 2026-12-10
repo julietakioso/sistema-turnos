@@ -253,10 +253,23 @@ def test_arranque_con_config_levanta_en_localhost(tmp_path, monkeypatch, capsys)
         def join(self, timeout=None):
             esperas.append(timeout)
 
-    monkeypatch.setattr("flask.Flask.run", lambda self, **kw: llamadas.append(kw))
+    class ServidorFalso:
+        def __init__(self, host, puerto, app, threaded):
+            llamadas.append({"host": host, "port": puerto, "threaded": threaded})
+            self.app = app
+
+        def serve_forever(self):
+            # Mientras anda, deja en datos/ cómo reconocerlo (para el programa de escritorio)
+            info = json.loads((tmp_path / "datos" / "servidor.json").read_text(encoding="utf-8"))
+            assert info["puerto"] == 5050 and len(info["token"]) > 20 and info["version"]
+            estado = self.app.test_client().get("/sistema/estado").get_json()
+            assert estado == {"sistema": "turnos", "version": info["version"]}
+
+    monkeypatch.setattr("turnos.web.__main__.make_server", ServidorFalso)
     monkeypatch.setattr("turnos.web.__main__.threading.Thread", HiloFalso)
     assert main_web(["--config", str(ruta), "--puerto", "5050"]) == 0
-    assert llamadas == [{"host": "127.0.0.1", "port": 5050, "debug": False}]
+    assert llamadas == [{"host": "127.0.0.1", "port": 5050, "threaded": True}]
+    assert not (tmp_path / "datos" / "servidor.json").exists()  # al cerrar se saca
     assert (tmp_path / "datos" / "turnos.db").exists()
     assert (tmp_path / "datos" / ".clave_sesion").exists()
     salida = capsys.readouterr().out

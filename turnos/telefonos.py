@@ -234,13 +234,23 @@ def separar_telefono_para_formulario(telefono_normalizado: str | None) -> tuple[
     return "AR", visual
 
 
-def generar_link_whatsapp(telefono_normalizado: str, mensaje: str) -> str:
-    """Construye el link de WhatsApp Web con el chat abierto y el mensaje preescrito (RF21).
+ABRIR_EN_APP = "app"
+ABRIR_EN_WEB = "web"
 
-    Va directo a ``web.whatsapp.com/send`` (en la PC del local): ``wa.me`` pasa antes por una página
-    intermedia que pide tocar otro botón para abrir el chat."""
+
+def generar_link_whatsapp(telefono_normalizado: str, mensaje: str, *, en: str = ABRIR_EN_APP) -> str:
+    """Construye el link que abre el chat de WhatsApp con el mensaje preescrito (RF21).
+
+    ``en="app"`` (lo de siempre): ``whatsapp://send``, que abre la app de WhatsApp instalada (en la compu o en el
+    celular) directo en el chat. ``en="web"``: ``web.whatsapp.com/send``, para una compu sin la app. Los dos van
+    directo al chat: ``wa.me`` pasa antes por una página intermedia que pide tocar otro botón."""
     if not telefono_normalizado or not telefono_normalizado.isdigit():
         raise TelefonoInvalidoError(
             "Para generar el link de WhatsApp se requiere un teléfono normalizado solo con dígitos."
         )
-    return f"https://web.whatsapp.com/send?phone={telefono_normalizado}&text={quote(mensaje)}"
+    consulta = f"phone={telefono_normalizado}&text={quote(mensaje)}"
+    if en == ABRIR_EN_WEB:
+        return f"https://web.whatsapp.com/send?{consulta}"
+    if en != ABRIR_EN_APP:
+        raise ValueError(f"No sé abrir WhatsApp en {en!r}: puede ser 'app' o 'web'.")
+    return f"whatsapp://send?{consulta}"

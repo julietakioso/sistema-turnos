@@ -15,7 +15,7 @@ from turnos.clientas import ClientaNoEncontradaError, obtener_clienta
 from turnos.empleadas import texto_hora
 from turnos.modelos import MAX_MENSAJE_RECORDATORIO, Clienta
 from turnos.repositorio import Repositorio, TurnoGuardado
-from turnos.telefonos import generar_link_whatsapp
+from turnos.telefonos import ABRIR_EN_APP, generar_link_whatsapp
 
 DIAS_LARGOS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 MARCAS = ("nombre", "dia", "hora")
@@ -153,10 +153,11 @@ def mensaje_para(recordatorio: Recordatorio, plantilla: str, hoy: date) -> str:
                          hoy=hoy)
 
 
-def link_para(recordatorio: Recordatorio, mensaje: str) -> str | None:
-    """El link que abre el chat con el mensaje escrito, o None si la clienta no tiene teléfono cargado."""
+def link_para(recordatorio: Recordatorio, mensaje: str, *, en: str = ABRIR_EN_APP) -> str | None:
+    """El link que abre el chat con el mensaje escrito (en la app de WhatsApp o en WhatsApp Web), o None si la
+    clienta no tiene teléfono cargado."""
     telefono = recordatorio.clienta.telefono
-    return generar_link_whatsapp(telefono, mensaje) if telefono else None
+    return generar_link_whatsapp(telefono, mensaje, en=en) if telefono else None
 
 
 def leer_mensaje(texto: str) -> str:
