@@ -44,8 +44,8 @@ MAX_DIAS_ADELANTE = 30
 ESPERA_PAUSA = 25.0  # segundos que se espera a que la sincronización suelte el turno
 MAX_PASADAS_LIBRE = 30
 # Lo que la sincronización fue anotando mientras miraba: se reinicia al fijar la fecha.
-TABLAS_A_REINICIAR = ("verificacion_turnos", "verificaciones", "recordatorios", "invitaciones", "turnos",
-                      "bloques_libres", "bloqueos")
+TABLAS_A_REINICIAR = ("verificacion_turnos", "verificaciones", "recordatorios", "invitaciones",
+                      "historial_invitaciones", "turnos", "bloques_libres", "bloqueos")
 CLAVES_A_REINICIAR = ("ultima_sync", "ultimo_intento", "resumen_ultima", "avisos_ultima", "ultimo_error",
                       "ultimo_error_desde", "pedido_sync", "equivalencias_color")
 

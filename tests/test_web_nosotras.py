@@ -644,7 +644,7 @@ def test_los_cambios_de_avanzados_van_por_mail_y_los_de_empleadas_no(navegador_g
                                                "motivo": "", "tipo": "feriado", "csrf": _csrf(navegador)})
     texto = _texto(navegador.get("/nosotras/avanzados"))
     assert "El mail con el cambio todavía no salió: Falta darle permiso al sistema para mandar mails" in texto
-    assert "Hay un mail con cambios que todavía no salió." in texto and len(correo.mandados) == 4
+    assert "Hay un mail del sistema que todavía no salió." in texto and len(correo.mandados) == 4
 
 
 def test_un_horario_por_un_tiempo_que_ya_empezo_se_puede_alargar(navegador, ruta_config):

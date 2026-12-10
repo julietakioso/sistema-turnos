@@ -101,24 +101,44 @@ def pendientes(lista: list[ParaVolver]) -> int:
     return sum(1 for r in lista if r.pendiente)
 
 
-def anotar(repo: Repositorio, *, clienta_id: int, ultimo: date, estado: str, ahora: datetime) -> datetime:
+def anotar(repo: Repositorio, *, clienta_id: int, ultimo: date, estado: str, ahora: datetime,
+           descuento: str | None = None) -> datetime:
     """Anota que a la clienta se le mandó el mensaje («enviada») o que se la ignora («ignorada»), para su último
-    turno ``ultimo``. Si ya había algo anotado, se pisa."""
+    turno ``ultimo``. Si ya había algo anotado, se pisa. Lo mandado queda en el historial con el ``descuento``
+    (para el resumen: si volvió)."""
     if estado not in ("enviada", "ignorada"):
         raise ValueError(f"Estado desconocido: {estado}")
     cuando = ahora.replace(microsecond=0)
+    _sacar_del_historial(repo, clienta_id)
     repo.conexion.execute(
         """INSERT INTO invitaciones (clienta_id, ultimo_turno, estado, cuando) VALUES (?, ?, ?, ?)
            ON CONFLICT (clienta_id) DO UPDATE SET ultimo_turno = excluded.ultimo_turno, estado = excluded.estado,
                                                   cuando = excluded.cuando""",
         (clienta_id, ultimo.isoformat(), estado, a_texto(cuando)),
     )
+    if estado == "enviada":  # para el resumen: si después volvió
+        repo.conexion.execute(
+            """INSERT INTO historial_invitaciones (clienta_id, ultimo_turno, enviada, descuento) VALUES (?, ?, ?, ?)
+               ON CONFLICT (clienta_id, ultimo_turno) DO UPDATE SET enviada = excluded.enviada,
+                                                                   descuento = excluded.descuento""",
+            (clienta_id, ultimo.isoformat(), a_texto(cuando), descuento),
+        )
     repo.commit()
     return cuando
 
 
+def _sacar_del_historial(repo: Repositorio, clienta_id: int) -> None:
+    """Si lo anotado ahora era un mensaje mandado, sale del historial (se desmarcó o se cambió)."""
+    fila = repo.conexion.execute("SELECT ultimo_turno, estado FROM invitaciones WHERE clienta_id = ?",
+                                 (clienta_id,)).fetchone()
+    if fila is not None and fila["estado"] == "enviada":
+        repo.conexion.execute("DELETE FROM historial_invitaciones WHERE clienta_id = ? AND ultimo_turno = ?",
+                              (clienta_id, fila["ultimo_turno"]))
+
+
 def desmarcar(repo: Repositorio, *, clienta_id: int) -> None:
     """Vuelve a pendiente: para mandarle de nuevo o para que aparezca otra vez si se la había ignorado."""
+    _sacar_del_historial(repo, clienta_id)
     repo.conexion.execute("DELETE FROM invitaciones WHERE clienta_id = ?", (clienta_id,))
     repo.commit()
 

@@ -1,7 +1,8 @@
 """Mails del sistema, con Gmail y la misma sesión de Google que el Calendar.
 
 Cuando se cambia algo en Nosotras → Avanzados (feriados y días sin trabajar, horario del local), el sistema
-manda un mail al mail del calendario con el cambio. Lo que se cambia en Empleadas no manda mail.
+manda un mail al mail del calendario con el cambio. Lo que se cambia en Empleadas no manda mail. Cada sábado
+también sale el resumen de la semana, con el PDF adjunto (``turnos.resumen``).
 
 Los mails quedan en la base (tabla ``correos``): se mandan enseguida y, si no se puede (sin internet, falta
 el permiso de Gmail), la sincronización los reintenta sola, cada vez más espaciado. Para mandar hace falta
@@ -39,8 +40,11 @@ FALTA_GMAIL_API = ("Falta habilitar Gmail API en Google Cloud (APIs y servicios 
 SIN_INTERNET = "Sin conexión a internet: se reintenta solo."
 
 
+Adjunto = tuple[str, bytes]  # (nombre del archivo, contenido): por ahora, solo PDF
+
+
 class Enviador(Protocol):
-    def enviar(self, para: str, asunto: str, cuerpo: str) -> None: ...
+    def enviar(self, para: str, asunto: str, cuerpo: str) -> None: ...  # con adjunto: adjunto=(nombre, datos)
 
     def mi_mail(self) -> str: ...
 
@@ -51,19 +55,23 @@ class EnviadorGmail:
     def __init__(self, servicio: Any) -> None:
         self._servicio = servicio
 
-    def enviar(self, para: str, asunto: str, cuerpo: str) -> None:
-        self._servicio.users().messages().send(userId="me", body={"raw": armar_mensaje(para, asunto, cuerpo)}).execute()
+    def enviar(self, para: str, asunto: str, cuerpo: str, adjunto: Adjunto | None = None) -> None:
+        mensaje = armar_mensaje(para, asunto, cuerpo, adjunto)
+        self._servicio.users().messages().send(userId="me", body={"raw": mensaje}).execute()
 
     def mi_mail(self) -> str:
         return str(self._servicio.users().getProfile(userId="me").execute()["emailAddress"])
 
 
-def armar_mensaje(para: str, asunto: str, cuerpo: str) -> str:
-    """El mail en el formato que pide Gmail (MIME en base64 para URL), con tildes y ñ."""
+def armar_mensaje(para: str, asunto: str, cuerpo: str, adjunto: Adjunto | None = None) -> str:
+    """El mail en el formato que pide Gmail (MIME en base64 para URL), con tildes y ñ, y el PDF si hay."""
     mensaje = EmailMessage()
     mensaje["To"] = para
     mensaje["Subject"] = asunto
     mensaje.set_content(cuerpo)
+    if adjunto is not None:
+        nombre, datos = adjunto
+        mensaje.add_attachment(datos, maintype="application", subtype="pdf", filename=nombre)
     return base64.urlsafe_b64encode(mensaje.as_bytes()).decode("ascii")
 
 
@@ -115,6 +123,9 @@ class Correo:
     para: str | None
     intentos: int
     ultimo_error: str | None
+    adjunto_nombre: str | None = None
+    adjunto: bytes | None = None
+    destino: str | None = None  # a quién va (vacío: al mail del calendario)
 
 
 @dataclass(frozen=True)
@@ -126,16 +137,19 @@ class ResultadoCorreos:
 
 def _correo(repo: Repositorio, f: Any) -> Correo:
     return Correo(f["id"], de_texto(f["creado"], repo.tz), f["asunto"], f["cuerpo"],
-                  de_texto(f["enviado"], repo.tz) if f["enviado"] else None, f["para"], f["intentos"], f["ultimo_error"])
+                  de_texto(f["enviado"], repo.tz) if f["enviado"] else None, f["para"], f["intentos"], f["ultimo_error"],
+                  f["adjunto_nombre"], f["adjunto"], f["destino"])
 
 
 def encolar(repo: Repositorio, asunto: str, cuerpo: str, ahora: datetime, *,
-            reservado: timedelta = timedelta(0)) -> int:
+            reservado: timedelta = timedelta(0), adjunto: Adjunto | None = None, para: str | None = None) -> int:
     """Deja el mail para mandar. ``reservado``: quien lo encola lo manda ya; la sincronización no lo toca hasta
-    que pase ese tiempo (así no sale dos veces)."""
+    que pase ese tiempo (así no sale dos veces). ``para``: otro mail que no sea el del calendario."""
     cursor = repo.conexion.execute(
-        "INSERT INTO correos (creado, asunto, cuerpo, proximo_intento) VALUES (?, ?, ?, ?)",
-        (a_texto(ahora), asunto, cuerpo, a_texto(ahora + reservado) if reservado else None))
+        "INSERT INTO correos (creado, asunto, cuerpo, proximo_intento, adjunto_nombre, adjunto, destino) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (a_texto(ahora), asunto, cuerpo, a_texto(ahora + reservado) if reservado else None,
+         adjunto[0] if adjunto else None, adjunto[1] if adjunto else None, (para or "").strip() or None))
     repo.commit()
     return int(cursor.lastrowid)
 
@@ -185,11 +199,17 @@ def mandar_pendientes(repo: Repositorio, config: ConfigSistema, fabrica: Callabl
     para = None
     try:
         enviador = fabrica()
-        para = mail_del_calendario(config) or enviador.mi_mail()
+        del_calendario = mail_del_calendario(config) or (None if all(c.destino for c in pendientes)
+                                                         else enviador.mi_mail())
         for c in pendientes:
-            enviador.enviar(para, c.asunto, c.cuerpo)
-            repo.conexion.execute("UPDATE correos SET enviado = ?, para = ?, ultimo_error = NULL WHERE id = ?",
-                                  (a_texto(ahora), para, c.id))
+            para = c.destino or del_calendario
+            if c.adjunto is not None:
+                enviador.enviar(para, c.asunto, c.cuerpo, adjunto=(c.adjunto_nombre or "adjunto.pdf", c.adjunto))
+            else:
+                enviador.enviar(para, c.asunto, c.cuerpo)
+            # El PDF ya salió: no hace falta guardarlo (se puede volver a armar desde el resumen).
+            repo.conexion.execute("UPDATE correos SET enviado = ?, para = ?, ultimo_error = NULL, adjunto = NULL "
+                                  "WHERE id = ?", (a_texto(ahora), para, c.id))
             repo.commit()
             enviados.append(obtener(repo, c.id))
     except Exception as exc:  # noqa: BLE001 - un mail que no sale no puede frenar nada

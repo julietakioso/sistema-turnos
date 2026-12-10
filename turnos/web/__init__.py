@@ -8,7 +8,9 @@ no pueda mandar cambios en nombre de la usuaria.
 from __future__ import annotations
 
 import colorsys
+import hashlib
 import hmac
+import io
 import mimetypes
 import os
 import re
@@ -23,7 +25,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
-from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, send_file, session, url_for
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from turnos import resumen as res
+from turnos.resumen_pdf import armar_pdf
 
 from turnos.agendar import (
     DURACIONES,
@@ -75,7 +81,15 @@ from turnos.correo import (
     mandar_pendientes,
     sin_mandar,
 )
-from turnos.config import SEMANAS_DE_LIBRE, ConfigError, cargar_config, empleadas_de_ejemplo, guardar_config
+from turnos.correo import obtener as obtener_correo
+from turnos.config import (
+    SEMANAS_DE_LIBRE,
+    ConfigError,
+    cargar_config,
+    empleadas_de_ejemplo,
+    es_mail,
+    guardar_config,
+)
 from turnos.editar import TurnoEditado, TurnoParaEditar, editar_turno, turno_para_editar
 from turnos.importar import (
     MAX_MESES_ATRAS,
@@ -244,6 +258,36 @@ NOMBRE_ARCHIVO_CLAVE = ".clave_sesion"
 EJEMPLO_MENSAJE = {"nombre": "Ana", "hora": "15:00"}
 # El mail de un cambio de Avanzados lo manda la pantalla en el momento; la sincronización lo toma solo si no salió.
 RESERVA_CORREO = timedelta(minutes=2)
+ABIERTO_RESUMEN = timedelta(minutes=20)  # con la contraseña del resumen puesta: después se vuelve a pedir
+MIN_CLAVE_RESUMEN = 4
+MAX_CLAVE_RESUMEN = 100
+MAX_MAIL_RESUMEN = 100
+
+
+def _huella(clave_cifrada: str) -> str:
+    """Para la sesión: si se cambia la contraseña del resumen, lo que estaba abierto se cierra."""
+    return hashlib.sha256(clave_cifrada.encode("utf-8")).hexdigest()[:16]
+
+
+def _clave_correcta(clave_cifrada: str, escrita: str) -> bool:
+    """Si alguien tocó a mano «clave_resumen» en config.json y quedó mal, no rompe: no entra (y se borra ese
+    renglón para crear una nueva)."""
+    try:
+        return bool(clave_cifrada) and check_password_hash(clave_cifrada, escrita)
+    except (ValueError, TypeError):
+        return False
+
+
+def _problema_de_clave(clave: str, repetida: str, config: ConfigSistema) -> dict[str, str] | None:
+    if len(clave) < MIN_CLAVE_RESUMEN:
+        return {"clave": f"Que tenga por lo menos {MIN_CLAVE_RESUMEN} letras o números."}
+    if len(clave) > MAX_CLAVE_RESUMEN:
+        return {"clave": f"Que tenga hasta {MAX_CLAVE_RESUMEN} letras o números."}
+    if hmac.compare_digest(clave, config.password_local):
+        return {"clave": "Tiene que ser distinta de la contraseña para entrar al sistema (esa la saben todas)."}
+    if clave != repetida:
+        return {"repetir": "No coinciden: escribila igual las dos veces."}
+    return None
 # Lo elegido en el formulario de la Agenda: se conserva al cambiar de día (y al volver de un pendiente).
 CLAVES_SELECCION = ("clienta_id", "clienta_nombre", "servicio", "modo", "empleada", "dur", "inicio", "manual",
                     "a", "da", "b", "db", "inicio_a")
@@ -1620,7 +1664,8 @@ def crear_app(
         """Al abrir el WhatsApp (o con «Ya se lo mandé»): queda anotado para su último turno."""
         clienta_id, ultimo = _invitacion_pedida()
         momento = ahora()
-        cuando = anotar(repositorio(), clienta_id=clienta_id, ultimo=ultimo, estado="enviada", ahora=momento)
+        cuando = anotar(repositorio(), clienta_id=clienta_id, ultimo=ultimo, estado="enviada", ahora=momento,
+                        descuento=config_actual().descuento_volver)
         return _responder_invitacion(clienta_id, enviado=_dia_y_hora(cuando, momento.date()))
 
     @app.post("/clientas/volver/pendiente")
@@ -1938,7 +1983,8 @@ def crear_app(
                                dias_cerrados=cerrados, hoy=hoy.isoformat(), quienes=quienes,
                                mail_para=mail_del_calendario(cfg), mails_sin_mandar=len(pendientes),
                                error_mail=next((c.ultimo_error for c in reversed(pendientes) if c.ultimo_error), None),
-                               sin_trabajar=sin_trabajar, sin=sin, errores_sin=errores_sin)
+                               sin_trabajar=sin_trabajar, sin=sin, errores_sin=errores_sin,
+                               resumen_por_mail=cfg.resumen_por_mail, resumen_con_clave=bool(cfg.clave_resumen))
 
     @app.get("/nosotras")
     def lista_empleadas():  # noqa: ANN202
@@ -1947,6 +1993,208 @@ def crear_app(
     @app.get("/nosotras/avanzados")
     def nosotras_avanzados():  # noqa: ANN202
         return mostrar_avanzados()
+
+    # ================================================================ Resumen (Nosotras → Avanzados, con contraseña)
+    def resumen_abierto(cfg: ConfigSistema) -> bool:
+        """Se abrió con su contraseña hace menos de 20 minutos (y no se cambió la contraseña desde entonces)."""
+        hasta = session.get("resumen_hasta")
+        return (bool(cfg.clave_resumen) and session.get("resumen_clave") == _huella(cfg.clave_resumen)
+                and isinstance(hasta, (int, float)) and ahora().timestamp() < hasta)
+
+    def abrir_resumen(cfg: ConfigSistema) -> None:
+        session["resumen_clave"] = _huella(cfg.clave_resumen)
+        session["resumen_hasta"] = (ahora() + ABIERTO_RESUMEN).timestamp()
+
+    def pantalla_resumen(modo: str, status: int = 200, **datos: Any):  # noqa: ANN202
+        return render_template("nosotras_resumen.html", pestana_activa="nosotras", subpestana="avanzados", modo=modo,
+                               min_clave=MIN_CLAVE_RESUMEN, **datos), status
+
+    def periodo_pedido() -> res.Periodo:
+        tipo = "mes" if request.values.get("ver") == "mes" else "semana"
+        try:
+            fecha = date.fromisoformat(request.values.get("fecha", ""))
+        except ValueError:
+            fecha = ahora().date()
+        return res.periodo(tipo, fecha)
+
+    def primer_dia_con_datos(cfg: ConfigSistema) -> date:
+        fila = conexion().execute("SELECT MIN(inicio) FROM turnos WHERE estado = 'activo'").fetchone()
+        primero = datetime.fromisoformat(fila[0]).astimezone(cfg.zona_horaria).date() if fila and fila[0] else None
+        return min(cfg.fecha_implementacion, primero) if primero else cfg.fecha_implementacion
+
+    def destino_del_resumen(cfg: ConfigSistema) -> str | None:
+        return cfg.mail_resumen or mail_del_calendario(cfg)
+
+    def estado_del_mail_semanal(cfg: ConfigSistema, hoy: date) -> dict[str, str] | None:
+        """Cómo salió el último resumen automático (o por qué no)."""
+        mandado = res.leer_mandado(repositorio())
+        if not mandado or mandado.get("primera_vez"):
+            return None
+        sabado = date.fromisoformat(mandado["sabado"])
+        if mandado.get("error"):
+            return {"tipo": "error", "texto": f"El del sábado {sabado.day}/{sabado.month} no se pudo armar. "
+                                              "Mandalo a mano con el botón de arriba."}
+        if "correo" not in mandado:
+            return None
+        try:
+            c = obtener_correo(repositorio(), int(mandado["correo"]))
+        except (TypeError, ValueError, KeyError):  # se borró de la base: no se muestra nada
+            return None
+        if c.enviado is not None:
+            return {"tipo": "ok", "texto": f"El último salió {res.cuando(c.enviado, hoy)} a {c.para}."}
+        return {"tipo": "error", "texto": f"El del sábado {sabado.day}/{sabado.month} todavía no salió."
+                                          + (f" {c.ultimo_error}" if c.ultimo_error else " Se reintenta solo.")}
+
+    def mostrar_resumen(*, errores_opciones: dict | None = None, escrito: dict | None = None,
+                        errores_clave: dict | None = None):  # noqa: ANN202
+        cfg = config_actual()
+        abrir_resumen(cfg)  # cada vez que se usa, 20 minutos más
+        p = periodo_pedido()
+        momento = ahora()
+        hoy = momento.date()
+        repo = repositorio()
+        r = res.armar_resumen(repo, cfg, p, momento)
+        serie = res.tendencia(repo, cfg, p, momento)
+        anterior, siguiente = p.anterior(), p.siguiente()
+        maximo_empleada = max((e.turnos for e in r.por_empleada), default=0) or 1
+        maximo_serie = max((x.turnos for x in serie), default=0) or 1
+        desde_h = min((f.desde.hour for d in r.dias for f in d.franjas), default=9)
+        hasta_h = max((f.hasta.hour + (1 if f.hasta.minute else 0) for d in r.dias for f in d.franjas), default=19)
+        while hasta_h - desde_h < 6:
+            desde_h, hasta_h = max(0, desde_h - 1), min(24, hasta_h + 1)
+
+        def pos(t) -> float:  # noqa: ANN001 - % del ancho de la franja horaria
+            return round(100 * ((t.hour + t.minute / 60) - desde_h) / (hasta_h - desde_h), 2)
+
+        dias = [{"titulo": f"{res.DIAS_CORTOS[d.fecha.weekday()].capitalize()} {d.fecha.day}/{d.fecha.month}",
+                 "turnos": d.turnos, "franjas": [{
+                     "empleada": f.empleada, "texto": f"{res.hora(f.desde)} a {res.hora(f.hasta)}",
+                     "turnos": f.turnos, "izq": pos(f.desde), "ancho": max(pos(f.hasta) - pos(f.desde), 1.5)}
+                     for f in d.franjas]} for d in r.dias]
+        horas_escala = [{"hora": h, "izq": round(100 * (h - desde_h) / (hasta_h - desde_h), 2)}
+                        for h in range(desde_h, hasta_h + 1, 1 if hasta_h - desde_h <= 8 else 2)]
+        opciones = escrito or {"por_mail": cfg.resumen_por_mail, "mail": cfg.mail_resumen}
+        return pantalla_resumen(
+            "ver", 422 if (errores_opciones or errores_clave) else 200, r=r, p=p, serie=serie,
+            anterior=anterior if anterior.hasta >= primer_dia_con_datos(cfg) else None,
+            siguiente=siguiente if siguiente.desde <= hoy else None,
+            hoy_periodo=res.periodo(p.tipo, hoy), maximo_empleada=maximo_empleada, maximo_serie=maximo_serie,
+            dias=dias, horas_escala=horas_escala, horas=res.horas,
+            destino=destino_del_resumen(cfg), por_mail=cfg.resumen_por_mail, opciones=opciones,
+            mail_calendario=mail_del_calendario(cfg), fecha_cambio=min(p.hasta, hoy).isoformat(),
+            errores_opciones=errores_opciones or {}, errores_clave=errores_clave or {},
+            mail_semanal=estado_del_mail_semanal(cfg, hoy), max_mail=MAX_MAIL_RESUMEN)
+
+    @app.get("/nosotras/resumen")
+    def ver_resumen():  # noqa: ANN202
+        cfg = config_actual()
+        if not cfg.clave_resumen:
+            return pantalla_resumen("crear")
+        if not resumen_abierto(cfg):
+            return pantalla_resumen("entrar")
+        return mostrar_resumen()
+
+    @app.post("/nosotras/resumen/crear")
+    def crear_clave_resumen():  # noqa: ANN202
+        cfg = config_actual()
+        if cfg.clave_resumen:  # ya tiene: se cambia desde adentro, con la de antes
+            return redirect(url_for("ver_resumen"))
+        clave, repetida = request.form.get("clave", ""), request.form.get("repetir", "")
+        error = _problema_de_clave(clave, repetida, cfg)
+        if error:
+            return pantalla_resumen("crear", 422, errores=error)
+        cfg = replace(cfg, clave_resumen=generate_password_hash(clave, method="pbkdf2:sha256"))
+        guardar_config(cfg, ruta_config)
+        abrir_resumen(cfg)
+        flash("Listo: quedó guardada la contraseña del resumen. Pedila cada vez que entres acá.", "exito")
+        return redirect(url_for("ver_resumen"))
+
+    @app.post("/nosotras/resumen/entrar")
+    def entrar_resumen():  # noqa: ANN202
+        cfg = config_actual()
+        if not cfg.clave_resumen:
+            return redirect(url_for("ver_resumen"))
+        if not _clave_correcta(cfg.clave_resumen, request.form.get("clave", "")):
+            return pantalla_resumen("entrar", 401, error="Contraseña incorrecta.")
+        abrir_resumen(cfg)
+        return redirect(url_for("ver_resumen"))
+
+    @app.post("/nosotras/resumen/cerrar")
+    def cerrar_resumen():  # noqa: ANN202
+        session.pop("resumen_hasta", None)
+        session.pop("resumen_clave", None)
+        flash("Listo: el resumen quedó cerrado. Para verlo de nuevo hay que poner la contraseña.", "exito")
+        return redirect(url_for("nosotras_avanzados"))
+
+    def resumen_cerrado():  # noqa: ANN202
+        """Si no está abierto, a poner la contraseña (y None si está abierto)."""
+        cfg = config_actual()
+        if resumen_abierto(cfg):
+            return None
+        if request.method == "POST":
+            flash("Pasaron 20 minutos: volvé a poner la contraseña del resumen.", "aviso")
+        return redirect(url_for("ver_resumen"))
+
+    @app.get("/nosotras/resumen/pdf")
+    def pdf_resumen():  # noqa: ANN202
+        if (cerrado := resumen_cerrado()) is not None:
+            return cerrado
+        cfg, p, momento = config_actual(), periodo_pedido(), ahora()
+        repo = repositorio()
+        pdf = armar_pdf(res.armar_resumen(repo, cfg, p, momento), res.tendencia(repo, cfg, p, momento))
+        return send_file(io.BytesIO(pdf), mimetype="application/pdf", download_name=res.nombre_del_pdf(p),
+                         as_attachment=False, max_age=0)
+
+    @app.post("/nosotras/resumen/mandar")
+    def mandar_resumen():  # noqa: ANN202
+        if (cerrado := resumen_cerrado()) is not None:
+            return cerrado
+        cfg, p, momento = config_actual(), periodo_pedido(), ahora()
+        repo = repositorio()
+        correo_id = res.encolar_resumen(repo, cfg, p, momento, reservado=RESERVA_CORREO, automatico=False)
+        r = mandar_pendientes(repo, config_vigente(), fabrica_correo, momento, solo=[correo_id])
+        volver = redirect(url_for("ver_resumen", ver=p.tipo, fecha=p.desde.isoformat()))
+        if r.enviados:
+            flash(f"Listo: te mandé el resumen a {r.para}, con el PDF.", "exito")
+        else:
+            flash(f"El mail todavía no salió: {r.error or 'se reintenta solo.'}", "aviso")
+        return volver
+
+    @app.post("/nosotras/resumen/opciones")
+    def opciones_resumen():  # noqa: ANN202
+        if (cerrado := resumen_cerrado()) is not None:
+            return cerrado
+        cfg = config_actual()
+        por_mail = request.form.get("por_mail") == "1"
+        mail = " ".join(request.form.get("mail", "").split())
+        if mail and (len(mail) > MAX_MAIL_RESUMEN or not es_mail(mail)):
+            return mostrar_resumen(errores_opciones={"mail": "Revisá el mail (por ejemplo, alguien@gmail.com)."},
+                                   escrito={"por_mail": por_mail, "mail": mail})
+        if (por_mail, mail) == (cfg.resumen_por_mail, cfg.mail_resumen):
+            flash("Ya estaba así: no cambió nada.", "exito")
+        else:
+            guardar_config(replace(cfg, resumen_por_mail=por_mail, mail_resumen=mail), ruta_config)
+            destino = mail or mail_del_calendario(cfg) or "la cuenta de Google del sistema"
+            flash(f"Listo: cada sábado llega a {destino}." if por_mail
+                  else "Listo: el resumen ya no llega por mail (se sigue viendo acá).", "exito")
+        return redirect(url_for("ver_resumen", _anchor="mail-resumen"))
+
+    @app.post("/nosotras/resumen/clave")
+    def cambiar_clave_resumen():  # noqa: ANN202
+        if (cerrado := resumen_cerrado()) is not None:
+            return cerrado
+        cfg = config_actual()
+        f = request.form
+        if not _clave_correcta(cfg.clave_resumen, f.get("actual", "")):
+            return mostrar_resumen(errores_clave={"actual": "No es la contraseña de ahora."})
+        error = _problema_de_clave(f.get("clave", ""), f.get("repetir", ""), cfg)
+        if error:
+            return mostrar_resumen(errores_clave=error)
+        cfg = replace(cfg, clave_resumen=generate_password_hash(f.get("clave", ""), method="pbkdf2:sha256"))
+        guardar_config(cfg, ruta_config)
+        abrir_resumen(cfg)
+        flash("Listo: cambió la contraseña del resumen.", "exito")
+        return redirect(url_for("ver_resumen"))
 
     @app.post("/nosotras/horario")
     def guardar_horario_local():  # noqa: ANN202

@@ -435,3 +435,8 @@ class ConfigSistema:
     mensaje_volver: str = MENSAJE_VOLVER
     regalo_cumple: str = REGALO_CUMPLE
     mensaje_cumple: str = MENSAJE_CUMPLE
+    # Resumen de la semana (Nosotras → Avanzados → Resumen): su contraseña (guardada cifrada; si se borra, se crea
+    # una nueva), si llega por mail cada sábado y a qué mail (vacío: el del calendario).
+    clave_resumen: str = ""
+    resumen_por_mail: bool = True
+    mail_resumen: str = ""

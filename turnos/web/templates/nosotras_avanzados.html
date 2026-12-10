@@ -5,8 +5,17 @@
 <p class="texto-suave intro">Lo que vale para todo el local: los días que no se trabaja, el horario del local y el mensaje de los recordatorios. Los LIBRE de cada una están en el Calendar desde hoy hasta dentro de 2 meses.</p>
 <p class="aviso-mail">Cada cambio que se hace acá llega por mail a <strong>{{ mail_para or 'la cuenta de Google del sistema' }}</strong>. Lo que se cambia en Empleadas, no.</p>
 {% if mails_sin_mandar %}
-<div class="mensaje aviso" role="status">{{ 'Hay un mail' if mails_sin_mandar == 1 else 'Hay ' ~ mails_sin_mandar ~ ' mails' }} con cambios que todavía no {{ 'salió' if mails_sin_mandar == 1 else 'salieron' }}.{% if error_mail %} {{ error_mail }}{% endif %}</div>
+<div class="mensaje aviso" role="status">{{ 'Hay un mail' if mails_sin_mandar == 1 else 'Hay ' ~ mails_sin_mandar ~ ' mails' }} del sistema que todavía no {{ 'salió' if mails_sin_mandar == 1 else 'salieron' }}.{% if error_mail %} {{ error_mail }}{% endif %}</div>
 {% endif %}
+
+<a class="tarjeta tarjeta-resumen" href="{{ url_for('ver_resumen') }}">
+  <span class="icono-resumen" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><rect x="3.5" y="12" width="4" height="8.5" rx="1.5"/><rect x="10" y="7" width="4" height="13.5" rx="1.5"/><rect x="16.5" y="3.5" width="4" height="17" rx="1.5"/></svg></span>
+  <span class="texto-tarjeta-resumen">
+    <b>Resumen de la semana</b>
+    <span>Turnos de cada una, clientas nuevas y si el descuento de «Invitar a volver» sirve. Por semana o por mes{% if resumen_por_mail %}; llega por mail cada sábado{% endif %}.</span>
+  </span>
+  <span class="candado-resumen" title="{{ 'Con contraseña' if resumen_con_clave else 'La primera vez se crea su contraseña' }}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="currentColor"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span class="visualmente-oculto">{{ 'Con contraseña' if resumen_con_clave else 'La primera vez se crea su contraseña' }}</span></span>
+</a>
 
 <section class="tarjeta dias-cerrados" id="dias-cerrados">
   <h2>Días y horas sin trabajar</h2>

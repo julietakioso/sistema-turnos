@@ -29,6 +29,7 @@ from turnos.calendario_google import ClienteCalendar
 from turnos.config import ConfigError, ConfigSistema, cargar_config
 from turnos.correo import Enviador, mandar_pendientes
 from turnos.repositorio import Repositorio, a_texto, de_texto
+from turnos.resumen import anotar_mandado, mandar_si_toca, ultimo_sabado
 from turnos.sesion_google import ErrorGoogle, SesionRequeridaError, SinConexionError
 from turnos.sincronizacion import ResultadoSync, Sincronizador
 
@@ -277,6 +278,7 @@ class ProcesoSync:
                     cliente, errores = None, errores + 1
                     self._registrar_falla(repo, f"Error inesperado en la sincronización ({type(exc).__name__}: {exc})", exc)
                     espera = min(self.config.intervalo_sync_segundos * 2 ** (errores - 1), ESPERA_MAX_ERROR)
+                self._armar_resumen(repo)
                 self._mandar_correos(repo)
                 if not self.simular:
                     # Con esto el pedido queda atendido aunque la pasada falle (si no, reintentaría cada segundo).
@@ -305,6 +307,27 @@ class ProcesoSync:
                 break
         if not self.detener.is_set():
             self._tomar_turno(repo)
+
+    def _armar_resumen(self, repo: Repositorio) -> None:
+        """El sábado, 2 horas después del último turno: el resumen de la semana va a la cola de mails (sale
+        enseguida, en ``_mandar_correos``). Nunca frena la sincronización."""
+        if self.simular or self.fabrica_correo is None:
+            return
+        momento = self.reloj()
+        try:
+            correo_id = mandar_si_toca(repo, self.config, momento)
+        except Exception as exc:  # noqa: BLE001 - un resumen que no se arma no puede frenar nada
+            repo.conexion.rollback()
+            texto = f"No se pudo armar el resumen de la semana ({type(exc).__name__}: {exc})."
+            self.avisar(texto)
+            try:  # para no reintentarlo en cada pasada: desde la pantalla se puede mandar a mano
+                anotar_mandado(repo, ultimo_sabado(momento.astimezone(self.config.zona_horaria).date()), momento,
+                               error=texto)
+            except Exception:  # noqa: BLE001
+                repo.conexion.rollback()
+            return
+        if correo_id is not None:
+            self.avisar("Resumen de la semana listo para mandar por mail.")
 
     def _mandar_correos(self, repo: Repositorio) -> None:
         """Los mails de Avanzados que quedaron sin mandar. Nunca frena la sincronización."""

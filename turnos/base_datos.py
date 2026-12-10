@@ -117,6 +117,16 @@ CREATE TABLE IF NOT EXISTS invitaciones (
     cuando TEXT NOT NULL           -- UTC
 );
 
+-- Cada mensaje de «Invitar a volver» que se mandó (uno por clienta y último turno), para el resumen: si después
+-- volvió y con qué descuento. Lo que se desmarca se borra.
+CREATE TABLE IF NOT EXISTS historial_invitaciones (
+    clienta_id INTEGER NOT NULL REFERENCES clientas(id) ON DELETE CASCADE,
+    ultimo_turno TEXT NOT NULL,    -- AAAA-MM-DD
+    enviada TEXT NOT NULL,         -- UTC
+    descuento TEXT,                -- el que decía el mensaje («10%»)
+    PRIMARY KEY (clienta_id, ultimo_turno)
+);
+
 -- Cumpleaños (Clientas): a quién ya se le mandó el saludo, una vez por año.
 CREATE TABLE IF NOT EXISTS saludos_cumple (
     clienta_id INTEGER NOT NULL REFERENCES clientas(id) ON DELETE CASCADE,
@@ -151,6 +161,10 @@ CREATE TABLE IF NOT EXISTS estado_sync (
 COLUMNAS_NUEVAS = (
     ("bloques_libres", "del_sistema", "INTEGER NOT NULL DEFAULT 0"),
     ("clientas", "cumple", "TEXT"),  # cumpleaños: «MM-DD» o «AAAA-MM-DD» (10/12/2026)
+    # Resumen de la semana (10/12/2026): el PDF adjunto (hasta que sale) y otro mail que no sea el del calendario
+    ("correos", "adjunto_nombre", "TEXT"),
+    ("correos", "adjunto", "BLOB"),
+    ("correos", "destino", "TEXT"),
 )
 # Lo que el sistema ya no usa: si quedó en una base, se borra. «Buscar en el Calendar» de Invitar a volver (10/12/2026)
 # se sacó: el último turno sale solo de lo que anota el sistema.

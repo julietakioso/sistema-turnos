@@ -142,6 +142,8 @@ def _cargar_lo_simulado(repo: Repositorio) -> None:
     repo.guardar_estado("ultima_sync", a_texto(AHORA))
     repo.guardar_estado("hoja_clientas_id", "hoja-1")
     repo.conexion.execute("INSERT INTO invitaciones VALUES (1, '2026-11-02', 'ignorada', '2026-12-09T15:00:00+00:00')")
+    repo.conexion.execute("INSERT INTO historial_invitaciones VALUES (1, '2026-11-02', '2026-12-09T15:00:00+00:00', "
+                          "'10%')")
     repo.commit()
 
 
@@ -157,6 +159,7 @@ def test_fijar_la_fecha_copia_la_base_reinicia_lo_simulado_y_guarda_la_fecha(rep
     copia.close()
     assert repo.conexion.execute("SELECT COUNT(*) FROM turnos").fetchone()[0] == 0
     assert repo.conexion.execute("SELECT COUNT(*) FROM invitaciones").fetchone()[0] == 0  # Invitar a volver, de cero
+    assert repo.conexion.execute("SELECT COUNT(*) FROM historial_invitaciones").fetchone()[0] == 0
     assert repo.leer_estado("ultima_sync") is None and repo.leer_estado("hoja_clientas_id") == "hoja-1"
     assert len(listar_clientas(repo.conexion)) == 1  # las clientas se quedan
     assert len(repo.conexion.execute("SELECT * FROM empleadas").fetchall()) == 1

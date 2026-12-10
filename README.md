@@ -165,6 +165,8 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - Pruebas: 11 nuevas (776 en total). El Paso 2 de Pase al local también reinicia `invitaciones`.
   - [x] **Cumpleaños** (10/12/2026): `turnos/cumples.py` (RF24). Columna `cumple` en `clientas` («MM-DD» o «AAAA-MM-DD»), cargada en la ficha (día, mes y año opcional, validado: «el 31 de abril no existe», «en 1990 no hubo 29 de febrero»). `Clientas` → `Cumpleaños` con los de hoy y los de ayer sin saludar (WhatsApp con el regalo, como Recordatorios), los próximos del mes y cuántas no lo tienen cargado; aviso en Clientas y la tortita chiquita arriba a la derecha con la lista al pasar el mouse. Regalo y mensaje en `config.json`. `marcas.js` arma la vista previa de los mensajes de Cumpleaños e Invitar a volver.
     - Pruebas: 8 nuevas (784 en total).
+  - [x] **Resumen de la semana** (10/12/2026): `turnos/resumen.py` (RF25). En Nosotras → Avanzados, con su propia contraseña (cifrada en `config.json`, `clave_resumen`; 20 minutos abierta). Semana (de domingo a sábado) o mes, comparado con el anterior: turnos, horas, clientas atendidas y nuevas; por empleada; Invitar a volver con cuántas volvieron y **por descuento** (tabla nueva `historial_invitaciones`, que también reinicia el Paso 2 de Pase al local); clientas nuevas; últimas 8 semanas o 6 meses; día por día con la franja de cada una. PDF propio sin librerías (`turnos/pdf.py`, `turnos/resumen_pdf.py`). Cada sábado, 2 horas después del último turno, la sincronización lo manda por mail con el PDF adjunto (la cola de `correos` acepta adjunto y otro destino); se apaga o se cambia el mail desde la pantalla.
+    - Pruebas: 28 nuevas (812 en total).
   - [x] **Horarios más claros** (06/12/2026): en Avanzados, los feriados y los bloqueos de unas horas son **un solo formulario**, «Días y horas sin trabajar»: ¿Quién no está? → ¿Cuánto tiempo? (Todo el día / Unas horas) → ¿Cuándo? → motivo, con una lista única ordenada por fecha y un cuadro **«Va a quedar así»** (la frase y el título que queda en el Calendar). En Empleadas → Cambiar horario, la pregunta es **¿Para cuándo?** (Unos días / Desde una fecha) y **¿Qué pasa?** (No trabaja / **No está unas horas** / Trabaja en otro horario); «No está unas horas» crea el bloqueo con horario también para las que se marquen en «Lo mismo para». El **Horario del local** pasó de tabla a una tarjeta por día (Abre, Último turno, Cierra, en ese orden) con un botón para copiar el lunes a martes–viernes.
   - [x] **Bloqueos de unas horas y WhatsApp Web directo** (06/12/2026):
     - En Nosotras → Avanzados, **Bloqueos de unas horas**: quién no está (una empleada o todo el local), el día y de qué hora a qué hora, con motivo opcional. En el Calendar queda «NO DISPONIBLE - Médico - Juli» (con su color) o «CERRADO - Reunión» con ese horario, sin notificaciones; la sincronización lo reconoce, saca los `LIBRE` de ese rato y manda a Verificación los turnos que queden debajo (no se borran). La lista muestra los que vienen, con **Quitar** (si ya empezó no se borra, RNF9), y cada cambio llega por mail como los demás de Avanzados. Los días enteros siguen en «Feriados y días sin trabajar». También se pueden cargar en el Calendar a mano o desde Verificación (Es un bloqueo).
@@ -411,6 +413,7 @@ En la pantalla, pestaña **Nosotras**, con dos partes: **Empleadas** y **Avanzad
 
 ### Avanzados
 
+- **Resumen de la semana** (arriba de todo, con su propia contraseña): ver [Resumen de la semana](#resumen-de-la-semana).
 - **Feriados y días sin trabajar:** uno o varios días, con un motivo («Navidad», «Vacaciones»), y **¿Quién no trabaja?**:
   - **Todas:** el local no abre. En el Calendar aparece «FERIADO - motivo» (o «CERRADO - motivo») de todo el día para que lo vean todas, no se ofrecen turnos ni LIBRE, y lo que se agende es sobreturno.
   - **Una empleada:** solo ella no trabaja. En el Calendar aparece «NO DISPONIBLE - motivo - Juli» de todo el día, con su color; esos días no tiene LIBRE y al agendarla avisa. El motivo no puede ser el nombre de una empleada (el título se confundiría).
@@ -424,6 +427,22 @@ En la pantalla, pestaña **Nosotras**, con dos partes: **Empleadas** y **Avanzad
 - En `"modo_solo_lectura": true`, los cambios se guardan pero los `LIBRE` del Calendar se actualizan recién al desactivarlo.
 
 ---
+
+## Resumen de la semana
+
+En **Nosotras → Avanzados → Resumen de la semana** (RF25). Tiene **su propia contraseña**, distinta de la del sistema (esa la saben todas): la primera vez se crea ahí mismo. Se guarda cifrada en `config.json` (`clave_resumen`); queda abierto 20 minutos (cada vez que se usa, 20 más) y con **Cerrar** se vuelve a pedir.
+
+- **Semana o mes**, con ‹ › para ir a los anteriores (no antes de que se usara el sistema). La semana va de **domingo a sábado**. Si todavía no terminó, cuenta también los turnos agendados que faltan y, en vez de restar, muestra el número de la anterior.
+- **Arriba:** turnos, horas de turnos, clientas atendidas y clientas nuevas, cada una comparada con la semana (o el mes) anterior.
+- **Por empleada:** turnos (y cuánto cambió), horas y días que trabajó.
+- **Invitar a volver: ¿sirve el descuento?** Las invitaciones mandadas y cuántas invitadas volvieron (vinieron a un turno después del mensaje); desde que se usa, el porcentaje y cuántas ya sacaron turno. **Por descuento**: cada mensaje queda anotado con el descuento que decía (tabla `historial_invitaciones`), así se ve si con 15% vuelven más que con 10%.
+- **Clientas nuevas:** las que se agregaron a la lista (con link a su ficha).
+- **Últimas 8 semanas** (o 6 meses): los turnos de cada una en barras; tocando una se va a esa.
+- **Día por día:** la franja de cada empleada (de su primer turno a que terminó el último) y cuántos turnos tuvo.
+- **Más datos:** cumpleaños saludados, turnos cancelados y turnos todavía sin clienta.
+- **PDF y mail:** **Abrir el PDF** (se puede guardar o imprimir) y **Mandarlo por mail**. El PDF lo arma el sistema solo (`turnos/pdf.py`, sin instalar nada).
+- **Cada sábado**, 2 horas después de que empezó el último turno del día (y no antes de que termine; si no hubo turnos, a las 17), la sincronización manda el resumen de la semana por mail con el PDF adjunto: al mail del calendario o al que se elija en **Opciones del mail y la contraseña**, donde también se apaga (`resumen_por_mail`, `mail_resumen` en `config.json`). Si la PC estaba apagada, sale apenas se prende (solo el de la última semana). Las semanas de antes de la fecha de implementación no se mandan.
+- **¿Te olvidaste la contraseña?** En la carpeta del sistema, abrí `config.json`, borrá el renglón de `"clave_resumen"` y guardá. Al entrar de nuevo, se crea una nueva.
 
 ## Sesión de Google
 
@@ -498,7 +517,7 @@ Con el calendario de prueba (el principal de la cuenta personal de Julieta) y co
 
 ## Mails de Avanzados
 
-Cada cambio de Nosotras → Avanzados llega por mail al mail del calendario. Para que salgan, una sola vez:
+Cada cambio de Nosotras → Avanzados llega por mail al mail del calendario, y cada sábado el [resumen de la semana](#resumen-de-la-semana). Para que salgan, una sola vez:
 
 1. En [console.cloud.google.com](https://console.cloud.google.com), en el mismo proyecto del sistema: **APIs y servicios → Biblioteca → Gmail API → Habilitar**.
 2. Cerrar el sistema (Ctrl+C) y volver a iniciar sesión con Google: `py -m turnos.cli_google login`. Elegir la misma cuenta y **aceptar todos los permisos**: ahora aparece también el de enviar correo («Enviar correo electrónico en tu nombre»). El sistema solo manda; no lee ni borra mails.

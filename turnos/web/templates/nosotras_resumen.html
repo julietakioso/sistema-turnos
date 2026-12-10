@@ -1,0 +1,258 @@
+{% extends "base.html" %}
+{% block titulo %}Resumen · Nosotras · MiAgendita{% endblock %}
+{% macro candado(clase="") %}<svg class="icono-candado {{ clase }}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="currentColor"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>{% endmacro %}
+{% block contenido %}
+{% include "_nosotras_pestanas.html" %}
+{% if modo == 'crear' %}
+<section class="tarjeta clave-resumen">
+  <span class="candado-grande">{{ candado() }}</span>
+  <h2>Creá la contraseña del resumen</h2>
+  <p class="texto-suave">El resumen muestra los turnos de cada una, las clientas nuevas y si el descuento de «Invitar a volver» sirve. Con su contraseña lo ve solo quien la sabe: que sea distinta de la del sistema (esa la saben todas).</p>
+  <form method="post" action="{{ url_for('crear_clave_resumen') }}" class="formulario" novalidate>
+    <input type="hidden" name="csrf" value="{{ token_csrf }}">
+    <div class="campo{% if errores and errores.clave %} con-error{% endif %}">
+      <label for="clave">Contraseña nueva</label>
+      <input type="password" id="clave" name="clave" autocomplete="new-password" required autofocus{% if errores and errores.clave %} aria-invalid="true" aria-describedby="error-clave"{% endif %}>
+      {% if errores and errores.clave %}<p class="error-campo" id="error-clave">{{ errores.clave }}</p>
+      {% else %}<p class="ayuda">Por lo menos {{ min_clave }} letras o números.</p>{% endif %}
+    </div>
+    <div class="campo{% if errores and errores.repetir %} con-error{% endif %}">
+      <label for="repetir">Repetila</label>
+      <input type="password" id="repetir" name="repetir" autocomplete="new-password" required{% if errores and errores.repetir %} aria-invalid="true" aria-describedby="error-repetir" autofocus{% endif %}>
+      {% if errores and errores.repetir %}<p class="error-campo" id="error-repetir">{{ errores.repetir }}</p>{% endif %}
+    </div>
+    <div class="acciones">
+      <button type="submit" class="boton">Guardar y ver el resumen</button>
+      <a class="boton-texto" href="{{ url_for('nosotras_avanzados') }}">Volver</a>
+    </div>
+  </form>
+  <p class="nota-resumen">Si te la olvidás: en la carpeta del sistema abrí <code>config.json</code>, borrá el renglón de <code>"clave_resumen"</code> y guardá. Al volver acá, creás una nueva.</p>
+</section>
+
+{% elif modo == 'entrar' %}
+<section class="tarjeta clave-resumen">
+  <span class="candado-grande">{{ candado() }}</span>
+  <h2>Resumen de la semana</h2>
+  <p class="texto-suave">Para verlo, escribí la contraseña del resumen.</p>
+  <form method="post" action="{{ url_for('entrar_resumen') }}" class="formulario" novalidate>
+    <input type="hidden" name="csrf" value="{{ token_csrf }}">
+    <div class="campo{% if error %} con-error{% endif %}">
+      <label for="clave">Contraseña del resumen</label>
+      <input type="password" id="clave" name="clave" autocomplete="current-password" required autofocus{% if error %} aria-invalid="true" aria-describedby="error-clave"{% endif %}>
+      {% if error %}<p class="error-campo" id="error-clave">{{ error }}</p>{% endif %}
+    </div>
+    <div class="acciones">
+      <button type="submit" class="boton">Ver el resumen</button>
+      <a class="boton-texto" href="{{ url_for('nosotras_avanzados') }}">Volver</a>
+    </div>
+  </form>
+  <details class="nota-resumen olvido">
+    <summary>¿Te la olvidaste?</summary>
+    <p>En la carpeta del sistema abrí <code>config.json</code>, borrá el renglón de <code>"clave_resumen"</code> y guardá. Al volver acá, creás una nueva.</p>
+  </details>
+</section>
+
+{% else %}
+{% set inv = r.invitaciones %}
+{% set semana = p.tipo == 'semana' %}
+<div class="resumen-arriba">
+  <a href="{{ url_for('nosotras_avanzados') }}" class="volver">‹ Avanzados</a>
+  <form method="post" action="{{ url_for('cerrar_resumen') }}">
+    <input type="hidden" name="csrf" value="{{ token_csrf }}">
+    <button type="submit" class="boton-texto chico cerrar-resumen" title="Para que se vuelva a pedir la contraseña">{{ candado() }} Cerrar</button>
+  </form>
+</div>
+
+<div class="resumen-titulo">
+  <h1>Resumen</h1>
+  <nav class="segmentos" aria-label="Ver por">
+    <a href="{{ url_for('ver_resumen', ver='semana', fecha=fecha_cambio) }}"{% if semana %} class="activo" aria-current="page"{% endif %}>Semana</a>
+    <a href="{{ url_for('ver_resumen', ver='mes', fecha=fecha_cambio) }}"{% if not semana %} class="activo" aria-current="page"{% endif %}>Mes</a>
+  </nav>
+</div>
+
+<div class="periodo-resumen">
+  {% if anterior %}<a class="flecha-periodo" href="{{ url_for('ver_resumen', ver=p.tipo, fecha=anterior.desde.isoformat()) }}" aria-label="{{ 'Semana anterior' if semana else 'Mes anterior' }}" title="{{ anterior.titulo }}">‹</a>
+  {% else %}<span class="flecha-periodo apagada" aria-hidden="true">‹</span>{% endif %}
+  <h2>{{ p.titulo }}</h2>
+  {% if siguiente %}<a class="flecha-periodo" href="{{ url_for('ver_resumen', ver=p.tipo, fecha=siguiente.desde.isoformat()) }}" aria-label="{{ 'Semana siguiente' if semana else 'Mes siguiente' }}" title="{{ siguiente.titulo }}">›</a>
+  {% else %}<span class="flecha-periodo apagada" aria-hidden="true">›</span>{% endif %}
+</div>
+{% if p != hoy_periodo %}<p class="ir-a-hoy"><a href="{{ url_for('ver_resumen', ver=p.tipo) }}">Ir a {{ 'esta semana' if semana else 'este mes' }}</a></p>{% endif %}
+{% if r.en_curso %}<p class="aviso-en-curso">{{ r.aviso_en_curso }}</p>{% endif %}
+
+<div class="numeros-resumen">
+  <div class="numero-resumen">
+    <span class="rotulo-numero">Turnos</span><b>{{ r.turnos }}</b>
+    <span class="comparacion">{{ r.comparar('turnos') }}</span>
+  </div>
+  <div class="numero-resumen">
+    <span class="rotulo-numero">Horas de turnos</span><b>{{ horas(r.minutos) }}</b>
+    <span class="comparacion">{{ r.comparar('minutos') }}</span>
+  </div>
+  <div class="numero-resumen">
+    <span class="rotulo-numero">Clientas atendidas</span><b>{{ r.clientas }}</b>
+    <span class="comparacion">{{ r.comparar('clientas') }}</span>
+  </div>
+  <div class="numero-resumen">
+    <span class="rotulo-numero">Clientas nuevas</span><b>{{ r.nuevas | length }}</b>
+    <span class="comparacion">{{ r.comparar('nuevas') }}</span>
+  </div>
+</div>
+
+<section class="tarjeta seccion-resumen">
+  <h2>Por empleada</h2>
+  {% if r.por_empleada %}
+  <table class="tabla-resumen">
+    <thead><tr><th>Empleada</th><th class="cifra">Turnos</th><th class="cifra" title="{{ 'Turnos de ' ~ p.nombre_anterior if r.en_curso else 'Comparado con ' ~ p.nombre_anterior }}">{{ r.columna_antes }}</th><th class="cifra">Horas</th><th class="cifra">Días</th><th class="col-barra"><span class="visualmente-oculto">Parte de los turnos</span></th></tr></thead>
+    <tbody>
+      {% for e in r.por_empleada %}
+      <tr>
+        <th scope="row">{{ e.empleada }}</th>
+        <td class="cifra"><b>{{ e.turnos }}</b></td>
+        <td class="cifra suave">{{ r.empleada_comparada(e.empleada, e.turnos) }}</td>
+        <td class="cifra">{{ horas(e.minutos) }}</td>
+        <td class="cifra">{{ e.dias }}</td>
+        <td class="col-barra"><span class="barrita" style="width: {{ (100 * e.turnos / maximo_empleada) | round(1) }}%"></span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="vacio-resumen">No hubo turnos.</p>{% endif %}
+</section>
+
+<section class="tarjeta seccion-resumen" id="invitar">
+  <h2>Invitar a volver: ¿sirve el descuento?</h2>
+  {% if inv.mandadas_total %}
+  <p>{{ 'Esta semana' if semana else 'Este mes' }}: se {{ 'mandó' if inv.mandadas == 1 else 'mandaron' }} <b>{{ inv.mandadas }}</b> {{ 'invitación' if inv.mandadas == 1 else 'invitaciones' }} y {{ 'volvió' if inv.volvieron == 1 else 'volvieron' }} <b>{{ inv.volvieron }}</b> de las invitadas.</p>
+  <p class="destacado-resumen">Desde que se usa: de <b>{{ inv.mandadas_total }}</b> invitadas, {{ 'volvió' if inv.volvieron_total == 1 else 'volvieron' }} <b>{{ inv.volvieron_total }} ({{ inv.porcentaje }}%)</b>.{% if inv.con_turno %} Y {{ inv.con_turno }} más ya {{ 'sacó' if inv.con_turno == 1 else 'sacaron' }} turno.{% endif %}</p>
+  <table class="tabla-resumen tabla-descuentos">
+    <thead><tr><th>Descuento</th><th class="cifra">Invitadas</th><th class="cifra">Volvieron</th><th class="col-barra">De cada 100</th></tr></thead>
+    <tbody>
+      {% for d in inv.por_descuento %}
+      <tr>
+        <th scope="row">{{ d.descuento }}</th>
+        <td class="cifra">{{ d.invitadas }}</td>
+        <td class="cifra">{{ d.volvieron }}</td>
+        <td class="col-barra"><span class="pista"><span class="barrita verde" style="width: {{ d.porcentaje }}%"></span></span><b class="porcentaje">{{ d.porcentaje }}%</b></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="nota-resumen">Para comparar descuentos: cambialo en <a href="{{ url_for('clientas_volver') }}">Clientas → Invitar a volver</a> y fijate acá cuál trae más clientas de vuelta.</p>
+  {% else %}
+  <p class="vacio-resumen">Todavía no se mandó ninguna invitación (<a href="{{ url_for('clientas_volver') }}">Clientas → Invitar a volver</a>).</p>
+  {% endif %}
+</section>
+
+<section class="tarjeta seccion-resumen">
+  <h2>Clientas nuevas <span class="cuantas-resumen">{{ r.nuevas | length }}</span></h2>
+  <p class="nota-resumen">Las que se agregaron a la lista.</p>
+  {% if r.nuevas %}
+  <ul class="nuevas-resumen">
+    {% for c in r.nuevas %}<li><a href="{{ url_for('editar_clienta', clienta_id=c.id) }}">{{ c.nombre_completo }}</a></li>{% endfor %}
+  </ul>
+  {% else %}<p class="vacio-resumen">Ninguna.</p>{% endif %}
+</section>
+
+{% if serie | length > 1 %}
+<section class="tarjeta seccion-resumen">
+  <h2>{{ 'Últimas ' ~ (serie | length) ~ ' semanas' if semana else 'Últimos ' ~ (serie | length) ~ ' meses' }}</h2>
+  <p class="nota-resumen">Turnos de cada {{ 'semana (desde el domingo)' if semana else 'mes' }}. Tocá una barra para verla.</p>
+  <ol class="grafico-resumen">
+    {% for x in serie %}
+    <li{% if x.periodo == p %} class="actual"{% endif %}>
+      <a href="{{ url_for('ver_resumen', ver=p.tipo, fecha=x.periodo.desde.isoformat()) }}" title="{{ x.periodo.titulo }}: {{ x.turnos }} turnos"{% if x.periodo == p %} aria-current="true"{% endif %}>
+        <span class="zona"><span class="valor">{{ x.turnos }}</span><span class="columna" style="--h: {{ (100 * x.turnos / maximo_serie) | round(1) }}"></span></span>
+        <span class="rotulo-barra">{{ x.periodo.etiqueta }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}
+
+<section class="tarjeta seccion-resumen">
+  <h2>Día por día</h2>
+  <p class="nota-resumen">La franja de cada una: de su primer turno a que terminó el último, y cuántos turnos tuvo.</p>
+  {% if dias %}
+  <div class="dias-resumen">
+    <div class="escala-resumen" aria-hidden="true"><div>{% for h in horas_escala %}<span style="left: {{ h.izq }}%">{{ h.hora }}</span>{% endfor %}</div></div>
+    {% for d in dias %}
+    <div class="dia-resumen">
+      <p class="fecha-resumen"><b>{{ d.titulo }}</b> <span>{{ d.turnos }} {{ 'turno' if d.turnos == 1 else 'turnos' }}</span></p>
+      <ul>
+        {% for f in d.franjas %}
+        <li>
+          <span class="quien-resumen">{{ f.empleada }}</span>
+          <span class="pista-horas" aria-hidden="true">{% for h in horas_escala %}<i style="left: {{ h.izq }}%"></i>{% endfor %}<span class="barra-franja" style="left: {{ f.izq }}%; width: {{ f.ancho }}%"></span></span>
+          <span class="detalle-franja">{{ f.texto }} · {{ f.turnos }} {{ 'turno' if f.turnos == 1 else 'turnos' }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}<p class="vacio-resumen">No hubo turnos.</p>{% endif %}
+</section>
+
+<section class="tarjeta seccion-resumen">
+  <h2>Más datos</h2>
+  <ul class="mas-datos">
+    <li>Cumpleaños saludados: <b>{{ r.saludos }}</b></li>
+    <li>Turnos cancelados: <b>{{ r.cancelados }}</b></li>
+    {% if r.sin_clienta %}<li>Turnos sin clienta asignada: <b>{{ r.sin_clienta }}</b> (se revisan en Verificación)</li>{% endif %}
+  </ul>
+</section>
+
+<section class="tarjeta seccion-resumen" id="mail-resumen">
+  <h2>PDF y mail</h2>
+  <div class="acciones">
+    <a class="boton-secundario" href="{{ url_for('pdf_resumen', ver=p.tipo, fecha=p.desde.isoformat()) }}" target="_blank" rel="noopener">Abrir el PDF</a>
+    <form method="post" action="{{ url_for('mandar_resumen') }}">
+      <input type="hidden" name="csrf" value="{{ token_csrf }}">
+      <input type="hidden" name="ver" value="{{ p.tipo }}">
+      <input type="hidden" name="fecha" value="{{ p.desde.isoformat() }}">
+      <button type="submit" class="boton">Mandarlo por mail</button>
+    </form>
+  </div>
+  <p class="texto-suave mail-semanal">{% if por_mail %}Cada sábado, 2 horas después del último turno, el de la semana llega solo a <b>{{ destino or 'la cuenta de Google del sistema' }}</b>, con el PDF.{% else %}El de cada semana no llega por mail: está apagado.{% endif %}</p>
+  {% if mail_semanal %}<p class="estado-mail-resumen {{ mail_semanal.tipo }}">{{ mail_semanal.texto }}</p>{% endif %}
+  <details class="opciones-resumen"{% if errores_opciones or errores_clave %} open{% endif %}>
+    <summary>Opciones del mail y la contraseña</summary>
+    <form method="post" action="{{ url_for('opciones_resumen') }}" class="formulario" novalidate>
+      <input type="hidden" name="csrf" value="{{ token_csrf }}">
+      <label class="check-resumen"><input type="checkbox" name="por_mail" value="1"{% if opciones.por_mail %} checked{% endif %}> Mandarlo por mail cada sábado</label>
+      <div class="campo campo-corto{% if errores_opciones.mail %} con-error{% endif %}">
+        <label for="mail-resumen-a">A qué mail <span class="opcional">(opcional)</span></label>
+        <input type="email" id="mail-resumen-a" name="mail" value="{{ opciones.mail }}" maxlength="{{ max_mail }}" placeholder="{{ mail_calendario or 'alguien@gmail.com' }}" autocomplete="email"{% if errores_opciones.mail %} aria-invalid="true" aria-describedby="error-mail-resumen" autofocus{% endif %}>
+        {% if errores_opciones.mail %}<p class="error-campo" id="error-mail-resumen">{{ errores_opciones.mail }}</p>
+        {% else %}<p class="ayuda">Vacío: al mail del calendario{% if mail_calendario %} ({{ mail_calendario }}){% endif %}.</p>{% endif %}
+      </div>
+      <div class="acciones"><button type="submit" class="boton-secundario">Guardar</button></div>
+    </form>
+    <form method="post" action="{{ url_for('cambiar_clave_resumen') }}" class="formulario cambiar-clave" novalidate>
+      <input type="hidden" name="csrf" value="{{ token_csrf }}">
+      <h3>Cambiar la contraseña del resumen</h3>
+      <div class="campo campo-corto{% if errores_clave.actual %} con-error{% endif %}">
+        <label for="clave-actual">La de ahora</label>
+        <input type="password" id="clave-actual" name="actual" autocomplete="current-password"{% if errores_clave.actual %} aria-invalid="true" aria-describedby="error-clave-actual" autofocus{% endif %}>
+        {% if errores_clave.actual %}<p class="error-campo" id="error-clave-actual">{{ errores_clave.actual }}</p>{% endif %}
+      </div>
+      <div class="campo campo-corto{% if errores_clave.clave %} con-error{% endif %}">
+        <label for="clave-nueva">La nueva</label>
+        <input type="password" id="clave-nueva" name="clave" autocomplete="new-password"{% if errores_clave.clave %} aria-invalid="true" aria-describedby="error-clave-nueva" autofocus{% endif %}>
+        {% if errores_clave.clave %}<p class="error-campo" id="error-clave-nueva">{{ errores_clave.clave }}</p>
+        {% else %}<p class="ayuda">Por lo menos {{ min_clave }} letras o números.</p>{% endif %}
+      </div>
+      <div class="campo campo-corto{% if errores_clave.repetir %} con-error{% endif %}">
+        <label for="clave-repetir">Repetí la nueva</label>
+        <input type="password" id="clave-repetir" name="repetir" autocomplete="new-password"{% if errores_clave.repetir %} aria-invalid="true" aria-describedby="error-clave-repetir" autofocus{% endif %}>
+        {% if errores_clave.repetir %}<p class="error-campo" id="error-clave-repetir">{{ errores_clave.repetir }}</p>{% endif %}
+      </div>
+      <div class="acciones"><button type="submit" class="boton-secundario">Cambiar la contraseña</button></div>
+    </form>
+  </details>
+</section>
+{% endif %}
+{% endblock %}
