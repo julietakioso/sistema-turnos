@@ -19,8 +19,8 @@
       {% if errores.nombre %}<p class="error-campo" id="error-nombre">{{ errores.nombre }}</p>{% endif %}
     </div>
     <div class="campo{% if errores.apellido %} con-error{% endif %}">
-      <label for="apellido">Apellido</label>
-      <input id="apellido" name="apellido" value="{{ datos.apellido }}" autocomplete="off" required{% if foco == 'apellido' %} autofocus{% endif %}{% if errores.apellido %} aria-invalid="true" aria-describedby="error-apellido"{% endif %}>
+      <label for="apellido">Apellido <span class="opcional">(opcional)</span></label>
+      <input id="apellido" name="apellido" value="{{ datos.apellido }}" autocomplete="off"{% if foco == 'apellido' %} autofocus{% endif %}{% if errores.apellido %} aria-invalid="true" aria-describedby="error-apellido"{% endif %}>
       {% if errores.apellido %}<p class="error-campo" id="error-apellido">{{ errores.apellido }}</p>{% endif %}
     </div>
   </div>

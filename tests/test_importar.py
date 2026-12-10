@@ -160,7 +160,7 @@ def test_encuentra_a_las_clientas_de_las_ultimas_semanas_y_las_agendadas(e):
     assert (filas[("Ana", "Ruiz")].clienta_id, filas[("Ana", "Ruiz")].telefono) == (ana.id, "+54 9 11 2233-4455")
     assert "Ana Ruiz uñas" in filas[("Ana", "Ruiz")].nota
     # Lo que hay que revisar queda sin tildar.
-    assert not filas[("Mica", "")].elegida and "apellido" in filas[("Mica", "")].nota
+    assert filas[("Mica", "")].elegida and filas[("Mica", "")].nota == ""  # solo con el nombre: se agrega igual
     assert not filas[("Gise", "Ortiz")].elegida and "Bea Sosa" in filas[("Gise", "Ortiz")].nota
     fer = filas[("Fer", "Gil")]
     assert (fer.telefono, fer.elegida) == ("15 4445 5676", False) and "característica" in fer.nota
@@ -186,6 +186,21 @@ def test_solo_el_ultimo_mes_sin_las_agendadas(e):
     assert [(c.nombre, c.apellido) for c in b.candidatas] == [("Cami", "Díaz")] and b.hasta == date(2026, 12, 1)
 
 
+def test_las_que_tienen_solo_el_nombre(e):
+    guardar_clienta(e["conexion"], nombre="Ana", apellido="Ruiz", telefono=None)
+    ev = e["evento"]
+    ev("Mica - Lara", date(2026, 11, 20))
+    ev("Ana - Lara", date(2026, 11, 21))  # ¿Ana Ruiz, que ya está en la lista?
+    ev("Pau Ríos - Lara", date(2026, 11, 22))
+    ev("Pau - Lara", date(2026, 11, 23))  # ¿Pau Ríos, escrita corta?
+    filas = {(c.nombre, c.apellido): c for c in _buscar(e).candidatas}
+    assert set(filas) == {("Mica", ""), ("Ana", ""), ("Pau", "Ríos"), ("Pau", "")}
+    assert filas[("Mica", "")].elegida and filas[("Mica", "")].nota == ""
+    assert filas[("Pau", "Ríos")].elegida
+    assert not filas[("Ana", "")].elegida and "Puede ser Ana Ruiz, que ya está en la lista" in filas[("Ana", "")].nota
+    assert not filas[("Pau", "")].elegida and "Puede ser Pau Ríos, también de esta lista" in filas[("Pau", "")].nota
+
+
 # --- Agregar las elegidas --------------------------------------------------------------------
 
 
@@ -195,10 +210,11 @@ def test_agrega_las_elegidas_y_completa_telefonos(e):
         0: Fila("Jorgelina", "Lopez", ""),
         2: Fila("Cami", "Díaz", "+54 9 11 6677-8899"),
         5: Fila("Ana", "Ruiz", "+54 9 11 2233-4455", clienta_id=ana.id),
+        7: Fila("mica", "", ""),
     })
-    assert (nuevas, telefonos) == (2, 1)
+    assert (nuevas, telefonos) == (3, 1)
     assert {(c.nombre_completo, c.telefono) for c in listar_clientas(e["conexion"])} == {
-        ("Jorgelina Lopez", None), ("Cami Díaz", "5491166778899"), ("Ana Ruiz", "5491122334455")}
+        ("Jorgelina Lopez", None), ("Cami Díaz", "5491166778899"), ("Ana Ruiz", "5491122334455"), ("Mica", None)}
 
 
 def test_si_hay_algo_para_corregir_no_agrega_ninguna(e):
@@ -208,10 +224,12 @@ def test_si_hay_algo_para_corregir_no_agrega_ninguna(e):
             1: Fila("Fer", "Gil", "15 4445 5676"),
             2: Fila("Cami", "Díaz", "11 6677 8899"),
             3: Fila("Otra", "Cami", "1166778899"),
-            4: Fila("Mica", "", ""),
+            4: Fila("", "Gómez", ""),
+            5: Fila("Mica", "", ""),  # sin apellido está bien
         })
     assert set(error.value.errores) == {1, 3, 4}
     assert "característica" in error.value.errores[1] and "repetido" in error.value.errores[3]
+    assert error.value.errores[4] == "Falta el nombre."
     assert listar_clientas(e["conexion"]) == []
 
 

@@ -108,7 +108,8 @@ def guardar_clienta(
     """Crea una clienta nueva o, si se pasa ``clienta_id``, edita la existente.
 
     Valida y normaliza el teléfono con ``phonenumbers`` (RF19) y rechaza un teléfono que ya
-    tenga otra clienta. El teléfono es opcional: vacío se guarda como NULL.
+    tenga otra clienta. El teléfono es opcional: vacío se guarda como NULL. El apellido también es
+    opcional (hay clientas que se conocen solo por el nombre): en el Calendar va solo el nombre.
     """
     if clienta_id is not None:
         obtener_clienta(conexion, clienta_id)  # Lanza ClientaNoEncontradaError si no existe
@@ -118,8 +119,6 @@ def guardar_clienta(
     apellido_limpio = limpiar_nombre(apellido)
     if not nombre_limpio:
         errores["nombre"] = "Falta el nombre."
-    if not apellido_limpio:
-        errores["apellido"] = "Falta el apellido."
 
     telefono_normalizado: str | None = None
     duplicada: Clienta | None = None

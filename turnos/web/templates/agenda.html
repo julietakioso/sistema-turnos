@@ -48,7 +48,7 @@
       <div class="nueva-clienta" id="nueva-clienta" hidden>
         <div class="nueva-fila">
           <label>Nombre<input id="nc-nombre" autocomplete="off"></label>
-          <label>Apellido<input id="nc-apellido" autocomplete="off"></label>
+          <label><span>Apellido <span class="opcional">(opcional)</span></span><input id="nc-apellido" autocomplete="off"></label>
           <label><span>Teléfono <span class="opcional">(opcional)</span></span><input id="nc-telefono" type="tel" inputmode="tel" placeholder="11 2233-4455" autocomplete="off"></label>
         </div>
         <p class="error-campo" id="nc-error" hidden></p>
@@ -239,7 +239,7 @@
             {% if p.clave == 'nombre_compuesto' %}<p class="ayuda">Revisá qué parte es el nombre y cuál el apellido. Lo que no es del nombre (como «manos») va en Observación.</p>{% endif %}
             <div class="verif-campos">
               <label>Nombre<input name="nombre" value="{{ err.datos.nombre if err else c.nombre }}" autocomplete="off"{% if err and err.errores.nombre %} aria-invalid="true"{% endif %}></label>
-              <label>Apellido<input name="apellido" value="{{ err.datos.apellido if err else c.apellido }}" autocomplete="off"{% if err and err.errores.apellido %} aria-invalid="true"{% endif %}></label>
+              <label>Apellido <span class="opcional">(opcional)</span><input name="apellido" value="{{ err.datos.apellido if err else c.apellido }}" autocomplete="off"{% if err and err.errores.apellido %} aria-invalid="true"{% endif %}></label>
               <label class="ancho">Teléfono <span class="opcional">(opcional, para el recordatorio)</span><input name="telefono" type="tel" inputmode="tel" placeholder="11 2233-4455" value="{{ err.datos.telefono if err else c.telefono }}" autocomplete="off"{% if err and err.errores.telefono %} aria-invalid="true"{% endif %}></label>
               <label class="ancho">Observación del turno <span class="opcional">(opcional, va en el título)</span><input name="observacion" maxlength="60" placeholder="Por ejemplo «manos»" value="{{ err.datos.observacion if err else c.observacion }}" autocomplete="off"{% if err and err.errores.observacion %} aria-invalid="true"{% endif %}></label>
             </div>
