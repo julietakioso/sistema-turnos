@@ -11,7 +11,7 @@
     <input type="hidden" name="csrf" value="{{ token_csrf }}">
     <div class="campo campo-descuento{% if errores.descuento %} con-error{% endif %}">
       <label for="descuento">Descuento</label>
-      <input id="descuento" name="descuento" value="{{ descuento }}" maxlength="{{ max_descuento }}" placeholder="10% o $5.000" autocomplete="off"{% if errores.descuento %} aria-invalid="true" aria-describedby="error-descuento" autofocus{% endif %}>
+      <input id="descuento" name="descuento" value="{{ descuento }}" maxlength="{{ max_descuento }}" placeholder="10% o $5.000" autocomplete="off" data-valor-de="descuento"{% if errores.descuento %} aria-invalid="true" aria-describedby="error-descuento" autofocus{% endif %}>
       {% if errores.descuento %}<p class="error-campo" id="error-descuento">{{ errores.descuento }}</p>
       {% else %}<p class="ayuda-campo">Por ejemplo, 10% o $5.000.</p>{% endif %}
     </div>
@@ -129,4 +129,4 @@
 
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='recordatorios.js') }}"></script>
-<script src="{{ url_for('static', filename='volver.js') }}"></script>{% endblock %}
+<script src="{{ url_for('static', filename='marcas.js') }}"></script>{% endblock %}

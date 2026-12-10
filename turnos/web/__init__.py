@@ -45,6 +45,7 @@ from turnos.agendar import (
 from turnos.base_datos import conectar
 from turnos.calendario_google import ClienteCalendar, nuevo_id_evento
 from turnos.clientas import (
+    MESES,
     ClientaNoEncontradaError,
     DatosClientaInvalidosError,
     guardar_clienta,
@@ -52,7 +53,19 @@ from turnos.clientas import (
     limpiar_nombre,
     listar_clientas,
     obtener_clienta,
+    partes_del_cumple,
 )
+from turnos.cumples import (
+    Cumple,
+    RegaloInvalidoError,
+    cumpleanios,
+    cumples_de_hoy,
+    desmarcar_saludo,
+    leer_mensaje_cumple,
+    leer_regalo,
+    marcar_saludo,
+)
+from turnos.cumples import armar_mensaje as armar_mensaje_cumple
 from turnos.correo import (
     Enviador,
     cambios_del_horario_local,
@@ -125,6 +138,8 @@ from turnos.local import (
 from turnos.modelos import (
     MAX_DESCUENTO,
     MAX_MENSAJE_RECORDATORIO,
+    MAX_REGALO,
+    MENSAJE_CUMPLE,
     MENSAJE_RECORDATORIO,
     MENSAJE_VOLVER,
     ConfigSistema,
@@ -512,6 +527,8 @@ def crear_app(
             datos["estado_sync"] = presentar_estado_sync(estado)
             datos["volver_aqui"] = _pagina_actual()
             datos["aviso_sesion"] = presentar_aviso_de_sesion(estado, ahora)
+            datos["cumples_hoy"] = [{"nombre": c.clienta.nombre_completo, "edad": c.edad, "saludada": bool(c.saludada)}
+                                    for c in cumples_de_hoy(Repositorio(conexion(), config.zona_horaria), ahora.date())]
         return datos
 
     # ---------------------------------------------------------------- sesión de Google desde la pantalla (RNF3)
@@ -665,8 +682,21 @@ def crear_app(
             resaltar=resaltar,
             recien=recien,
             para_volver=pendientes(para_volver(repositorio(), ahora())),
+            cumples=aviso_de_cumples(),
             **datos_de_la_hoja(),
         )
+
+    def aviso_de_cumples() -> dict[str, object]:
+        """Para el aviso de Clientas: las de hoy o, si no hay, la próxima."""
+        hoy = ahora().date()
+        c = cumpleanios(repositorio(), hoy)
+        proxima = c.proximos[0] if c.proximos else None
+        cuando = None
+        if proxima is not None:
+            cuando = "mañana" if proxima.fecha == hoy + timedelta(days=1) else f"el {_dia_en_texto(proxima.fecha, hoy)}"
+        return {"hoy": [x.clienta.nombre_completo for x in c.hoy], "ayer": [x.clienta.nombre_completo for x in c.ayer],
+                "faltan": sum(1 for x in c.hoy + c.ayer if x.saludada is None),
+                "proxima": {"nombre": proxima.clienta.nombre_completo, "cuando": cuando} if proxima else None}
 
     # ---------------------------------------------------------------- hoja de Google Sheets (RF20)
     def datos_de_la_hoja() -> dict[str, object]:
@@ -715,11 +745,13 @@ def crear_app(
 
         if request.method == "GET":
             pais, numero = separar_telefono_para_formulario(clienta.telefono if clienta else None)
+            dia, mes, anio = partes_del_cumple(clienta.cumple if clienta else None) or ("", "", None)
             datos = {
                 "nombre": clienta.nombre if clienta else "",
                 "apellido": clienta.apellido if clienta else "",
                 "telefono": numero,
                 "pais": pais,
+                "cumple_dia": str(dia), "cumple_mes": str(mes), "cumple_anio": str(anio or ""),
             }
             return _mostrar_formulario(clienta, datos)
 
@@ -729,9 +761,14 @@ def crear_app(
             "apellido": request.form.get("apellido", ""),
             "telefono": request.form.get("telefono", ""),
             "pais": pais if pais in PREFIJOS else "AR",
+            "cumple_dia": request.form.get("cumple_dia", ""), "cumple_mes": request.form.get("cumple_mes", ""),
+            "cumple_anio": request.form.get("cumple_anio", ""),
         }
         try:
-            guardada = guardar_clienta(conn, clienta_id=clienta_id, **datos)
+            guardada = guardar_clienta(conn, clienta_id=clienta_id, nombre=datos["nombre"], apellido=datos["apellido"],
+                                       telefono=datos["telefono"], pais=datos["pais"],
+                                       cumple=(datos["cumple_dia"], datos["cumple_mes"], datos["cumple_anio"]),
+                                       hoy=ahora().date())
         except DatosClientaInvalidosError as exc:
             return _mostrar_formulario(clienta, datos, exc.errores, exc.clienta_con_mismo_telefono), 422
 
@@ -766,6 +803,7 @@ def crear_app(
             duplicada=duplicada,
             paises=PAISES_TELEFONO,
             prefijos=PREFIJOS,
+            meses=MESES,
             volver=volver if _es_ruta_interna(volver) else None,
             ultimo_turno=ultimo_texto,
             proximo_turno=proximo_texto,
@@ -1629,6 +1667,100 @@ def crear_app(
             flash(f"Listo: se guardó. El descuento es {descuento}."
                   + (" El mensaje volvió a ser el de siempre." if de_siempre else ""), "exito")
         return redirect(url_for("clientas_volver"))
+
+    # ================================================================ Cumpleaños (Clientas)
+    def fila_de_cumple(c: Cumple, cfg: ConfigSistema, hoy: date, en: str) -> dict:
+        mensaje = armar_mensaje_cumple(cfg.mensaje_cumple, nombre=c.nombre, regalo=cfg.regalo_cumple)
+        telefono = c.clienta.telefono
+        return {
+            "clienta_id": c.clienta.id, "nombre": c.clienta.nombre_completo, "anio": c.fecha.year,
+            "telefono": formatear_telefono_visual(telefono), "edad": c.edad, "dia": c.fecha.day,
+            "mes": MESES[c.fecha.month - 1][:3], "cuando": _dia_en_texto(c.fecha, hoy), "mensaje": mensaje,
+            "link": generar_link_whatsapp(telefono, mensaje, en=en) if telefono else None,
+            "saludada": _dia_y_hora(c.saludada, hoy) if c.saludada else None, "es_ayer": c.fecha < hoy,
+        }
+
+    def mostrar_cumples(*, regalo_escrito: str | None = None, mensaje_escrito: str | None = None,
+                        errores: dict[str, str] | None = None):  # noqa: ANN202
+        cfg, momento = config_vigente(), ahora()
+        hoy = momento.date()
+        en = _whatsapp_de_esta_compu()
+        c = cumpleanios(repositorio(), hoy)
+        de_hoy = [fila_de_cumple(x, cfg, hoy, en) for x in c.hoy + c.ayer]
+        regalo = cfg.regalo_cumple if regalo_escrito is None else regalo_escrito
+        mensaje = cfg.mensaje_cumple if mensaje_escrito is None else mensaje_escrito
+        return render_template(
+            "clientas_cumples.html", pestana_activa="clientas", filas=de_hoy, hoy_iso=hoy.isoformat(),
+            saludadas=sum(1 for f in de_hoy if f["saludada"]),
+            proximos=[fila_de_cumple(x, cfg, hoy, en) for x in c.proximos], sin_cargar=c.sin_cargar,
+            regalo=regalo, regalo_guardado=cfg.regalo_cumple, mensaje=mensaje, mensaje_original=MENSAJE_CUMPLE,
+            mensaje_cambiado=cfg.mensaje_cumple != MENSAJE_CUMPLE,
+            vista_mensaje=armar_mensaje_cumple(mensaje, nombre=EJEMPLO_MENSAJE["nombre"], regalo=regalo),
+            ejemplo_nombre=EJEMPLO_MENSAJE["nombre"], max_mensaje=MAX_MENSAJE_RECORDATORIO, max_regalo=MAX_REGALO,
+            errores=errores or {}, whatsapp_en=en, volver=url_for("cumples"),
+        )
+
+    @app.get("/clientas/cumples")
+    def cumples():  # noqa: ANN202
+        """Las que cumplen hoy (y las de ayer sin saludar), para saludarlas con el regalo, y los próximos."""
+        return mostrar_cumples()
+
+    def _saludo_pedido() -> tuple[int, int]:
+        clienta_id = request.form.get("clienta_id", type=int)
+        anio = request.form.get("anio", type=int)
+        if clienta_id is None or anio is None:
+            abort(400)
+        try:
+            obtener_clienta(conexion(), clienta_id)
+        except ClientaNoEncontradaError:
+            abort(404)
+        return clienta_id, anio
+
+    def _responder_saludo(clienta_id: int, **datos: object):  # noqa: ANN202
+        if request.accept_mimetypes.best == "application/json":
+            return jsonify(datos)
+        return redirect(url_for("cumples", _anchor=f"cumple-{clienta_id}"))
+
+    @app.post("/clientas/cumples/saludada")
+    def marcar_cumple():  # noqa: ANN202
+        """Al abrir el WhatsApp (o con «Ya se lo mandé»): queda anotado por ese año."""
+        clienta_id, anio = _saludo_pedido()
+        momento = ahora()
+        enviado = marcar_saludo(repositorio(), clienta_id=clienta_id, anio=anio, ahora=momento)
+        return _responder_saludo(clienta_id, enviado=_dia_y_hora(enviado, momento.date()))
+
+    @app.post("/clientas/cumples/pendiente")
+    def desmarcar_cumple():  # noqa: ANN202
+        clienta_id, anio = _saludo_pedido()
+        desmarcar_saludo(repositorio(), clienta_id=clienta_id, anio=anio)
+        return _responder_saludo(clienta_id, enviado=None)
+
+    @app.post("/clientas/cumples/mensaje")
+    def guardar_cumples():  # noqa: ANN202
+        cfg = config_actual()
+        regalo_escrito, mensaje_escrito = request.form.get("regalo", ""), request.form.get("mensaje", "")
+        errores: dict[str, str] = {}
+        regalo = mensaje = ""
+        try:
+            regalo = leer_regalo(regalo_escrito)
+        except RegaloInvalidoError as exc:
+            errores["regalo"] = str(exc)
+        try:
+            original = request.form.get("accion") == "original"
+            mensaje = MENSAJE_CUMPLE if original else leer_mensaje_cumple(mensaje_escrito)
+        except MensajeInvalidoError as exc:
+            errores["mensaje"] = str(exc)
+        if errores:
+            return mostrar_cumples(regalo_escrito=regalo_escrito, mensaje_escrito=mensaje_escrito,
+                                   errores=errores), 422
+        if (regalo, mensaje) == (cfg.regalo_cumple, cfg.mensaje_cumple):
+            flash("Ya estaba así: no cambió nada.", "exito")
+        else:
+            guardar_config(replace(cfg, regalo_cumple=regalo, mensaje_cumple=mensaje), ruta_config)
+            de_siempre = mensaje == MENSAJE_CUMPLE != cfg.mensaje_cumple
+            flash(f"Listo: se guardó. El regalo es {regalo}."
+                  + (" El mensaje volvió a ser el de siempre." if de_siempre else ""), "exito")
+        return redirect(url_for("cumples"))
 
     # ================================================================ Nosotras (RF7)
     def repositorio() -> Repositorio:

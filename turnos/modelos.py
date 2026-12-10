@@ -254,6 +254,7 @@ class Clienta:
     apellido: str
     telefono: str | None = None
     fecha_alta: date | None = None
+    cumple: str | None = None  # «MM-DD» o, si se sabe el año, «AAAA-MM-DD»
 
     @property
     def nombre_completo(self) -> str:
@@ -402,6 +403,13 @@ MENSAJE_VOLVER = ("¡Hola, {nombre}! Hace un tiempito que no te vemos. Te espera
 DESCUENTO_VOLVER = "10%"
 MAX_DESCUENTO = 20
 
+# Cumpleaños (Clientas): el saludo por WhatsApp el día de su cumple, con {nombre} y el {regalo} («15% de descuento»
+# o «un esmaltado de regalo»). Los dos se cambian en Clientas → Cumpleaños.
+MENSAJE_CUMPLE = ("¡Feliz cumpleaños, {nombre}! 🎂 Para festejarlo te regalamos {regalo} en tu próximo turno. "
+                  "¡Te esperamos!")
+REGALO_CUMPLE = "un 15% de descuento"
+MAX_REGALO = 60
+
 
 @dataclass(frozen=True)
 class ConfigSistema:
@@ -425,3 +433,5 @@ class ConfigSistema:
     mensaje_recordatorio: str = MENSAJE_RECORDATORIO
     descuento_volver: str = DESCUENTO_VOLVER
     mensaje_volver: str = MENSAJE_VOLVER
+    regalo_cumple: str = REGALO_CUMPLE
+    mensaje_cumple: str = MENSAJE_CUMPLE

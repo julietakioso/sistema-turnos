@@ -11,7 +11,7 @@
 
 {% if errores %}<div class="mensaje error" role="alert">Revisá los datos marcados.</div>{% endif %}
 
-{% set foco = 'nombre' if errores.nombre else ('apellido' if errores.apellido else ('telefono' if errores.telefono or (a_recordatorios and not datos.telefono) else ('nombre' if not clienta else ''))) %}
+{% set foco = 'nombre' if errores.nombre else ('apellido' if errores.apellido else ('telefono' if errores.telefono or (a_recordatorios and not datos.telefono) else ('cumple' if errores.cumple else ('nombre' if not clienta else '')))) %}
 <form method="post" class="tarjeta formulario" novalidate>
   <input type="hidden" name="csrf" value="{{ token_csrf }}">
   {% if volver %}<input type="hidden" name="volver" value="{{ volver }}">{% endif %}
@@ -47,6 +47,23 @@
     {% else %}
       <p class="ayuda">Característica y número, por ejemplo 11&nbsp;2233-4455. Si no tiene, dejalo vacío.</p>
     {% endif %}
+  </div>
+
+  <div class="campo{% if errores.cumple %} con-error{% endif %}">
+    <span class="etiqueta-campo" id="etiqueta-cumple">Cumpleaños <span class="opcional">(opcional)</span></span>
+    <div class="cumple-grupo" role="group" aria-labelledby="etiqueta-cumple">
+      <select id="cumple_dia" name="cumple_dia" aria-label="Día del cumpleaños"{% if errores.cumple %} aria-invalid="true" aria-describedby="error-cumple"{% endif %}>
+        <option value="">Día</option>
+        {% for d in range(1, 32) %}<option value="{{ d }}"{% if datos.cumple_dia == d ~ '' %} selected{% endif %}>{{ d }}</option>{% endfor %}
+      </select>
+      <select id="cumple_mes" name="cumple_mes" aria-label="Mes del cumpleaños"{% if errores.cumple %} aria-invalid="true"{% endif %}>
+        <option value="">Mes</option>
+        {% for m in meses %}<option value="{{ loop.index }}"{% if datos.cumple_mes == loop.index ~ '' %} selected{% endif %}>{{ m }}</option>{% endfor %}
+      </select>
+      <input id="cumple_anio" name="cumple_anio" inputmode="numeric" maxlength="4" value="{{ datos.cumple_anio }}" placeholder="Año (opcional)" aria-label="Año en que nació (opcional)" autocomplete="off"{% if errores.cumple %} aria-invalid="true"{% endif %}>
+    </div>
+    {% if errores.cumple %}<p class="error-campo" id="error-cumple">{{ errores.cumple }}</p>
+    {% else %}<p class="ayuda">Para saludarla ese día con un regalo. Con el año, se sabe cuántos cumple.</p>{% endif %}
   </div>
 
   <div class="acciones">

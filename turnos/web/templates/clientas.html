@@ -13,6 +13,15 @@
 <p class="dar-turno">¿Le das un turno a {{ recien.nombre_completo }}? <a class="boton chico" href="{{ url_for('agenda', clienta_id=recien.id) }}">Darle un turno</a></p>
 {% endif %}
 
+<a class="aviso-volver aviso-cumples{% if cumples.faltan %} con-pendientes{% endif %}" href="{{ url_for('cumples') }}">
+  {% include "_tortita.html" %}
+  <span class="aviso-volver-texto">{% if cumples.hoy %}{% if cumples.hoy | length == 1 %}<b>Hoy cumple {{ cumples.hoy[0] }}.</b>{% else %}<b>Hoy cumplen {{ cumples.hoy | length }} clientas:</b> {{ cumples.hoy | join(', ') }}.{% endif %}{% if cumples.ayer %} Y ayer, {{ cumples.ayer | join(', ') }}, sin saludar.{% endif %}
+    {% elif cumples.ayer %}<b>Ayer {{ 'cumplió' if cumples.ayer | length == 1 else 'cumplieron' }} {{ cumples.ayer | join(', ') }}</b> y no se {{ 'la' if cumples.ayer | length == 1 else 'las' }} saludó: todavía estás a tiempo.
+    {% elif cumples.proxima %}<b>Cumpleaños:</b> el próximo es el de {{ cumples.proxima.nombre }}, {{ cumples.proxima.cuando }}.
+    {% else %}<b>Cumpleaños:</b> cargalos en la ficha de cada clienta para saludarlas ese día.{% endif %}</span>
+  <span class="aviso-volver-ir">{{ 'Saludar' if cumples.faltan else 'Ver' }} ›</span>
+</a>
+
 <a class="aviso-volver{% if para_volver %} con-pendientes{% endif %}" href="{{ url_for('clientas_volver') }}">
   <svg class="icono-volver" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5h14v9H3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M3.5 6l6.5 5 6.5-5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
   <span class="aviso-volver-texto">{% if para_volver %}<b>{{ para_volver }} {{ 'clienta' if para_volver == 1 else 'clientas' }}</b> {{ 'no viene' if para_volver == 1 else 'no vienen' }} hace más de un mes y {{ 'no tiene' if para_volver == 1 else 'no tienen' }} próximo turno.{% else %}<b>Invitar a volver:</b> por ahora no hay clientas que hace más de un mes que no vienen.{% endif %}</span>

@@ -17,8 +17,11 @@ from turnos.modelos import (
     DESCUENTO_VOLVER,
     MAX_DESCUENTO,
     MAX_MENSAJE_RECORDATORIO,
+    MAX_REGALO,
+    MENSAJE_CUMPLE,
     MENSAJE_RECORDATORIO,
     MENSAJE_VOLVER,
+    REGALO_CUMPLE,
     CambioDeHorario,
     ConfigSistema,
     DiaCerrado,
@@ -51,7 +54,8 @@ SEMANAS_DE_LIBRE = 9
 # ``semanas_libre_adelante`` era la de antes (6 en config.example.json); ahora son siempre 2 meses.
 CLAVES_RETIRADAS = frozenset({"semanas_libre_adelante"})
 # Claves del sistema que se escriben solo si no tienen el valor de siempre: si no están, se borran del archivo.
-CLAVES_OPCIONALES = frozenset({"semanas_de_libre", "mensaje_recordatorio", "descuento_volver", "mensaje_volver"})
+CLAVES_OPCIONALES = frozenset({"semanas_de_libre", "mensaje_recordatorio", "descuento_volver", "mensaje_volver",
+                               "regalo_cumple", "mensaje_cumple"})
 
 
 class ConfigError(ValueError):
@@ -291,6 +295,13 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
     if (not isinstance(mensaje_volver, str) or not mensaje_volver.strip()
             or len(mensaje_volver) > MAX_MENSAJE_RECORDATORIO):
         raise ConfigError(f"mensaje_volver debe ser un texto de 1 a {MAX_MENSAJE_RECORDATORIO} letras.")
+    regalo_cumple = data.get("regalo_cumple", REGALO_CUMPLE)
+    if not isinstance(regalo_cumple, str) or not regalo_cumple.strip() or len(regalo_cumple) > MAX_REGALO:
+        raise ConfigError(f"regalo_cumple debe ser un texto de 1 a {MAX_REGALO} letras.")
+    mensaje_cumple = data.get("mensaje_cumple", MENSAJE_CUMPLE)
+    if (not isinstance(mensaje_cumple, str) or not mensaje_cumple.strip()
+            or len(mensaje_cumple) > MAX_MENSAJE_RECORDATORIO):
+        raise ConfigError(f"mensaje_cumple debe ser un texto de 1 a {MAX_MENSAJE_RECORDATORIO} letras.")
 
     empleadas_raw = data.get("empleadas")
     if not isinstance(empleadas_raw, list) or not empleadas_raw:
@@ -381,6 +392,8 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
         mensaje_recordatorio=mensaje,
         descuento_volver=descuento_volver,
         mensaje_volver=mensaje_volver,
+        regalo_cumple=regalo_cumple,
+        mensaje_cumple=mensaje_cumple,
     )
 
 
@@ -400,6 +413,8 @@ def config_a_dict(config: ConfigSistema) -> dict[str, Any]:
            if config.mensaje_recordatorio != MENSAJE_RECORDATORIO else {}),
         **({"descuento_volver": config.descuento_volver} if config.descuento_volver != DESCUENTO_VOLVER else {}),
         **({"mensaje_volver": config.mensaje_volver} if config.mensaje_volver != MENSAJE_VOLVER else {}),
+        **({"regalo_cumple": config.regalo_cumple} if config.regalo_cumple != REGALO_CUMPLE else {}),
+        **({"mensaje_cumple": config.mensaje_cumple} if config.mensaje_cumple != MENSAJE_CUMPLE else {}),
         "intervalo_sync_segundos": config.intervalo_sync_segundos,
         "ultimo_turno": config.ultimo_turno.strftime("%H:%M"),
         **({"horario_local": {

@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block titulo %}Cumpleaños · MiAgendita{% endblock %}
+{% block contenido %}
+<a href="{{ url_for('lista_clientas') }}" class="volver">‹ Volver a Clientas</a>
+<h1>Cumpleaños</h1>
+<p class="bajada-volver">El día de su cumple, saludalas por WhatsApp con un regalo: <b>{{ regalo_guardado }}</b>.</p>
+
+<details class="tarjeta ajustes-volver" id="regalo-mensaje"{% if errores %} open{% endif %}>
+  <summary><span>Regalo: <b>{{ regalo_guardado }}</b></span> <span class="cambiar">Cambiar el regalo o el mensaje</span></summary>
+  <form method="post" action="{{ url_for('guardar_cumples') }}" id="form-mensaje" novalidate>
+    <input type="hidden" name="csrf" value="{{ token_csrf }}">
+    <div class="campo campo-regalo{% if errores.regalo %} con-error{% endif %}">
+      <label for="regalo">Regalo</label>
+      <input id="regalo" name="regalo" value="{{ regalo }}" maxlength="{{ max_regalo }}" placeholder="un 15% de descuento" autocomplete="off" data-valor-de="regalo"{% if errores.regalo %} aria-invalid="true" aria-describedby="error-regalo" autofocus{% endif %}>
+      {% if errores.regalo %}<p class="error-campo" id="error-regalo">{{ errores.regalo }}</p>
+      {% else %}<p class="ayuda-campo">Como va en el mensaje: «un 15% de descuento», «un esmaltado de regalo».</p>{% endif %}
+    </div>
+    <p class="etiqueta-mensaje">Mensaje <span class="texto-suave">(tocá una marca para agregarla donde está el cursor)</span></p>
+    <ul class="marcas" aria-label="Marcas que se reemplazan">
+      <li><button type="button" class="marca" data-marca="{nombre}">{nombre}</button> su nombre</li>
+      <li><button type="button" class="marca" data-marca="{regalo}">{regalo}</button> el regalo</li>
+    </ul>
+    <label class="visualmente-oculto" for="mensaje">Mensaje</label>
+    <textarea id="mensaje" name="mensaje" rows="4" maxlength="{{ max_mensaje }}"{% if errores.mensaje %} aria-invalid="true" aria-describedby="error-mensaje"{% if not errores.regalo %} autofocus{% endif %}{% endif %}>{{ mensaje }}</textarea>
+    {% if errores.mensaje %}<p class="error-campo" id="error-mensaje">{{ errores.mensaje }}</p>{% endif %}
+    <figure class="ejemplo-mensaje">
+      <figcaption>Así le llega a {{ ejemplo_nombre }}:</figcaption>
+      <p class="globo" id="vista-mensaje" data-nombre="{{ ejemplo_nombre }}" data-regalo="{{ regalo }}">{{ vista_mensaje }}</p>
+    </figure>
+    <div class="acciones">
+      <button type="submit" class="boton">Guardar</button>
+      {% if mensaje_cambiado %}<button type="submit" name="accion" value="original" class="boton-texto" title="{{ mensaje_original }}">Volver al mensaje de siempre</button>{% endif %}
+    </div>
+  </form>
+</details>
+
+{% if filas %}
+{% set total = filas | length %}
+<div class="progreso-recordatorios{% if saludadas == total %} completo{% endif %}" id="progreso" data-total="{{ total }}">
+  <p class="progreso-texto" role="status">
+    <span class="falta"><b class="cuantos">{{ saludadas }}</b> de {{ total }} {{ 'saludada' if total == 1 else 'saludadas' }}</span>
+    <span class="listo">Listo: {{ 'se la saludó' if total == 1 else 'se saludó a las ' ~ total }}.</span>
+  </p>
+  <div class="barra-progreso" aria-hidden="true"><span style="width: {{ (100 * saludadas / total) | round(1) }}%"></span></div>
+</div>
+
+<form method="post" action="{{ url_for('elegir_whatsapp') }}" class="como-abre-whatsapp">
+  <input type="hidden" name="csrf" value="{{ token_csrf }}">
+  <input type="hidden" name="volver" value="{{ volver }}">
+  {% if whatsapp_en == 'web' %}
+  <p>Los botones abren <b>WhatsApp Web</b>, en una pestaña aparte. <button type="submit" name="en" value="app" class="link-boton">Usar la app de WhatsApp</button></p>
+  {% else %}
+  <p>Los botones abren la <b>app de WhatsApp</b> con el chat y el mensaje listos. ¿Esta compu no tiene la app? <button type="submit" name="en" value="web" class="link-boton">Usar WhatsApp Web</button></p>
+  {% endif %}
+</form>
+
+<ol class="lista-recordatorios lista-cumples">
+  {% for c in filas %}
+  <li class="recordatorio{% if c.saludada %} enviado{% endif %}" id="cumple-{{ c.clienta_id }}">
+    <span class="hace-volver fecha-cumple" aria-hidden="true">{% include "_tortita.html" %}</span>
+    <div class="datos-recordatorio">
+      <p class="quien"><b>{{ c.nombre }}</b>{% if c.telefono %} <span class="telefono">{{ c.telefono }}</span>{% endif %}</p>
+      <p class="ultimo-turno">{% if c.es_ayer %}Ayer {{ 'cumplió ' ~ c.edad if c.edad else 'fue su cumple' }}: todavía estás a tiempo{% else %}Hoy es su cumple{% if c.edad %}: cumple {{ c.edad }}{% endif %}{% endif %}</p>
+    </div>
+    <div class="acciones-recordatorio">
+      <div class="si-pendiente">
+        {% if c.link %}
+        <a class="boton abrir-whatsapp" href="{{ c.link }}"{% if whatsapp_en == 'web' %} target="whatsapp"{% endif %} title="{{ c.mensaje }}"><svg class="icono-chat" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5c-4.4 0-8 3-8 6.8 0 2 1 3.8 2.7 5L4 17.5l3.6-1.8c.8.2 1.6.3 2.4.3 4.4 0 8-3 8-6.7s-3.6-6.8-8-6.8z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>WhatsApp</a>
+        {% else %}
+        <p class="falta-telefono">No tiene teléfono cargado. <a href="{{ url_for('editar_clienta', clienta_id=c.clienta_id, volver=volver) }}">Cargarlo</a></p>
+        {% endif %}
+        <form method="post" action="{{ url_for('marcar_cumple') }}" class="form-recordatorio marcar">
+          <input type="hidden" name="csrf" value="{{ token_csrf }}">
+          <input type="hidden" name="clienta_id" value="{{ c.clienta_id }}">
+          <input type="hidden" name="anio" value="{{ c.anio }}">
+          <button type="submit" class="boton-texto chico">Ya se lo mandé</button>
+        </form>
+      </div>
+      <div class="si-enviado">
+        <p class="enviado-texto"><span aria-hidden="true">✓</span> Saludada <span class="enviado-cuando">{{ c.saludada or "" }}</span></p>
+        <div class="enviado-acciones">
+          {% if c.link %}<a class="boton-texto chico abrir-whatsapp" href="{{ c.link }}"{% if whatsapp_en == 'web' %} target="whatsapp"{% endif %} title="{{ c.mensaje }}">Abrir de nuevo</a>{% endif %}
+          <form method="post" action="{{ url_for('desmarcar_cumple') }}" class="form-recordatorio desmarcar">
+            <input type="hidden" name="csrf" value="{{ token_csrf }}">
+            <input type="hidden" name="clienta_id" value="{{ c.clienta_id }}">
+            <input type="hidden" name="anio" value="{{ c.anio }}">
+            <button type="submit" class="boton-texto chico">Desmarcar</button>
+          </form>
+        </div>
+      </div>
+      <p class="error-recordatorio" role="alert" hidden></p>
+    </div>
+  </li>
+  {% endfor %}
+</ol>
+{% else %}
+<div class="tarjeta sin-turnos">
+  <p>Hoy no cumple ninguna clienta.</p>
+</div>
+{% endif %}
+
+<section class="tarjeta proximos-cumples">
+  <h2>Próximos cumpleaños</h2>
+  {% if proximos %}
+  <ul>
+    {% for c in proximos %}<li><span class="cuando-cumple">{{ c.cuando }}</span> <b>{{ c.nombre }}</b>{% if c.edad %} <span class="texto-suave">· cumple {{ c.edad }}</span>{% endif %}</li>{% endfor %}
+  </ul>
+  {% else %}<p class="texto-suave">Nadie cumple en el próximo mes.</p>{% endif %}
+  {% if sin_cargar %}<p class="texto-suave falta-cargar">{{ 'A 1 clienta le falta' if sin_cargar == 1 else 'A ' ~ sin_cargar ~ ' clientas les falta' }} el cumpleaños: se carga en su ficha (Clientas → Editar).</p>{% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='recordatorios.js') }}"></script>
+<script src="{{ url_for('static', filename='marcas.js') }}"></script>{% endblock %}

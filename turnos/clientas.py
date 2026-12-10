@@ -1,7 +1,8 @@
-"""Alta, edición y búsqueda de clientas en la base local (RF18 y RF19)."""
+"""Alta, edición y búsqueda de clientas en la base local (RF18 y RF19), con su cumpleaños (opcional)."""
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import date
 
@@ -11,6 +12,8 @@ from turnos.titulos import PARTICULAS_DE_NOMBRE as _PARTICULAS
 from turnos.titulos import normalizar_texto_busqueda
 
 MINIMO_DIGITOS_BUSQUEDA_TELEFONO = 3
+MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+         "noviembre", "diciembre")
 
 
 class ClientaNoEncontradaError(LookupError):
@@ -51,7 +54,44 @@ def _desde_fila(fila: sqlite3.Row) -> Clienta:
         apellido=fila["apellido"],
         telefono=fila["telefono"],
         fecha_alta=date.fromisoformat(fila["fecha_alta"]),
+        cumple=fila["cumple"] if "cumple" in fila.keys() else None,
     )
+
+
+# ---------------------------------------------------------------- cumpleaños
+def leer_cumple(dia: str | None, mes: str | None, anio: str | None, *, hoy: date | None = None) -> str | None:
+    """El cumpleaños como se guarda: «MM-DD», o «AAAA-MM-DD» si se sabe el año. Todo vacío: no tiene.
+
+    Lanza ValueError con lo que hay que corregir."""
+    dia, mes, anio = ((x or "").strip() for x in (dia, mes, anio))
+    if not (dia or mes or anio):
+        return None
+    if not (dia.isdigit() and mes.isdigit()):
+        raise ValueError("Elegí el día y el mes.")
+    d, m = int(dia), int(mes)
+    if anio and not re.fullmatch(r"\d{4}", anio):
+        raise ValueError("El año va con 4 números (por ejemplo, 1990), o dejalo vacío.")
+    a = int(anio) if anio else None
+    if a is not None and not 1900 <= a <= (hoy or date.today()).year:
+        raise ValueError("Revisá el año.")
+    try:
+        date(2000, m, d)  # sin año, con uno bisiesto: el 29 de febrero vale
+    except ValueError:
+        raise ValueError(f"El {d} de {MESES[m - 1] if 1 <= m <= 12 else 'ese mes'} no existe.") from None
+    if a is not None:
+        try:
+            date(a, m, d)
+        except ValueError:
+            raise ValueError(f"En {a} no hubo 29 de febrero.") from None
+    return f"{a:04d}-{m:02d}-{d:02d}" if a else f"{m:02d}-{d:02d}"
+
+
+def partes_del_cumple(cumple: str | None) -> tuple[int, int, int | None] | None:
+    """(día, mes, año o None) de lo guardado, o None si no tiene."""
+    if not cumple:
+        return None
+    partes = [int(x) for x in cumple.split("-")]
+    return (partes[2], partes[1], partes[0]) if len(partes) == 3 else (partes[1], partes[0], None)
 
 
 def coincide_busqueda(clienta: Clienta, busqueda: str) -> bool:
@@ -104,12 +144,15 @@ def guardar_clienta(
     pais: str = "AR",
     clienta_id: int | None = None,
     hoy: date | None = None,
+    cumple: tuple[str, str, str] | None = None,
 ) -> Clienta:
     """Crea una clienta nueva o, si se pasa ``clienta_id``, edita la existente.
 
     Valida y normaliza el teléfono con ``phonenumbers`` (RF19) y rechaza un teléfono que ya
     tenga otra clienta. El teléfono es opcional: vacío se guarda como NULL. El apellido también es
     opcional (hay clientas que se conocen solo por el nombre): en el Calendar va solo el nombre.
+
+    ``cumple``: (día, mes, año) como se escribieron en la ficha; todo vacío lo borra. Sin pasarlo no se toca.
     """
     if clienta_id is not None:
         obtener_clienta(conexion, clienta_id)  # Lanza ClientaNoEncontradaError si no existe
@@ -135,14 +178,21 @@ def guardar_clienta(
         )
         if duplicada is not None:
             errores["telefono"] = f"Ese teléfono ya es de {duplicada.nombre_completo}."
+    cumple_guardado: str | None = None
+    if cumple is not None:
+        try:
+            cumple_guardado = leer_cumple(*cumple, hoy=hoy)
+        except ValueError as exc:
+            errores["cumple"] = str(exc)
     if errores:
         raise DatosClientaInvalidosError(errores, clienta_con_mismo_telefono=duplicada)
 
     try:
         if clienta_id is None:
             cursor = conexion.execute(
-                "INSERT INTO clientas (nombre, apellido, telefono, fecha_alta) VALUES (?, ?, ?, ?)",
-                (nombre_limpio, apellido_limpio, telefono_normalizado, (hoy or date.today()).isoformat()),
+                "INSERT INTO clientas (nombre, apellido, telefono, fecha_alta, cumple) VALUES (?, ?, ?, ?, ?)",
+                (nombre_limpio, apellido_limpio, telefono_normalizado, (hoy or date.today()).isoformat(),
+                 cumple_guardado),
             )
             clienta_id = int(cursor.lastrowid)
         else:
@@ -150,6 +200,8 @@ def guardar_clienta(
                 "UPDATE clientas SET nombre = ?, apellido = ?, telefono = ? WHERE id = ?",
                 (nombre_limpio, apellido_limpio, telefono_normalizado, clienta_id),
             )
+            if cumple is not None:
+                conexion.execute("UPDATE clientas SET cumple = ? WHERE id = ?", (cumple_guardado, clienta_id))
         conexion.commit()
     except sqlite3.IntegrityError as exc:
         # Otra ventana guardó el mismo teléfono justo antes (el índice único lo frena).

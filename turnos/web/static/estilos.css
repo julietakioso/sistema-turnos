@@ -631,6 +631,9 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
   .pestanas { order: 3; flex-basis: 100%; gap: 0; }
   .pestana { padding: 0.7rem 0.6rem; }
   .fila-campos, .telefono-grupo { grid-template-columns: 1fr; }
+  .cumple-grupo { grid-template-columns: 5rem minmax(0, 1fr) 7.5rem; }
+  .cuando-cumple { min-width: 0; flex-basis: 100%; }
+  .globo-tortita { right: -60px; }
   .fila-enlace { grid-template-columns: 1fr auto; }
   .fila-enlace .editar { display: none; }
   .tarjeta { padding: 1.1rem; }
@@ -809,6 +812,29 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 }
 
 /* Clientas: la hoja de Google (RF20) */
+/* Cumpleaños: la tortita de arriba (con la lista al pasar el mouse) y la pantalla */
+.tortita { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 999px; text-decoration: none; flex: none; color: var(--texto); }
+.tortita:hover, .tortita:focus-visible { background: var(--acento-suave); }
+.tortita .tortita-svg { width: 19px; height: 19px; }
+.punto-tortita { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--acento); box-shadow: 0 0 0 2px var(--superficie); }
+.globo-tortita { display: none; position: absolute; top: calc(100% + 6px); right: -6px; z-index: 30; min-width: 190px; max-width: 270px; padding: 10px 12px; background: var(--superficie); border: 1px solid var(--borde); border-radius: 12px; box-shadow: var(--sombra); font-size: 0.85rem; line-height: 1.35; text-align: left; white-space: normal; }
+.globo-tortita b { display: block; margin-bottom: 4px; color: var(--acento-oscuro); }
+.lista-tortita { display: grid; gap: 3px; }
+.lista-tortita .saludada { color: var(--exito); font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
+.ir-tortita { display: block; margin-top: 6px; color: var(--texto-suave); font-size: 0.78rem; }
+.tortita:hover .globo-tortita, .tortita:focus-visible .globo-tortita { display: block; }
+.aviso-cumples .tortita-svg { width: 20px; height: 20px; flex: none; }
+.fecha-cumple .tortita-svg { width: 30px; height: 30px; }
+.proximos-cumples { margin-top: 1.25rem; }
+.proximos-cumples h2 { font-size: 1.05rem; margin: 0 0 0.5rem; }
+.proximos-cumples ul { list-style: none; margin: 0 0 0.5rem; padding: 0; display: grid; gap: 6px; }
+.proximos-cumples li { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
+.cuando-cumple { min-width: 13.5rem; color: var(--texto-suave); font-size: 0.9rem; }
+.falta-cargar { margin: 0.25rem 0 0; font-size: 0.88rem; }
+.campo-regalo input { max-width: 22rem; }
+.etiqueta-campo { display: block; font-weight: 600; margin-bottom: 0.35rem; }
+.cumple-grupo { display: grid; grid-template-columns: 5.5rem minmax(8rem, 11rem) 9rem; gap: 0.6rem; }
+
 /* Clientas: invitar a volver a las que hace más de un mes que no vienen */
 .aviso-volver { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 0.75rem; padding: 10px 14px; background: var(--superficie); border: 1px solid var(--borde); border-radius: 12px; font-size: 0.92rem; color: var(--texto-suave); text-decoration: none; }
 .aviso-volver:hover { border-color: var(--rosa-pastel); }

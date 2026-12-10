@@ -1,19 +1,24 @@
-// Invitar a volver: el mensaje con el descuento. Las marcas se agregan donde está el cursor y la vista previa se
-// arma al escribir, también con el descuento que se está escribiendo («{Descuento}» y «{descuento}» son la misma).
+// Mensajes con marcas ({nombre}, {descuento}, {regalo}…) en Invitar a volver y Cumpleaños: las marcas se agregan
+// donde está el cursor y la vista previa se arma al escribir, también con lo que se está escribiendo en el campo de
+// cada marca (el que tiene data-valor-de). «{Regalo}» y «{regalo}» son la misma marca.
 // Lo de mandar, «Ya se lo mandé» y «Desmarcar» lo hace recordatorios.js, igual que en Recordatorios.
 (function () {
   "use strict";
   var form = document.getElementById("form-mensaje");
   if (!form) return;
   var texto = form.querySelector("textarea");
-  var descuento = document.getElementById("descuento");
   var vista = document.getElementById("vista-mensaje");
+  var campos = form.querySelectorAll("[data-valor-de]");
 
   function clave(marca) {
-    return marca.trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    return marca.trim().normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
   }
   function actualizar() {
-    var valores = { nombre: vista.dataset.nombre, descuento: descuento.value.trim() || vista.dataset.descuento };
+    var valores = Object.assign({}, vista.dataset);
+    campos.forEach(function (campo) {
+      var nombre = campo.getAttribute("data-valor-de");
+      if (campo.value.trim()) valores[nombre] = campo.value.trim();
+    });
     vista.textContent = texto.value.trim().replace(/\{([^{}]*)\}/g, function (todo, marca) {
       var valor = valores[clave(marca)];
       return valor === undefined ? todo : valor;
@@ -28,5 +33,5 @@
     actualizar();
   });
   texto.addEventListener("input", actualizar);
-  descuento.addEventListener("input", actualizar);
+  campos.forEach(function (campo) { campo.addEventListener("input", actualizar); });
 })();
