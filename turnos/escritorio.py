@@ -7,8 +7,9 @@
 
 Al abrir: si el sistema no estaba andando, lo arranca escondido (sin la ventana negra) y espera a que responda;
 si estaba andando con otro código (después de actualizar), lo reinicia solo. Después abre la ventana con Chrome o
-Edge en modo aplicación: sin pestañas ni barra de direcciones. Cerrar la ventana no lo apaga: sigue
-sincronizando con el Calendar, y el ícono vuelve a mostrar la ventana al instante.
+Edge en modo aplicación, sin pestañas ni barra de direcciones, y la pone a pantalla completa (maximizada), con el
+ícono y al prender la PC. Cerrar la ventana no lo apaga: sigue sincronizando con el Calendar, y el ícono vuelve a
+mostrar la ventana al instante.
 
 Solo usa la biblioteca estándar de Python: los accesos directos se crean con PowerShell, que viene con Windows.
 """
@@ -234,16 +235,116 @@ def comando_ventana(navegador: Path, url: str) -> list[str]:
     return [str(navegador), f"--app={url}"]
 
 
+# ==================================================================== a pantalla completa (Windows)
+TITULO_VENTANA = "Anotada"  # está en el título de todas las páginas («Agenda · Anotada»): así se la reconoce
+CLASE_NAVEGADOR = "Chrome_WidgetWin_"  # así empieza la clase de las ventanas de Chrome y de Edge
+ESPERA_VENTANA = 90.0  # segundos para que aparezca (recién prendida la PC, el navegador tarda en abrir)
+_MAXIMIZADA = 3  # SW_MAXIMIZE: ocupa toda la pantalla y queda adelante
+
+
+@dataclass(frozen=True)
+class Ventana:
+    id: int  # cómo la conoce Windows (HWND)
+    titulo: str
+    maximizada: bool
+
+
+def ventanas_del_navegador() -> list[Ventana]:
+    """Las ventanas visibles de Chrome y de Edge. Solo en Windows."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    al_recorrer = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [al_recorrer, wintypes.LPARAM]
+    for funcion in (user32.IsWindowVisible, user32.IsZoomed, user32.GetWindowTextLengthW):
+        funcion.argtypes = [wintypes.HWND]
+    for funcion in (user32.GetClassNameW, user32.GetWindowTextW):
+        funcion.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    ventanas: list[Ventana] = []
+
+    def anotar(hwnd, _):
+        if hwnd and user32.IsWindowVisible(hwnd):
+            clase = ctypes.create_unicode_buffer(256)
+            user32.GetClassNameW(hwnd, clase, len(clase))
+            if clase.value.startswith(CLASE_NAVEGADOR):
+                titulo = ctypes.create_unicode_buffer(user32.GetWindowTextLengthW(hwnd) + 1)
+                user32.GetWindowTextW(hwnd, titulo, len(titulo))
+                ventanas.append(Ventana(int(hwnd), titulo.value, bool(user32.IsZoomed(hwnd))))
+        return True
+
+    user32.EnumWindows(al_recorrer(anotar), 0)
+    return ventanas
+
+
+def maximizar_ventana(id_ventana: int) -> None:
+    """Como el botón de maximizar: toda la pantalla, con la barra de Windows y los botones de la ventana a la vista."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindow(id_ventana, _MAXIMIZADA)
+
+
+@dataclass(frozen=True)
+class Pantalla:
+    """Las ventanas de Windows: cuáles hay y cómo maximizar una (en las pruebas se cambia por una falsa)."""
+
+    ventanas: Callable[[], list[Ventana]] = ventanas_del_navegador
+    maximizar: Callable[[int], None] = maximizar_ventana
+
+
+def a_pantalla_completa(pantalla: Pantalla, antes: set[int], *, espera: float = ESPERA_VENTANA,
+                        dormir: Callable[[float], None] = time.sleep,
+                        reloj: Callable[[], float] = time.monotonic) -> bool:
+    """Espera a que aparezca la ventana nueva del sistema (una que no estaba en ``antes`` y que ya cargó, con
+    «Anotada» en el título) y la maximiza: el navegador la abre del tamaño que recuerda, que puede ser chica.
+    Las ventanas que ya estaban, del sistema o no, no se tocan. ``False`` si no apareció a tiempo."""
+    limite = reloj() + espera
+    while True:
+        nuevas = [v for v in pantalla.ventanas() if v.id not in antes and TITULO_VENTANA in v.titulo]
+        if nuevas:
+            for ventana in nuevas:
+                if not ventana.maximizada:
+                    pantalla.maximizar(ventana.id)
+            return True
+        if reloj() >= limite:
+            return False
+        dormir(CADA)
+
+
+def _contar(texto: str) -> None:
+    if sys.stderr is not None:  # con pythonw (el ícono) no hay consola
+        print(texto, file=sys.stderr)
+
+
 def abrir_ventana(url: str, *, navegador: Path | None = None, lanzar: Callable[..., object] = subprocess.Popen,
-                  web: Callable[[str], object] = webbrowser.open) -> None:
+                  web: Callable[[str], object] = webbrowser.open, pantalla: Pantalla | None = None) -> None:
+    """Abre la ventana del sistema y, en Windows, la pone a pantalla completa."""
     if navegador is None and os.name == "nt":
         navegador = buscar_navegador()
     if navegador is None:
         web(url)
         return
+    if pantalla is None and os.name == "nt":
+        pantalla = Pantalla()
+    antes: set[int] | None = None
+    if pantalla is not None:
+        try:
+            antes = {ventana.id for ventana in pantalla.ventanas()}
+        except Exception as exc:  # sin poder ver las ventanas se abre igual, del tamaño que elija el navegador
+            _contar(f"No se pueden ver las ventanas para ponerla a pantalla completa: {exc}")
     opciones: dict = {"creationflags": _SIN_CONSOLA} if os.name == "nt" else {"start_new_session": True}
     lanzar(comando_ventana(navegador, url), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
            stderr=subprocess.DEVNULL, **opciones)
+    if pantalla is None or antes is None:
+        return
+    try:
+        if not a_pantalla_completa(pantalla, antes):
+            _contar("No apareció la ventana del sistema para ponerla a pantalla completa.")
+    except Exception as exc:  # que no se pueda agrandar no impide usar el sistema
+        _contar(f"No se pudo poner la ventana a pantalla completa: {exc}")
 
 
 def mostrar_aviso(texto: str) -> None:

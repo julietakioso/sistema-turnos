@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -23,7 +24,11 @@ from turnos.escritorio import (
     ErrorDeInstalacion,
     Herramientas,
     InfoServidor,
+    Pantalla,
+    Ventana,
+    a_pantalla_completa,
     abrir,
+    abrir_ventana,
     apagar,
     borrar_info,
     buscar_navegador,
@@ -108,6 +113,92 @@ def test_busca_chrome_y_si_no_edge() -> None:
     assert buscar_navegador(entorno, lambda ruta: False) is None
     assert buscar_navegador({}, lambda ruta: True) is None
     assert comando_ventana(chrome, URL) == [str(chrome), "--app=" + URL]  # su propia ventana, sin pestañas
+
+
+# ---------------------------------------------------------------- a pantalla completa
+GMAIL = Ventana(1, "Recibidos - Gmail - Google Chrome", False)
+
+
+class PantallaFalsa:
+    """Las ventanas que «hay» cada vez que se miran (la última se repite) y las que se maximizaron."""
+
+    def __init__(self, *momentos, no_deja_verlas=False, no_deja_maximizar=False) -> None:
+        self.momentos = [list(momento) for momento in momentos]
+        self.maximizadas: list[int] = []
+        self.no_deja_verlas = no_deja_verlas
+        self.no_deja_maximizar = no_deja_maximizar
+
+    def pantalla(self) -> Pantalla:
+        def ventanas():
+            if self.no_deja_verlas:
+                raise OSError("Acceso denegado")
+            return self.momentos.pop(0) if len(self.momentos) > 1 else self.momentos[0]
+
+        def maximizar(id_ventana):
+            if self.no_deja_maximizar:
+                raise OSError("Acceso denegado")
+            self.maximizadas.append(id_ventana)
+
+        return Pantalla(ventanas=ventanas, maximizar=maximizar)
+
+
+def _lanzar(lanzados):
+    return lambda comando, **opciones: lanzados.append(comando)
+
+
+def test_la_ventana_abre_a_pantalla_completa() -> None:
+    f = PantallaFalsa([GMAIL], [GMAIL, Ventana(2, "Entrar · Anotada", False)])
+    lanzados = []
+    abrir_ventana(URL, navegador=Path("chrome.exe"), lanzar=_lanzar(lanzados), pantalla=f.pantalla())
+    assert lanzados == [["chrome.exe", "--app=" + URL]]
+    assert f.maximizadas == [2]  # la del sistema; la de Gmail queda como estaba
+    # El ícono y el Inicio de Windows (al prender la PC corre lo mismo que el ícono) abren la ventana con esto
+    assert Herramientas().ventana is abrir_ventana
+
+
+def test_espera_a_que_cargue_y_no_toca_las_que_ya_estaban() -> None:
+    vieja = Ventana(1, "Agenda · Anotada", False)  # otra ventana del sistema que ya estaba abierta
+    f = PantallaFalsa([vieja], [vieja, Ventana(2, "127.0.0.1:5000/", False)],  # todavía cargando
+                      [vieja, Ventana(2, "Agenda · Anotada", False)])
+    esperas = []
+    assert a_pantalla_completa(f.pantalla(), {1}, dormir=esperas.append) is True
+    assert f.maximizadas == [2] and len(esperas) == 2
+
+
+def test_si_ya_abre_maximizada_no_la_toca() -> None:
+    f = PantallaFalsa([Ventana(7, "Agenda · Anotada", True)])  # el navegador ya la recordaba así
+    assert a_pantalla_completa(f.pantalla(), set(), dormir=lambda segundos: None) is True
+    assert f.maximizadas == []
+
+
+def test_si_no_aparece_deja_de_esperar() -> None:
+    ahora = [0.0]
+
+    def dormir(segundos):
+        ahora[0] += segundos
+
+    f = PantallaFalsa([GMAIL])  # una ventana nueva, pero no es la del sistema
+    assert a_pantalla_completa(f.pantalla(), set(), espera=5, dormir=dormir, reloj=lambda: ahora[0]) is False
+    assert f.maximizadas == [] and ahora[0] >= 5
+
+
+def test_si_windows_no_deja_igual_abre_la_ventana(capsys) -> None:
+    lanzados = []
+    abrir_ventana(URL, navegador=Path("chrome.exe"), lanzar=_lanzar(lanzados),
+                  pantalla=PantallaFalsa([], no_deja_verlas=True).pantalla())
+    f = PantallaFalsa([], [Ventana(2, "Agenda · Anotada", False)], no_deja_maximizar=True)
+    abrir_ventana(URL, navegador=Path("chrome.exe"), lanzar=_lanzar(lanzados), pantalla=f.pantalla())
+    assert len(lanzados) == 2 and f.maximizadas == []
+    assert capsys.readouterr().err.count("pantalla completa") == 2
+
+
+def test_todas_las_paginas_dicen_anotada_en_el_titulo() -> None:
+    """Es como se reconoce la ventana del sistema para ponerla a pantalla completa."""
+    titulos = []
+    for plantilla in sorted((escritorio.CODIGO / "web" / "templates").glob("*.html")):
+        titulos += re.findall(r"{% block titulo %}(.*?){% endblock %}", plantilla.read_text(encoding="utf-8"), re.S)
+    assert len(titulos) >= 14
+    assert all(escritorio.TITULO_VENTANA in titulo for titulo in titulos), titulos
 
 
 # ---------------------------------------------------------------- candado
