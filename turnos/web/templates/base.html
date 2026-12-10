@@ -6,7 +6,7 @@
   <!-- Los colores tienen que verse igual que en Google Calendar: que los modos oscuros del navegador no los cambien. -->
   <meta name="color-scheme" content="light">
   <meta name="darkreader-lock">
-  <title>{% block titulo %}Sistema de turnos{% endblock %}</title>
+  <title>{% block titulo %}Anotada{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='estilos.css') }}">
   <!-- Para que se vea como un programa: nombre, ícono y color de la barra de la ventana. -->
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
@@ -16,7 +16,7 @@
 </head>
 <body>
   <header class="barra">
-    <span class="marca">{% include "_flor.html" %}Turnos</span>
+    <span class="logo-app">{% include "_flor.html" %}anotada</span>
     {% if session.get('ingresada') %}
     <nav class="pestanas" aria-label="Secciones">
       {% for clave, nombre in pestanas %}

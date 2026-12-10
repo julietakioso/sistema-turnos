@@ -1,7 +1,7 @@
 {
-  "name": "Turnos",
-  "short_name": "Turnos",
-  "description": "Sistema de turnos de la estética",
+  "name": "Anotada",
+  "short_name": "Anotada",
+  "description": "Turnos y recordatorios para estéticas",
   "lang": "es",
   "start_url": "/",
   "scope": "/",
@@ -9,7 +9,15 @@
   "background_color": "#fff4f7",
   "theme_color": "#ffffff",
   "icons": [
-    {"src": "icono-192.png", "sizes": "192x192", "type": "image/png"},
-    {"src": "icono-512.png", "sizes": "512x512", "type": "image/png"}
+    {
+      "src": "icono-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icono-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
   ]
 }

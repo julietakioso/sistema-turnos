@@ -295,12 +295,25 @@ def test_la_ventana_tiene_nombre_e_icono_de_programa(tmp_path) -> None:
     respuesta = navegador.get("/static/manifest.webmanifest")
     assert respuesta.status_code == 200 and respuesta.mimetype == "application/manifest+json"
     manifiesto = json.loads(respuesta.get_data(as_text=True))
-    assert manifiesto["name"] == "Turnos" and manifiesto["display"] == "standalone"
+    assert manifiesto["name"] == "Anotada" and manifiesto["display"] == "standalone"
     for icono in manifiesto["icons"]:
         assert navegador.get(f"/static/{icono['src']}").status_code == 200
     assert navegador.get("/static/icono.ico").status_code == 200
     html = navegador.get("/ingresar").get_data(as_text=True)
     assert 'rel="manifest"' in html and 'rel="apple-touch-icon"' in html
+
+
+def test_la_marca_es_anotada(tmp_path) -> None:
+    app = crear_app(_config(), tmp_path / "t.db", clave_secreta="x")
+    app.config["TESTING"] = True
+    navegador = app.test_client()
+    html = navegador.get("/ingresar").get_data(as_text=True)
+    assert '<h1 class="logo-grande">anotada</h1>' in html and "<title>Entrar · Anotada</title>" in html
+    assert "Sistema de turnos" not in html
+    with navegador.session_transaction() as sesion:
+        sesion["ingresada"], sesion["csrf"] = True, "x"
+    html = navegador.get("/clientas").get_data(as_text=True)
+    assert 'class="logo-app"' in html and "</svg>anotada</span>" in html and "<title>Clientas · Anotada</title>" in html
 
 
 # ---------------------------------------------------------------- accesos directos
