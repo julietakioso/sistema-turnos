@@ -103,7 +103,7 @@
 {% else %}
 <div class="tarjeta sin-turnos">
   <p>Por ahora no hay a quién invitar: {{ 'las que quedan' if ignoradas else 'todas' }} vinieron en el último mes o tienen turno agendado.</p>
-  {% if not busqueda %}<p class="texto-suave">El sistema sabe cuándo vino cada una desde que anota los turnos. Para lo de antes, buscalo en el Calendar (abajo).</p>{% endif %}
+  <p class="texto-suave">Cuenta los turnos desde que se usa el sistema: una clienta aparece cuando pasa un mes desde su último turno anotado.</p>
 </div>
 {% endif %}
 
@@ -127,18 +127,6 @@
 </details>
 {% endif %}
 
-<section class="tarjeta buscar-visitas" id="buscar-visitas">
-  <h2>¿Y las que vinieron antes?</h2>
-  <p class="texto-suave">El sistema anota cada turno desde que lo usás. Para saber cuándo vino cada una antes, se puede buscar en los turnos del Calendar: solo los lee, no cambia nada.{% if busqueda %} La última vez se buscó {{ busqueda.cuando }}, desde el {{ busqueda.desde }}.{% endif %}</p>
-  <form method="post" action="{{ url_for('buscar_visitas') }}" class="form-buscar-visitas" data-esperando="Buscando…">
-    <input type="hidden" name="csrf" value="{{ token_csrf }}">
-    <label for="meses">Los turnos de los últimos</label>
-    <select id="meses" name="meses">
-      {% for m in meses_a_buscar %}<option value="{{ m }}"{% if m == 6 %} selected{% endif %}>{{ m }} meses</option>{% endfor %}
-    </select>
-    <button type="submit" class="boton-secundario">Buscar en el Calendar</button>
-  </form>
-</section>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='recordatorios.js') }}"></script>
 <script src="{{ url_for('static', filename='volver.js') }}"></script>{% endblock %}

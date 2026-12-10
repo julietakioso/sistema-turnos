@@ -841,12 +841,6 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .ignoradas li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 8px 14px; border-top: 1px solid var(--borde); font-size: 0.92rem; }
 .ignoradas li:first-child { border-top: 0; }
 .ignoradas form { margin: 0; }
-.buscar-visitas { margin-top: 1.25rem; }
-.buscar-visitas h2 { font-size: 1.05rem; margin: 0 0 0.3rem; }
-.buscar-visitas > p { margin: 0 0 0.75rem; font-size: 0.92rem; }
-.form-buscar-visitas { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
-.form-buscar-visitas label { font-weight: 600; }
-.form-buscar-visitas select { font: inherit; padding: 0.45rem 0.6rem; border: 1px solid var(--borde); border-radius: 10px; background: var(--superficie); min-height: 40px; }
 .turnos-clienta { margin: -0.25rem 0 1rem; color: var(--texto-suave); }
 .turnos-clienta b { color: var(--texto); font-weight: 600; }
 

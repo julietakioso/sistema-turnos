@@ -42,7 +42,7 @@
 
 <section class="tarjeta">
   <h2>Paso 2 · Fijar la fecha de implementación</h2>
-  <p class="texto-suave">Elegí desde qué día se usa el sistema de verdad. Antes de seguir se hace una <strong>copia de la base</strong> (carpeta <code>datos/copias</code>) y se <strong>reinicia lo que el sistema fue anotando</strong> mientras miraba: turnos, LIBRE, bloqueos, pendientes de Verificación y recordatorios marcados. Las clientas y las empleadas se quedan. La sincronización lo vuelve a leer del Calendar enseguida.</p>
+  <p class="texto-suave">Elegí desde qué día se usa el sistema de verdad. Antes de seguir se hace una <strong>copia de la base</strong> (carpeta <code>datos/copias</code>) y se <strong>reinicia lo que el sistema fue anotando</strong> mientras miraba: turnos, LIBRE, bloqueos, pendientes de Verificación, recordatorios marcados e invitadas a volver. Las clientas y las empleadas se quedan. La sincronización lo vuelve a leer del Calendar enseguida.</p>
   {% if estado.fecha_fijada %}<p class="aviso-chico">Ya está fijada desde el {{ estado.fecha_fijada.day }}/{{ estado.fecha_fijada.month }}/{{ estado.fecha_fijada.year }}. Si la volvés a fijar, se reinicia otra vez.</p>{% endif %}
   {% if estado.puede_fijar_fecha %}
   <form method="post" action="{{ url_for('pase_fijar_fecha') }}" class="agregar-cerrado">

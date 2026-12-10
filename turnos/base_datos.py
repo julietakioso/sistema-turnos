@@ -107,15 +107,9 @@ CREATE TABLE IF NOT EXISTS recordatorios (
     PRIMARY KEY (clienta_id, fecha)
 );
 
--- Invitar a volver (Clientas). El último turno de cada clienta sale de la tabla turnos; para lo de antes de que el
--- sistema anotara los turnos, el último que se encontró en el Calendar (se busca desde esa pantalla).
-CREATE TABLE IF NOT EXISTS visitas_del_calendar (
-    clienta_id INTEGER PRIMARY KEY REFERENCES clientas(id) ON DELETE CASCADE,
-    fecha TEXT NOT NULL            -- AAAA-MM-DD
-);
-
--- A quién ya se le mandó el descuento (o se ignoró), para su último turno de ese momento. Si vuelve a venir, su
--- último turno cambia y esto deja de valer: al mes, si no volvió, aparece de nuevo.
+-- Invitar a volver (Clientas): a quién ya se le mandó el descuento (o se ignoró), para su último turno de ese
+-- momento (sale de la tabla turnos). Si vuelve a venir, su último turno cambia y esto deja de valer: al mes, si no
+-- volvió, aparece de nuevo.
 CREATE TABLE IF NOT EXISTS invitaciones (
     clienta_id INTEGER PRIMARY KEY REFERENCES clientas(id) ON DELETE CASCADE,
     ultimo_turno TEXT NOT NULL,    -- AAAA-MM-DD
@@ -147,6 +141,10 @@ CREATE TABLE IF NOT EXISTS estado_sync (
 
 # Columnas que se agregaron después: a una base que ya existía se le suman sin perder nada.
 COLUMNAS_NUEVAS = (("bloques_libres", "del_sistema", "INTEGER NOT NULL DEFAULT 0"),)
+# Lo que el sistema ya no usa: si quedó en una base, se borra. «Buscar en el Calendar» de Invitar a volver (10/12/2026)
+# se sacó: el último turno sale solo de lo que anota el sistema.
+TABLAS_RETIRADAS = ("visitas_del_calendar",)
+CLAVES_RETIRADAS = ("visitas_buscadas",)
 
 
 def crear_esquema(conexion: sqlite3.Connection) -> None:
@@ -154,6 +152,9 @@ def crear_esquema(conexion: sqlite3.Connection) -> None:
     for tabla, columna, definicion in COLUMNAS_NUEVAS:
         if columna not in {f[1] for f in conexion.execute(f"PRAGMA table_info({tabla})")}:
             conexion.execute(f"ALTER TABLE {tabla} ADD COLUMN {columna} {definicion}")
+    for tabla in TABLAS_RETIRADAS:
+        conexion.execute(f"DROP TABLE IF EXISTS {tabla}")
+    conexion.executemany("DELETE FROM estado_sync WHERE clave = ?", [(c,) for c in CLAVES_RETIRADAS])
     conexion.commit()
 
 

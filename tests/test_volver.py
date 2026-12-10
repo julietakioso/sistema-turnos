@@ -11,7 +11,6 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from turnos.base_datos import conectar
-from turnos.calendario_google import ClienteCalendar
 from turnos.clientas import guardar_clienta
 from turnos.config import cargar_config, cargar_config_desde_dict, guardar_config
 from turnos.modelos import DESCUENTO_VOLVER, MENSAJE_VOLVER, EstadoTurno, Turno
@@ -21,14 +20,12 @@ from turnos.volver import (
     MensajeInvalidoError,
     anotar,
     armar_mensaje,
-    buscar_visitas_en_calendar,
     desmarcar,
     leer_descuento,
     leer_mensaje_volver,
     para_volver,
     pendientes,
     turnos_de_la_clienta,
-    ultima_busqueda,
 )
 from turnos.web import crear_app
 
@@ -169,55 +166,20 @@ def test_el_descuento_y_el_mensaje_van_a_config_solo_si_cambiaron(tmp_path):
     assert cargar_config(ruta).descuento_volver == "$5.000"
 
 
-# ---------------------------------------------------------------- lo de antes: buscar en el Calendar
-@pytest.fixture
-def calendario(servicio_falso):
-    cliente = ClienteCalendar(servicio_falso, "cal-prueba", TZ, solo_lectura=False)
-
-    def evento(titulo: str, dia: date, hora: str = "15:00", color: str | None = LARA, **extra) -> str:  # noqa: ANN003
-        inicio = datetime.combine(dia, time.fromisoformat(hora), tzinfo=TZ)
-        campos = {"summary": titulo, "start": {"dateTime": inicio.isoformat()},
-                  "end": {"dateTime": (inicio + timedelta(hours=1)).isoformat()}, **extra}
-        if color:
-            campos["colorId"] = color
-        return servicio_falso.agregar_evento(**campos)["id"]
-
-    return cliente, evento
-
-
-def test_buscar_en_el_calendar_cuando_vino_cada_una(repo, calendario):
-    cliente, evento = calendario
-    ana = _clienta(repo, "Ana", "Ruiz")
-    mica = _clienta(repo, "Mica")
-    bea = _clienta(repo, "Bea", "Sosa")
-    _clienta(repo, "Juli", "Paz")
-    _clienta(repo, "Juli", "Paz")  # dos que se llaman igual: no se sabe cuál es
-    evento("Ana Ruiz - Lara", date(2026, 8, 3))
-    evento("Ana Ruiz manos - Lara", date(2026, 9, 14))  # con algo más en el título
-    evento("Mica 1122334455 - Lara", date(2026, 10, 2))
-    evento("Bea Sosa - Lara", date(2026, 7, 1))
-    evento("Bea Sosa - Lara", date(2026, 12, 18))  # agendado para adelante: no es una visita
-    evento("Juli Paz - Lara", date(2026, 10, 10))
-    evento("Ana Ruiz - Lara", date(2026, 11, 1), status="cancelled")
-    evento("Ana Ruiz - Lara", date(2026, 3, 1))  # antes de los 6 meses
-    evento("Ana Ruiz", date(2026, 10, 20), color=None, start={"date": "2026-10-20"}, end={"date": "2026-10-21"})
-    evento("Desconocida Total - Lara", date(2026, 10, 5))
-    _turno(repo, bea, date(2026, 9, 1))  # el sistema ya sabía algo más nuevo que el Calendar
-    r = buscar_visitas_en_calendar(repo, cliente, CONFIG, ahora=AHORA, meses=6)
-    assert (r.desde, r.clientas) == (date(2026, 6, 10), 3) and r.turnos_leidos >= 5
-    lista = {x.clienta.nombre: x.ultimo for x in para_volver(repo, AHORA)}
-    # Bea: el del sistema (1/9) es más nuevo que el del Calendar (1/7). Su turno del 18/12 lo anota la sincronización.
-    assert lista == {"Ana": date(2026, 9, 14), "Mica": date(2026, 10, 2), "Bea": date(2026, 9, 1)}
-    assert ultima_busqueda(repo) == (AHORA, date(2026, 6, 10))
-    # Buscar de nuevo con menos meses no pisa lo que ya se encontró
-    buscar_visitas_en_calendar(repo, cliente, CONFIG, ahora=AHORA, meses=3)
-    assert {x.clienta.nombre: x.ultimo for x in para_volver(repo, AHORA)}["Ana"] == date(2026, 9, 14)
-    # Un turno anotado por el sistema más nuevo gana
-    _turno(repo, ana, date(2026, 11, 2))
-    assert {x.clienta.nombre: x.ultimo for x in para_volver(repo, AHORA)}["Ana"] == date(2026, 11, 2)
-    assert mica.id and ana.id
-    with pytest.raises(ValueError):
-        buscar_visitas_en_calendar(repo, cliente, CONFIG, ahora=AHORA, meses=7)
+# ---------------------------------------------------------------- solo lo que anota el sistema
+def test_lo_de_antes_no_cuenta_y_una_base_vieja_queda_limpia(tmp_path):
+    """«Buscar en el Calendar» se sacó: si quedó su tabla en una base, se borra al abrirla."""
+    vieja = conectar(tmp_path / "vieja.db")
+    vieja.execute("CREATE TABLE visitas_del_calendar (clienta_id INTEGER PRIMARY KEY, fecha TEXT NOT NULL)")
+    vieja.execute("INSERT INTO visitas_del_calendar VALUES (1, '2026-09-01')")
+    vieja.execute("INSERT INTO estado_sync VALUES ('visitas_buscadas', 'x')")
+    vieja.commit()
+    vieja.close()
+    conexion = conectar(tmp_path / "vieja.db")
+    tablas = {f[0] for f in conexion.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert "visitas_del_calendar" not in tablas and "invitaciones" in tablas
+    assert conexion.execute("SELECT COUNT(*) FROM estado_sync WHERE clave = 'visitas_buscadas'").fetchone()[0] == 0
+    conexion.close()
 
 
 # ---------------------------------------------------------------- la pantalla
@@ -227,11 +189,10 @@ def _csrf(navegador) -> str:  # noqa: ANN001
 
 
 @pytest.fixture
-def web(tmp_path, servicio_falso):
+def web(tmp_path):
     ruta = tmp_path / "config.json"
     ruta.write_text(json.dumps(DATOS_CONFIG), encoding="utf-8")
-    app = crear_app(cargar_config(ruta), tmp_path / "turnos.db", clave_secreta="pruebas", ruta_config=ruta,
-                    fabrica_cliente=lambda: ClienteCalendar(servicio_falso, "cal-prueba", TZ, solo_lectura=False))
+    app = crear_app(cargar_config(ruta), tmp_path / "turnos.db", clave_secreta="pruebas", ruta_config=ruta)
     app.config["TESTING"] = True
     navegador = app.test_client()
     navegador.get("/ingresar")
@@ -239,7 +200,7 @@ def web(tmp_path, servicio_falso):
     r = Repositorio(conectar(tmp_path / "turnos.db"), TZ)
     r.sincronizar_empleadas(CONFIG.empleadas)
     r.commit()
-    yield navegador, r, ruta, servicio_falso
+    yield navegador, r, ruta, None
     r.conexion.close()
 
 
@@ -315,19 +276,12 @@ def test_cambiar_el_descuento_y_el_mensaje(web):
     assert "volvió a ser el de siempre" in navegador.get("/clientas/volver").get_data(as_text=True)
 
 
-def test_buscar_en_el_calendar_desde_la_pantalla(web):
-    navegador, repo, ruta, servicio = web
-    ana = _clienta(repo, "Ana", "Ruiz", "11 2233-4455")
-    inicio = datetime.combine(_hoy() - timedelta(days=50), time(15), tzinfo=TZ)
-    servicio.agregar_evento(summary="Ana Ruiz - Lara", colorId=LARA, start={"dateTime": inicio.isoformat()},
-                            end={"dateTime": (inicio + timedelta(hours=1)).isoformat()})
-    assert "Por ahora no hay a quién invitar" in navegador.get("/clientas/volver").get_data(as_text=True)
-    assert navegador.post("/clientas/volver/buscar", data={"csrf": _csrf(navegador), "meses": 5}).status_code == 400
-    r = navegador.post("/clientas/volver/buscar", data={"csrf": _csrf(navegador), "meses": 6})
-    assert r.status_code == 302
+def test_la_pantalla_no_busca_en_el_calendar(web):
+    navegador, repo, ruta, _ = web
     html = navegador.get("/clientas/volver").get_data(as_text=True)
-    assert "se anotó el último de 1 clienta de la lista" in html and f'id="volver-{ana.id}"' in html
-    assert "La última vez se buscó hoy a las" in html
+    assert "Por ahora no hay a quién invitar" in html and "desde que se usa el sistema" in html
+    assert "Buscar en el Calendar" not in html
+    assert navegador.post("/clientas/volver/buscar", data={"csrf": _csrf(navegador), "meses": 6}).status_code == 404
 
 
 def test_la_ficha_muestra_el_ultimo_y_el_proximo_turno(web):

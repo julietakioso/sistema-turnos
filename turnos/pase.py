@@ -2,8 +2,8 @@
 
 1. **Solo lectura:** el sistema lee el Calendar y registra, pero no escribe nada. La pantalla cuenta los días.
 2. **Fijar la fecha de implementación:** hace una copia de la base, reinicia lo que el sistema fue anotando
-   mientras miraba (turnos, LIBRE, bloqueos, verificaciones y recordatorios; las clientas y las empleadas
-   se quedan) y guarda la fecha en ``config.json``.
+   mientras miraba (turnos, LIBRE, bloqueos, verificaciones, recordatorios e invitaciones a volver; las clientas y
+   las empleadas se quedan) y guarda la fecha en ``config.json``.
 3. **Migrar y habilitar la escritura:** pasa los LIBRE repetidos a LIBRE sueltos (RF8), crea los del sistema y
    saca el modo solo lectura. Corre en segundo plano con la sincronización pausada.
 
@@ -44,7 +44,8 @@ MAX_DIAS_ADELANTE = 30
 ESPERA_PAUSA = 25.0  # segundos que se espera a que la sincronización suelte el turno
 MAX_PASADAS_LIBRE = 30
 # Lo que la sincronización fue anotando mientras miraba: se reinicia al fijar la fecha.
-TABLAS_A_REINICIAR = ("verificacion_turnos", "verificaciones", "recordatorios", "turnos", "bloques_libres", "bloqueos")
+TABLAS_A_REINICIAR = ("verificacion_turnos", "verificaciones", "recordatorios", "invitaciones", "turnos",
+                      "bloques_libres", "bloqueos")
 CLAVES_A_REINICIAR = ("ultima_sync", "ultimo_intento", "resumen_ultima", "avisos_ultima", "ultimo_error",
                       "ultimo_error_desde", "pedido_sync", "equivalencias_color")
 

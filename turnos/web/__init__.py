@@ -201,17 +201,14 @@ from turnos.verificacion import (
     vincular_clienta,
 )
 from turnos.volver import (
-    MESES_A_BUSCAR,
     DescuentoInvalidoError,
     ParaVolver,
     anotar,
-    buscar_visitas_en_calendar,
     leer_descuento,
     leer_mensaje_volver,
     para_volver,
     pendientes,
     turnos_de_la_clienta,
-    ultima_busqueda,
 )
 from turnos.volver import armar_mensaje as armar_mensaje_volver
 from turnos.volver import desmarcar as desmarcar_invitacion
@@ -1546,7 +1543,6 @@ def crear_app(
         lista = para_volver(repo, momento)
         filas = [fila_para_volver(r, cfg, hoy, en) for r in lista if r.ignorada is None]
         ignoradas = [fila_para_volver(r, cfg, hoy, en) for r in lista if r.ignorada is not None]
-        busqueda = ultima_busqueda(repo)
         descuento = cfg.descuento_volver if descuento_escrito is None else descuento_escrito
         mensaje = cfg.mensaje_volver if mensaje_escrito is None else mensaje_escrito
         return render_template(
@@ -1556,10 +1552,7 @@ def crear_app(
             mensaje=mensaje, mensaje_original=MENSAJE_VOLVER, mensaje_cambiado=cfg.mensaje_volver != MENSAJE_VOLVER,
             vista_mensaje=armar_mensaje_volver(mensaje, nombre=EJEMPLO_MENSAJE["nombre"], descuento=descuento),
             ejemplo_nombre=EJEMPLO_MENSAJE["nombre"], max_mensaje=MAX_MENSAJE_RECORDATORIO,
-            max_descuento=MAX_DESCUENTO, errores=errores or {}, meses_a_buscar=MESES_A_BUSCAR,
-            busqueda={"cuando": _dia_y_hora(busqueda[0], hoy), "desde": _dia_en_texto(busqueda[1], hoy)}
-            if busqueda else None,
-            whatsapp_en=en, volver=url_for("clientas_volver"),
+            max_descuento=MAX_DESCUENTO, errores=errores or {}, whatsapp_en=en, volver=url_for("clientas_volver"),
         )
 
     @app.get("/clientas/volver")
@@ -1635,26 +1628,6 @@ def crear_app(
             de_siempre = mensaje == MENSAJE_VOLVER != cfg.mensaje_volver
             flash(f"Listo: se guardó. El descuento es {descuento}."
                   + (" El mensaje volvió a ser el de siempre." if de_siempre else ""), "exito")
-        return redirect(url_for("clientas_volver"))
-
-    @app.post("/clientas/volver/buscar")
-    def buscar_visitas():  # noqa: ANN202
-        """Lo de antes de que el sistema anotara los turnos: el último turno de cada una, leído del Calendar."""
-        meses = request.form.get("meses", type=int)
-        if meses not in MESES_A_BUSCAR:
-            abort(400)
-        try:
-            cliente = cliente_google()
-            if cliente is None:
-                raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
-            with _Google("no se pudieron leer los turnos"):
-                r = buscar_visitas_en_calendar(repositorio(), cliente, config_vigente(), ahora=ahora(), meses=meses)
-        except NoSePuedeAgendar as exc:
-            flash(str(exc), "error")
-            return redirect(url_for("clientas_volver", _anchor="buscar-visitas"))
-        flash(f"Listo: se leyeron {_cuantas(r.turnos_leidos, 'turno', 'turnos')} del Calendar desde el "
-              f"{_dia_en_texto(r.desde, ahora().date())} y se anotó el último de "
-              f"{_cuantas(r.clientas, 'clienta', 'clientas')} de la lista.", "exito")
         return redirect(url_for("clientas_volver"))
 
     # ================================================================ Nosotras (RF7)
