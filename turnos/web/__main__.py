@@ -105,7 +105,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if ya_esta_abierto(args.puerto):
         print(
-            f"ERROR: ya hay un sistema abierto en http://127.0.0.1:{args.puerto} (seguramente el programa Turnos, o "
+            f"ERROR: ya hay un sistema abierto en http://127.0.0.1:{args.puerto} (seguramente el programa Anotada, o "
             "en otra ventana de PowerShell). Usá ese, o cerralo antes de abrir otro: Ctrl+C en su ventana, o "
             "py -m turnos.escritorio apagar si es el programa.",
             file=sys.stderr,

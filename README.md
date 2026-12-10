@@ -157,6 +157,8 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - Pruebas: 6 nuevas (759 en total).
   - [x] **Clientas sin apellido** (10/12/2026): el apellido es opcional en Clientas (Nueva y Editar), en «+ Nueva clienta» de la Agenda, en Verificación → Agregar clienta y al importar del Calendar; en las pantallas dice «Apellido (opcional)». En el Calendar va solo el nombre («Mica - Lara») y la sincronización la reconoce igual. Al importar, las que vienen solo con el nombre quedan tildadas, salvo que puedan ser otra que tiene apellido («Pau» y «Pau Ríos», de la lista o de otra fila).
     - Pruebas: 4 nuevas (763 en total).
+  - [x] **Anotada en la barra de tareas** (10/12/2026): el ícono anclado y la ventana abierta eran dos botones en la barra de tareas, porque la ventana es del navegador. Ahora los accesos directos se llaman **Anotada** (`instalar` saca los «Turnos» de antes, así al prender la PC no se abre dos veces) y tienen el mismo AppUserModelID (`Anotada.Turnos`) que el programa le pone a la ventana apenas aparece (`SHGetPropertyStoreForWindow`), con el comando, el ícono y el nombre para anclarla desde ahí. Si Windows no deja, la ventana se abre igual, aparte.
+    - Pruebas: 2 nuevas (765 en total).
   - [x] **Horarios más claros** (06/12/2026): en Avanzados, los feriados y los bloqueos de unas horas son **un solo formulario**, «Días y horas sin trabajar»: ¿Quién no está? → ¿Cuánto tiempo? (Todo el día / Unas horas) → ¿Cuándo? → motivo, con una lista única ordenada por fecha y un cuadro **«Va a quedar así»** (la frase y el título que queda en el Calendar). En Empleadas → Cambiar horario, la pregunta es **¿Para cuándo?** (Unos días / Desde una fecha) y **¿Qué pasa?** (No trabaja / **No está unas horas** / Trabaja en otro horario); «No está unas horas» crea el bloqueo con horario también para las que se marquen en «Lo mismo para». El **Horario del local** pasó de tabla a una tarjeta por día (Abre, Último turno, Cierra, en ese orden) con un botón para copiar el lunes a martes–viernes.
   - [x] **Bloqueos de unas horas y WhatsApp Web directo** (06/12/2026):
     - En Nosotras → Avanzados, **Bloqueos de unas horas**: quién no está (una empleada o todo el local), el día y de qué hora a qué hora, con motivo opcional. En el Calendar queda «NO DISPONIBLE - Médico - Juli» (con su color) o «CERRADO - Reunión» con ese horario, sin notificaciones; la sincronización lo reconoce, saca los `LIBRE` de ese rato y manda a Verificación los turnos que queden debajo (no se borran). La lista muestra los que vienen, con **Quitar** (si ya empezó no se borra, RNF9), y cada cambio llega por mail como los demás de Avanzados. Los días enteros siguen en «Feriados y días sin trabajar». También se pueden cargar en el Calendar a mano o desde Verificación (Es un bloqueo).
@@ -232,7 +234,7 @@ pytest -v
 
 ## Abrirlo como un programa (Windows)
 
-Para que el sistema funcione como un programa: con un ícono **Turnos**, en su propia ventana a pantalla completa (sin pestañas ni barra de direcciones) y que se abra solo al prender la PC (RNF4).
+Para que el sistema funcione como un programa: con un ícono **Anotada**, en su propia ventana a pantalla completa (sin pestañas ni barra de direcciones) y que se abra solo al prender la PC (RNF4).
 
 **Una sola vez**, en la carpeta del sistema (donde está `config.json`):
 
@@ -240,7 +242,9 @@ Para que el sistema funcione como un programa: con un ícono **Turnos**, en su p
 py -m turnos.escritorio instalar
 ```
 
-Crea el ícono **Turnos** (la florcita) en el Escritorio, en el menú Inicio y en el Inicio de Windows, así se abre solo al iniciar sesión. Con `--sin-inicio` no se abre solo (solo Escritorio y menú Inicio). Si se mueve la carpeta del sistema o se cambia de Python, hay que volver a correrlo.
+Crea el ícono **Anotada** (la florcita) en el Escritorio, en el menú Inicio y en el Inicio de Windows, así se abre solo al iniciar sesión. Con `--sin-inicio` no se abre solo (solo Escritorio y menú Inicio). Si se mueve la carpeta del sistema o se cambia de Python, hay que volver a correrlo. Si estaba instalado con el nombre de antes (**Turnos**), saca esos íconos.
+
+**En la barra de tareas:** en Inicio, buscar «Anotada», clic derecho → **Anclar a la barra de tareas**. La ventana abierta va en el mismo botón que el ícono anclado (si se ancla desde la ventana, también abre el programa). Si quedó anclado el ícono viejo **Turnos**, hay que desanclarlo: no se junta con la ventana.
 
 **Al tocar el ícono:**
 - Si el sistema no estaba andando, lo arranca escondido (sin la ventana negra) y abre la ventana. Lo que antes salía en la ventana negra queda en `datos/servidor.log`; si no arranca, un cartel muestra el error.
@@ -438,7 +442,7 @@ Para pasar del modo de prueba a usar el sistema en el local, sin riesgo para el 
 5. En Clientas → **Importar del Calendar** (con la lista de contactos del celular del local, si se consigue) y, si se quiere, **Crear la hoja**.
 6. Dejarlo como programa: `py -m turnos.escritorio instalar` (ver [Abrirlo como un programa](#abrirlo-como-un-programa-windows)), así se abre solo al prender la PC.
 
-**Paso 1 · Dejarlo andando unos días** (con el ícono Turnos o `py -m turnos.web`, en solo lectura). El sistema lee el Calendar y anota, pero no escribe nada. La pantalla cuenta los días («día 3»), muestra la última pasada y cuántos pendientes hay en Verificación. Mientras tanto se revisa que lo que ve coincida con lo que hay.
+**Paso 1 · Dejarlo andando unos días** (con el ícono Anotada o `py -m turnos.web`, en solo lectura). El sistema lee el Calendar y anota, pero no escribe nada. La pantalla cuenta los días («día 3»), muestra la última pasada y cuántos pendientes hay en Verificación. Mientras tanto se revisa que lo que ve coincida con lo que hay.
 
 **Paso 2 · Fijar la fecha de implementación.** Elegir desde qué día (hoy hasta dentro de 30 días) y confirmar. El sistema frena la sincronización un momento y: (a) guarda una **copia de la base** en `datos/copias/turnos-AAAAMMDD-HHMMSS.db`, (b) **reinicia lo que anotó mirando** (turnos, `LIBRE`, bloqueos, pendientes de Verificación y recordatorios marcados; las clientas, las empleadas y la hoja se quedan) y (c) guarda la fecha en `config.json`. Después la sincronización lee el Calendar de nuevo. Solo en modo solo lectura.
 

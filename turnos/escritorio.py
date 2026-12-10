@@ -1,15 +1,15 @@
 """El sistema de turnos como un programa de Windows (RNF4: arranca solo al prender la PC).
 
     py -m turnos.escritorio              abre el sistema en su propia ventana
-    py -m turnos.escritorio instalar     accesos directos «Turnos»: Escritorio, menú Inicio y al prender la PC
+    py -m turnos.escritorio instalar     accesos directos «Anotada»: Escritorio, menú Inicio y al prender la PC
     py -m turnos.escritorio desinstalar  saca los accesos directos
     py -m turnos.escritorio apagar       cierra el sistema (espera a que la sincronización termine su pasada)
 
 Al abrir: si el sistema no estaba andando, lo arranca escondido (sin la ventana negra) y espera a que responda;
 si estaba andando con otro código (después de actualizar), lo reinicia solo. Después abre la ventana con Chrome o
 Edge en modo aplicación, sin pestañas ni barra de direcciones, y la pone a pantalla completa (maximizada), con el
-ícono y al prender la PC. Cerrar la ventana no lo apaga: sigue sincronizando con el Calendar, y el ícono vuelve a
-mostrar la ventana al instante.
+ícono y al prender la PC. En la barra de tareas va en el mismo botón que el ícono anclado. Cerrar la ventana no
+lo apaga: sigue sincronizando con el Calendar, y el ícono vuelve a mostrar la ventana al instante.
 
 Solo usa la biblioteca estándar de Python: los accesos directos se crean con PowerShell, que viene con Windows.
 """
@@ -37,7 +37,8 @@ from pathlib import Path
 CODIGO = Path(__file__).resolve().parent  # turnos/
 CARPETA = CODIGO.parent  # la del proyecto: config.json, credenciales/ y datos/
 PUERTO = 5000
-NOMBRE_ACCESO = "Turnos"
+NOMBRE_ACCESO = "Anotada"
+NOMBRES_VIEJOS = ("Turnos",)  # como se llamaban antes: «instalar» los saca (si no, se abriría dos veces al prender)
 ICONO = CODIGO / "web" / "static" / "icono.ico"
 
 ARCHIVO_SERVIDOR = "servidor.json"  # en datos/: lo deja el sistema al arrancar (token para apagarlo y versión)
@@ -287,25 +288,155 @@ def maximizar_ventana(id_ventana: int) -> None:
     user32.ShowWindow(id_ventana, _MAXIMIZADA)
 
 
+# ==================================================================== un solo botón en la barra de tareas (Windows)
+# Windows junta en un botón las ventanas y los íconos anclados que tienen el mismo «AppUserModelID». La ventana es
+# del navegador (tiene el suyo), así que el programa le pone el del sistema, el mismo de los accesos directos.
+APP_ID = "Anotada.Turnos"
+_FMTID_APPUSERMODEL = "9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"  # las propiedades System.AppUserModel.*
+_PID_ID, _PID_RELANZAR, _PID_ICONO, _PID_NOMBRE = 5, 2, 3, 4  # ID, RelaunchCommand, ...IconResource, ...DisplayName
+_IID_IPROPERTYSTORE = "886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"
+_IID_IPERSISTFILE = "0000010B-0000-0000-C000-000000000046"
+_CLSID_SHELLLINK = "00021401-0000-0000-C000-000000000046"
+
+
+def comando_para_relanzar(programa: str | None = None) -> str:
+    """Lo que abre el ícono si se ancla desde la ventana: el programa, como los accesos directos. Va con la ruta
+    de este archivo porque ahí no se puede elegir la carpeta de trabajo (que ``-m turnos.escritorio`` necesita)."""
+    return subprocess.list2cmdline([programa or programa_python(), str(CODIGO / "escritorio.py")])
+
+
+def _tipos_com():  # noqa: ANN202
+    """GUID, PROPERTYKEY y PROPVARIANT (este, solo para un texto) con la forma que tienen en Windows. Los tamaños
+    no dependen de la compu, así se pueden probar en cualquiera."""
+    import ctypes
+    import uuid
+    from types import SimpleNamespace
+
+    class GUID(ctypes.Structure):
+        _fields_ = [("Data1", ctypes.c_uint32), ("Data2", ctypes.c_uint16), ("Data3", ctypes.c_uint16),
+                    ("Data4", ctypes.c_ubyte * 8)]
+
+    def guid(texto: str) -> GUID:
+        u = uuid.UUID(texto)
+        return GUID(u.fields[0], u.fields[1], u.fields[2], (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+
+    class PROPERTYKEY(ctypes.Structure):
+        _fields_ = [("fmtid", GUID), ("pid", ctypes.c_uint32)]
+
+    class PROPVARIANT(ctypes.Structure):
+        _fields_ = [("vt", ctypes.c_uint16), ("reservado1", ctypes.c_uint16), ("reservado2", ctypes.c_uint16),
+                    ("reservado3", ctypes.c_uint16), ("texto", ctypes.c_wchar_p), ("relleno", ctypes.c_void_p)]
+
+    return SimpleNamespace(GUID=GUID, guid=guid, PROPERTYKEY=PROPERTYKEY, PROPVARIANT=PROPVARIANT)
+
+
+def _com():  # noqa: ANN202
+    """Lo justo de COM, con ctypes, para escribir propiedades «AppUserModel». Solo en Windows."""
+    import ctypes
+    from ctypes import wintypes
+    from types import SimpleNamespace
+
+    t = _tipos_com()
+    GUID, guid, PROPERTYKEY, PROPVARIANT = t.GUID, t.guid, t.PROPERTYKEY, t.PROPVARIANT  # noqa: N806
+
+    def metodo(objeto, indice: int, *argumentos, resultado=ctypes.HRESULT):  # noqa: ANN001, ANN202
+        """El método número ``indice`` de la tabla de una interfaz COM (un error de Windows sale como OSError)."""
+        tabla = ctypes.cast(objeto, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        return ctypes.WINFUNCTYPE(resultado, ctypes.c_void_p, *argumentos)(tabla[indice])
+
+    def soltar(objeto) -> None:  # noqa: ANN001
+        if objeto:
+            metodo(objeto, 2, resultado=ctypes.c_ulong)(objeto)  # IUnknown::Release
+
+    def poner_textos(almacen, textos: Mapping[int, str]) -> None:  # noqa: ANN001
+        """IPropertyStore::SetValue y Commit, como hace Chrome con sus ventanas."""
+        poner = metodo(almacen, 6, ctypes.POINTER(PROPERTYKEY), ctypes.POINTER(PROPVARIANT))
+        guardar = metodo(almacen, 7)
+        for pid, texto in textos.items():
+            clave = PROPERTYKEY(guid(_FMTID_APPUSERMODEL), pid)
+            valor = PROPVARIANT(vt=31, texto=texto)  # VT_LPWSTR
+            poner(almacen, ctypes.byref(clave), ctypes.byref(valor))
+            guardar(almacen)
+
+    ole32 = ctypes.OleDLL("ole32")
+    ole32.CoInitialize.argtypes = [ctypes.c_void_p]
+    try:
+        ole32.CoInitialize(None)
+    except OSError:  # ya estaba iniciado de otra forma: sirve igual
+        pass
+    return SimpleNamespace(ctypes=ctypes, wintypes=wintypes, ole32=ole32, GUID=GUID, guid=guid, metodo=metodo,
+                           soltar=soltar, poner_textos=poner_textos)
+
+
+def agrupar_ventana(id_ventana: int) -> None:
+    """Le pone a la ventana el AppUserModelID del sistema: la barra de tareas la muestra en el botón del ícono
+    anclado, no en otro aparte. Y si se ancla desde la ventana, el ícono abre el programa (no el navegador solo)."""
+    com = _com()
+    ctypes = com.ctypes
+    shell32 = ctypes.OleDLL("shell32")
+    shell32.SHGetPropertyStoreForWindow.argtypes = [com.wintypes.HWND, ctypes.POINTER(com.GUID),
+                                                     ctypes.POINTER(ctypes.c_void_p)]
+    almacen = ctypes.c_void_p()
+    shell32.SHGetPropertyStoreForWindow(id_ventana, ctypes.byref(com.guid(_IID_IPROPERTYSTORE)), ctypes.byref(almacen))
+    try:
+        com.poner_textos(almacen, {_PID_ID: APP_ID, _PID_ICONO: f"{ICONO},0", _PID_RELANZAR: comando_para_relanzar(),
+                                   _PID_NOMBRE: NOMBRE_ACCESO})
+    finally:
+        com.soltar(almacen)
+
+
+def preparar_acceso(ruta: str) -> None:
+    """Le pone al acceso directo (.lnk) el AppUserModelID del sistema, el mismo que se le pone a la ventana: así,
+    anclado y abierto son un solo botón en la barra de tareas."""
+    com = _com()
+    ctypes, wintypes = com.ctypes, com.wintypes
+    com.ole32.CoCreateInstance.argtypes = [ctypes.POINTER(com.GUID), ctypes.c_void_p, wintypes.DWORD,
+                                           ctypes.POINTER(com.GUID), ctypes.POINTER(ctypes.c_void_p)]
+    archivo, almacen = ctypes.c_void_p(), ctypes.c_void_p()
+    com.ole32.CoCreateInstance(ctypes.byref(com.guid(_CLSID_SHELLLINK)), None, 1,  # CLSCTX_INPROC_SERVER
+                               ctypes.byref(com.guid(_IID_IPERSISTFILE)), ctypes.byref(archivo))
+    try:
+        com.metodo(archivo, 5, ctypes.c_wchar_p, wintypes.DWORD)(archivo, ruta, 2)  # Load, STGM_READWRITE
+        com.metodo(archivo, 0, ctypes.POINTER(com.GUID), ctypes.POINTER(ctypes.c_void_p))(  # QueryInterface
+            archivo, ctypes.byref(com.guid(_IID_IPROPERTYSTORE)), ctypes.byref(almacen))
+        com.poner_textos(almacen, {_PID_ID: APP_ID})
+        com.metodo(archivo, 6, ctypes.c_wchar_p, wintypes.BOOL)(archivo, None, True)  # Save en el mismo archivo
+    finally:
+        com.soltar(almacen)
+        com.soltar(archivo)
+
+
 @dataclass(frozen=True)
 class Pantalla:
-    """Las ventanas de Windows: cuáles hay y cómo maximizar una (en las pruebas se cambia por una falsa)."""
+    """Las ventanas de Windows: cuáles hay, cómo maximizar una y cómo juntarla con el ícono anclado (en las
+    pruebas se cambia por una falsa)."""
 
     ventanas: Callable[[], list[Ventana]] = ventanas_del_navegador
     maximizar: Callable[[int], None] = maximizar_ventana
+    agrupar: Callable[[int], None] = agrupar_ventana
 
 
-def a_pantalla_completa(pantalla: Pantalla, antes: set[int], *, espera: float = ESPERA_VENTANA,
-                        dormir: Callable[[float], None] = time.sleep,
-                        reloj: Callable[[], float] = time.monotonic) -> bool:
+def _contar(texto: str) -> None:
+    if sys.stderr is not None:  # con pythonw (el ícono) no hay consola
+        print(texto, file=sys.stderr)
+
+
+def acomodar_ventana(pantalla: Pantalla, antes: set[int], *, espera: float = ESPERA_VENTANA,
+                     dormir: Callable[[float], None] = time.sleep,
+                     reloj: Callable[[], float] = time.monotonic) -> bool:
     """Espera a que aparezca la ventana nueva del sistema (una que no estaba en ``antes`` y que ya cargó, con
-    «Anotada» en el título) y la maximiza: el navegador la abre del tamaño que recuerda, que puede ser chica.
-    Las ventanas que ya estaban, del sistema o no, no se tocan. ``False`` si no apareció a tiempo."""
+    «Anotada» en el título), la junta con el ícono anclado de la barra de tareas y la maximiza: el navegador la
+    abre del tamaño que recuerda, que puede ser chica. Las ventanas que ya estaban, del sistema o no, no se
+    tocan. ``False`` si no apareció a tiempo."""
     limite = reloj() + espera
     while True:
         nuevas = [v for v in pantalla.ventanas() if v.id not in antes and TITULO_VENTANA in v.titulo]
         if nuevas:
             for ventana in nuevas:
+                try:
+                    pantalla.agrupar(ventana.id)
+                except Exception as exc:  # queda en otro botón de la barra de tareas, pero se usa igual
+                    _contar(f"No se pudo juntar la ventana con el ícono de la barra de tareas: {exc}")
                 if not ventana.maximizada:
                     pantalla.maximizar(ventana.id)
             return True
@@ -314,14 +445,9 @@ def a_pantalla_completa(pantalla: Pantalla, antes: set[int], *, espera: float = 
         dormir(CADA)
 
 
-def _contar(texto: str) -> None:
-    if sys.stderr is not None:  # con pythonw (el ícono) no hay consola
-        print(texto, file=sys.stderr)
-
-
 def abrir_ventana(url: str, *, navegador: Path | None = None, lanzar: Callable[..., object] = subprocess.Popen,
                   web: Callable[[str], object] = webbrowser.open, pantalla: Pantalla | None = None) -> None:
-    """Abre la ventana del sistema y, en Windows, la pone a pantalla completa."""
+    """Abre la ventana del sistema y, en Windows, la pone a pantalla completa en el botón del ícono anclado."""
     if navegador is None and os.name == "nt":
         navegador = buscar_navegador()
     if navegador is None:
@@ -341,7 +467,7 @@ def abrir_ventana(url: str, *, navegador: Path | None = None, lanzar: Callable[.
     if pantalla is None or antes is None:
         return
     try:
-        if not a_pantalla_completa(pantalla, antes):
+        if not acomodar_ventana(pantalla, antes):
             _contar("No apareció la ventana del sistema para ponerla a pantalla completa.")
     except Exception as exc:  # que no se pueda agrandar no impide usar el sistema
         _contar(f"No se pudo poner la ventana a pantalla completa: {exc}")
@@ -354,7 +480,7 @@ def mostrar_aviso(texto: str) -> None:
     if os.name == "nt":
         import ctypes
 
-        ctypes.windll.user32.MessageBoxW(None, texto, "Turnos", 0x10 | 0x40000)  # ícono de error, adelante
+        ctypes.windll.user32.MessageBoxW(None, texto, NOMBRE_ACCESO, 0x10 | 0x40000)  # ícono de error, adelante
 
 
 # ==================================================================== candado
@@ -422,7 +548,7 @@ def abrir(carpeta: Path = CARPETA, puerto: int = PUERTO, h: Herramientas | None 
         if estado == {}:
             h.avisar(f"Hay otro programa usando el puerto {puerto}, o un sistema de turnos abierto desde la consola "
                      "(la ventana negra) con una versión anterior.\n\nCerralo (en la ventana negra, Ctrl+C) y volvé "
-                     "a tocar el ícono Turnos.")
+                     f"a tocar el ícono {NOMBRE_ACCESO}.")
             return 1
         if estado and estado.get("version") != h.huella():
             # Quedó andando con el código de antes (se actualizó): se cierra y se abre con el nuevo.
@@ -470,6 +596,16 @@ def apagar(carpeta: Path = CARPETA, puerto: int = PUERTO, h: Herramientas | None
 _SCRIPT_INSTALAR = r"""
 $ErrorActionPreference = 'Stop'
 $shell = New-Object -ComObject WScript.Shell
+foreach ($lugar in $env:TURNOS_TODOS.Split(',')) {
+  foreach ($viejo in "$env:TURNOS_VIEJOS".Split(',')) {
+    if (-not $viejo) { continue }
+    $ruta = Join-Path ([Environment]::GetFolderPath($lugar)) ($viejo + '.lnk')
+    if (Test-Path -LiteralPath $ruta) {
+      Remove-Item -LiteralPath $ruta
+      Write-Output ('-' + $lugar + '|' + [uri]::EscapeDataString($ruta))
+    }
+  }
+}
 foreach ($lugar in $env:TURNOS_LUGARES.Split(',')) {
   $ruta = Join-Path ([Environment]::GetFolderPath($lugar)) ($env:TURNOS_NOMBRE + '.lnk')
   $acceso = $shell.CreateShortcut($ruta)
@@ -477,7 +613,7 @@ foreach ($lugar in $env:TURNOS_LUGARES.Split(',')) {
   $acceso.Arguments = $env:TURNOS_ARGUMENTOS
   $acceso.WorkingDirectory = $env:TURNOS_CARPETA
   $acceso.IconLocation = $env:TURNOS_ICONO + ',0'
-  $acceso.Description = 'Sistema de turnos'
+  $acceso.Description = 'Anotada: turnos y recordatorios'
   $acceso.Save()
   Write-Output ($lugar + '|' + [uri]::EscapeDataString($ruta))
 }
@@ -486,10 +622,12 @@ foreach ($lugar in $env:TURNOS_LUGARES.Split(',')) {
 _SCRIPT_DESINSTALAR = r"""
 $ErrorActionPreference = 'Stop'
 foreach ($lugar in $env:TURNOS_LUGARES.Split(',')) {
-  $ruta = Join-Path ([Environment]::GetFolderPath($lugar)) ($env:TURNOS_NOMBRE + '.lnk')
-  if (Test-Path -LiteralPath $ruta) {
-    Remove-Item -LiteralPath $ruta
-    Write-Output ($lugar + '|' + [uri]::EscapeDataString($ruta))
+  foreach ($nombre in $env:TURNOS_NOMBRES.Split(',')) {
+    $ruta = Join-Path ([Environment]::GetFolderPath($lugar)) ($nombre + '.lnk')
+    if (Test-Path -LiteralPath $ruta) {
+      Remove-Item -LiteralPath $ruta
+      Write-Output ($lugar + '|' + [uri]::EscapeDataString($ruta))
+    }
   }
 }
 """
@@ -517,21 +655,43 @@ def _powershell(script: str, variables: Mapping[str, str],
     return hechos
 
 
+@dataclass
+class Instalacion:
+    creados: list[tuple[str, str]]  # (lugar, ruta) de cada acceso directo «Anotada»
+    sacados: list[tuple[str, str]]  # los de antes («Turnos»)
+    sin_preparar: list[tuple[str, str]]  # (ruta, motivo): sin el AppUserModelID, anclado y abierto van separados
+
+
 def instalar(carpeta: Path = CARPETA, *, inicio: bool = True, programa: str | None = None,
-             correr: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> list[tuple[str, str]]:
-    """Accesos directos «Turnos» con el ícono de la florcita: en el Escritorio, en el menú Inicio y (si
-    ``inicio``) en la carpeta de Inicio de Windows, para que se abra solo al prender la PC."""
+             correr: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+             preparar: Callable[[str], None] | None = None) -> Instalacion:
+    """Accesos directos «Anotada» con el ícono de la florcita: en el Escritorio, en el menú Inicio y (si
+    ``inicio``) en la carpeta de Inicio de Windows, para que se abra solo al prender la PC. Saca los de antes
+    («Turnos») y a cada uno le pone el AppUserModelID de la ventana (``preparar``; en Windows, de verdad)."""
     lugares = [lugar for lugar in LUGARES if inicio or lugar != "Startup"]
-    return _powershell(_SCRIPT_INSTALAR, {
-        "TURNOS_LUGARES": ",".join(lugares), "TURNOS_NOMBRE": NOMBRE_ACCESO,
+    tocados = _powershell(_SCRIPT_INSTALAR, {
+        "TURNOS_LUGARES": ",".join(lugares), "TURNOS_TODOS": ",".join(LUGARES), "TURNOS_NOMBRE": NOMBRE_ACCESO,
+        "TURNOS_VIEJOS": ",".join(NOMBRES_VIEJOS),
         "TURNOS_PROGRAMA": programa or programa_python(), "TURNOS_ARGUMENTOS": "-m turnos.escritorio",
         "TURNOS_CARPETA": str(carpeta), "TURNOS_ICONO": str(carpeta / ICONO.relative_to(CARPETA)),
     }, correr)
+    hecho = Instalacion(creados=[(lugar, ruta) for lugar, ruta in tocados if not lugar.startswith("-")],
+                        sacados=[(lugar[1:], ruta) for lugar, ruta in tocados if lugar.startswith("-")],
+                        sin_preparar=[])
+    if preparar is None and os.name == "nt":
+        preparar = preparar_acceso
+    for _, ruta in hecho.creados if preparar is not None else ():
+        try:
+            preparar(ruta)
+        except Exception as exc:  # el acceso directo anda igual
+            hecho.sin_preparar.append((ruta, str(exc)))
+    return hecho
 
 
 def desinstalar(*, correr: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> list[tuple[str, str]]:
-    return _powershell(_SCRIPT_DESINSTALAR, {"TURNOS_LUGARES": ",".join(LUGARES), "TURNOS_NOMBRE": NOMBRE_ACCESO},
-                       correr)
+    """Saca los accesos directos, también los de antes («Turnos»)."""
+    return _powershell(_SCRIPT_DESINSTALAR, {"TURNOS_LUGARES": ",".join(LUGARES),
+                                             "TURNOS_NOMBRES": ",".join((NOMBRE_ACCESO, *NOMBRES_VIEJOS))}, correr)
 
 
 # ==================================================================== consola
@@ -557,12 +717,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     try:
         if args.accion == "instalar":
-            hechos = instalar(CARPETA, inicio=not args.sin_inicio)
+            hecho = instalar(CARPETA, inicio=not args.sin_inicio)
             print("Listo: el sistema de turnos quedó como un programa.")
-            for lugar, ruta in hechos:
+            for lugar, ruta in hecho.creados:
                 print(f"  · Ícono «{NOMBRE_ACCESO}» en {LUGARES.get(lugar, lugar)}: {ruta}")
+            for _, ruta in hecho.sacados:
+                print(f"  · Se sacó el ícono viejo: {ruta}")
+            for ruta, motivo in hecho.sin_preparar:
+                print(f"  ! {ruta}: anclado a la barra de tareas puede quedar aparte de la ventana ({motivo}).")
             print("Tocá el ícono para abrirlo." + ("" if args.sin_inicio else " Y desde ahora se abre solo al "
                                                     "prender la PC (al iniciar sesión en Windows)."))
+            print(f"Para tenerlo en la barra de tareas: en Inicio, buscá «{NOMBRE_ACCESO}», clic derecho → Anclar a "
+                  "la barra de tareas.")
+            if hecho.sacados:
+                print(f"Si tenías anclado el ícono viejo «{NOMBRES_VIEJOS[0]}», desanclalo (clic derecho → "
+                      "Desanclar de la barra de tareas).")
             print("Si movés la carpeta del sistema o cambiás de Python, volvé a correr este comando.")
         else:
             hechos = desinstalar()
