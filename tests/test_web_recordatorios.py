@@ -159,7 +159,7 @@ def test_muestra_mañana_un_mensaje_por_clienta_con_su_link_de_whatsapp(navegado
     assert f'href="whatsapp://send?phone={ana.telefono}&amp;text={quote(mensaje)}"' in fila
     assert 'target=' not in fila  # la app se abre sin dejar una pestaña vacía
     assert "Los botones abren la <b>app de WhatsApp</b>" in texto
-    assert "Así le llega a Bea" in texto  # el ejemplo es el de la primera de la lista
+    assert "Así le llega" not in texto  # el ejemplo del mensaje está en Avanzados: acá ocupaba mucho
     assert "<b class=\"cuantos\">0</b> de 2 enviados" in texto
 
 

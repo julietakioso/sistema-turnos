@@ -1423,7 +1423,6 @@ def crear_app(
             siguiente=(fecha + timedelta(days=1)).isoformat(), filas=filas, enviados=dia.enviados,
             sin_clienta=sin_clienta, proximo=proximo.isoformat() if proximo else None, cerrado=cerrado,
             proximo_texto=f"{DIAS_LARGOS[proximo.weekday()]} {proximo.day}/{proximo.month}" if proximo else None,
-            ejemplo=filas[0]["mensaje"] if filas else None,
             volver=url_for("recordatorios", fecha=fecha.isoformat()), whatsapp_en=whatsapp_en,
         )
 

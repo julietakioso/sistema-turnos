@@ -888,7 +888,7 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .tarjeta-dia #copiar-lunes { justify-self: start; }
 
 /* ---------------------------------------------------------------- Recordatorios: app de WhatsApp o WhatsApp Web */
-.como-abre-whatsapp { margin: -0.5rem 0 1.1rem; }
+.como-abre-whatsapp { margin: 0 0 1rem; }
 .como-abre-whatsapp p { margin: 0; font-size: 0.85rem; line-height: 1.5; color: var(--texto-suave); }
 .como-abre-whatsapp b { color: var(--texto); font-weight: 700; }
 .link-boton { font: inherit; font-weight: 700; color: var(--acento-oscuro); background: none; border: 0; padding: 12px 0; margin: -12px 0; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }

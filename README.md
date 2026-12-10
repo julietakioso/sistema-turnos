@@ -340,14 +340,14 @@ En modo solo lectura la agenda se puede ver, pero no agendar.
 Pestaña **Recordatorios**: los turnos de **mañana**, un renglón por clienta, para mandarle el recordatorio por WhatsApp. Con ◀ ▶ se ve otro día (desde hoy): por ejemplo, el sábado se pueden mandar los del lunes, o el lunes a la mañana los de ese día. Si un día no tiene turnos, lo dice (y si el local está cerrado) y ofrece el próximo que tenga.
 
 - **WhatsApp:** abre el chat de la clienta en la **app de WhatsApp** (la de la compu o la del celular) con el mensaje ya escrito (su nombre, el día y la hora de su primer turno). La primera vez el navegador pregunta si puede abrir WhatsApp: tildar «Permitir siempre» y aceptar. Se revisa, se toca enviar en WhatsApp y se vuelve a la lista: el renglón ya queda como **Enviado**, con la hora.
-- **Compu sin la app de WhatsApp:** debajo del ejemplo del mensaje, **¿Esta compu no tiene la app? Usar WhatsApp Web** hace que en esa compu los botones abran WhatsApp Web, en una pestaña aparte (siempre la misma; la primera vez pide escanear el código con el celular del local). Se guarda en el navegador, así que cada compu y el celular eligen lo suyo; **Usar la app de WhatsApp** lo vuelve atrás.
+- **Compu sin la app de WhatsApp:** arriba de la lista, **¿Esta compu no tiene la app? Usar WhatsApp Web** hace que en esa compu los botones abran WhatsApp Web, en una pestaña aparte (siempre la misma; la primera vez pide escanear el código con el celular del local). Se guarda en el navegador, así que cada compu y el celular eligen lo suyo; **Usar la app de WhatsApp** lo vuelve atrás.
 - **Ya se lo mandé:** para marcarlo sin abrir WhatsApp (por ejemplo, si se le avisó desde el celular). **Desmarcar** lo vuelve a pendiente; **Abrir de nuevo** abre el chat sin cambiar nada.
 - **Varios turnos el mismo día** (seguidos, en simultáneo o cargados aparte): un solo mensaje con la hora del primero.
 - **Si se reprograma** después de avisarle, o el turno pasa a otra clienta, vuelve a pendiente: «Se le avisó para las 15:00 y ahora es a las 17:30: mandale el horario nuevo». Otro turno más tarde ese mismo día no cambia el mensaje, así que sigue como enviado.
 - **Sin teléfono:** aparece igual, con «No tiene teléfono cargado» y **Cargarlo**, que abre su ficha y al guardar vuelve a la lista.
 - **Sin clienta:** los turnos que todavía no tienen una clienta vinculada (esperan en Verificación) aparecen abajo, con un link a la Agenda de ese día.
 - Los turnos cancelados (borrados en el Calendar o vueltos a `LIBRE`) no aparecen.
-- **El mensaje** se cambia en Nosotras → Avanzados → **Mensaje de los recordatorios**. Al principio es: «¡Hola, {nombre}! Te recordamos tu turno para {dia} a las {hora}. ¡Te esperamos!», donde `{dia}` es «mañana martes 8/12», «hoy» o «el lunes 14/12» según cuándo se manda.
+- **El mensaje** se cambia (y se ve cómo queda) en Nosotras → Avanzados → **Mensaje de los recordatorios**; en la lista no se muestra, para que no ocupe lugar. Al principio es: «¡Hola, {nombre}! Te recordamos tu turno para {dia} a las {hora}. ¡Te esperamos!», donde `{dia}` es «mañana martes 8/12», «hoy» o «el lunes 14/12» según cuándo se manda.
 
 ---
 

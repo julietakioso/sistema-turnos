@@ -21,11 +21,6 @@
   <div class="barra-progreso" aria-hidden="true"><span style="width: {{ (100 * enviados / total) | round(1) }}%"></span></div>
 </div>
 
-<figure class="ejemplo-mensaje">
-  <figcaption>Así le llega a {{ filas[0].nombre_corto }}{% if 'nosotras' in pestanas_activas %} · <a href="{{ url_for('nosotras_avanzados', _anchor='mensaje-recordatorio') }}">Cambiar el mensaje</a>{% endif %}</figcaption>
-  <p class="globo">{{ ejemplo }}</p>
-</figure>
-
 <form method="post" action="{{ url_for('elegir_whatsapp') }}" class="como-abre-whatsapp">
   <input type="hidden" name="csrf" value="{{ token_csrf }}">
   <input type="hidden" name="volver" value="{{ volver }}">
