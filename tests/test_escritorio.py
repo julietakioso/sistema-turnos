@@ -318,12 +318,12 @@ def _script(comando) -> str:
 def test_instalar_crea_los_accesos_directos(tmp_path) -> None:
     llamadas = []
     # PowerShell devuelve las rutas escapadas (así las tildes no dependen de la consola)
-    salida = ("Desktop|C%3A%5CUsers%5CNicol%C3%A1s%5CDesktop%5CTurnos.lnk\n"
-              "Programs|C%3A%5CUsers%5CNicol%C3%A1s%5CStart%20Menu%5CPrograms%5CTurnos.lnk\n"
-              "Startup|C%3A%5CUsers%5CNicol%C3%A1s%5CStart%20Menu%5CPrograms%5CStartup%5CTurnos.lnk\n")
+    salida = ("Desktop|C%3A%5CUsers%5CJulieta%5COneDrive%20-%20Est%C3%A9tica%5CEscritorio%5CTurnos.lnk\n"
+              "Programs|C%3A%5CUsers%5CJulieta%5CStart%20Menu%5CPrograms%5CTurnos.lnk\n"
+              "Startup|C%3A%5CUsers%5CJulieta%5CStart%20Menu%5CPrograms%5CStartup%5CTurnos.lnk\n")
     hechos = instalar(tmp_path, programa=r"C:\Python313\pythonw.exe", correr=_correr_falso(llamadas, salida=salida))
     assert [lugar for lugar, _ in hechos] == ["Desktop", "Programs", "Startup"]
-    assert hechos[0][1] == "C:\\Users\\Nicolás\\Desktop\\Turnos.lnk"
+    assert hechos[0][1] == "C:\\Users\\Julieta\\OneDrive - Estética\\Escritorio\\Turnos.lnk"
     assert hechos[2][1].endswith("Start Menu\\Programs\\Startup\\Turnos.lnk")
     [(comando, opciones)] = llamadas
     script = _script(comando)
