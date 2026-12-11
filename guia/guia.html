@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Guía rápida · AgenditaMia</title>
+<style>
+/* Nunito: la misma del sistema (variable, de 200 a 1000). Fredoka: solo para los títulos de la guía. Las dos, OFL. */
+@font-face { font-family: "Nunito"; src: url("../turnos/web/static/fuentes/nunito-latin.woff2") format("woff2"); font-weight: 200 1000; }
+@font-face { font-family: "Fredoka"; src: url("fuentes/fredoka-latin-600-normal.woff2") format("woff2"); font-weight: 600; }
+@font-face { font-family: "Fredoka"; src: url("fuentes/fredoka-latin-700-normal.woff2") format("woff2"); font-weight: 700; }
+@page { size: A4; margin: 10mm 11mm 13mm; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: "Nunito", sans-serif; font-size: 10pt; line-height: 1.38; color: #3E2433;
+       -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+b, strong { font-weight: 800; color: #2E1A26; }
+a { color: #B0356B; font-weight: 700; }
+p { margin: 0 0 4pt; }
+
+/* Portada */
+.hero { position: relative; background: #FFE4EE; border-radius: 20px; padding: 14pt 20pt 13pt; margin-bottom: 10pt; overflow: hidden; }
+.hero .chiquita { position: absolute; }
+.hero h1 { font-family: "Fredoka", sans-serif; font-weight: 700; font-size: 30pt; line-height: 1; color: #C13F77; margin: 0 0 4pt; }
+.hero .sub { font-family: "Fredoka", sans-serif; font-weight: 600; font-size: 13pt; color: #3E2433; margin: 0 0 6pt; }
+.hero .sub .marca { font-family: "Nunito", sans-serif; font-weight: 800; font-size: 15pt; color: #C13F77; letter-spacing: -0.01em; }
+.hero .intro { max-width: 125mm; margin: 0 0 7pt; }
+.hero .firma { display: inline-block; background: #FFFFFF; border-radius: 999px; padding: 2pt 10pt; font-size: 8.5pt; font-weight: 700; color: #9C2C5F; }
+.hero .grande { position: absolute; right: 18pt; top: 10pt; width: 92pt; height: 92pt; }
+
+/* Secciones */
+.sec { margin: 0 0 9pt; }
+h2 { font-family: "Fredoka", sans-serif; font-weight: 600; font-size: 13.5pt; color: #C13F77; margin: 0 0 4pt;
+     display: flex; align-items: center; gap: 7pt; break-after: avoid; break-inside: avoid; }
+h3 { font-family: "Fredoka", sans-serif; font-weight: 600; font-size: 10.5pt; color: #9C2C5F; margin: 6pt 0 2pt; break-after: avoid; }
+.ico { width: 20pt; height: 20pt; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.ico svg { width: 14pt; height: 14pt; }
+.rosa { background: #FFD6E7; } .lila { background: #EADFFF; } .menta { background: #D3F3E6; }
+.manteca { background: #FFF0BF; } .durazno { background: #FFE0D2; }
+
+/* Pasos numerados */
+ol.pasos { list-style: none; counter-reset: paso; margin: 0 0 5pt; padding: 0; }
+ol.pasos > li { counter-increment: paso; position: relative; padding-left: 19pt; margin: 0 0 2.5pt; break-inside: avoid; }
+ol.pasos > li::before { content: counter(paso); position: absolute; left: 0; top: 0.5pt; width: 14pt; height: 14pt; border-radius: 50%;
+     background: #C13F77; color: #FFFFFF; font-weight: 800; font-size: 8pt; line-height: 14pt; text-align: center; }
+
+/* Viñetas con florcita */
+ul.lista { list-style: none; margin: 0 0 5pt; padding: 0; }
+ul.lista > li { position: relative; padding-left: 14pt; margin: 0 0 2.5pt; break-inside: avoid; }
+ul.lista > li::before { content: ""; position: absolute; left: 1pt; top: 3.5pt; width: 8pt; height: 8pt;
+     background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Cg fill='%23F28DB6'%3E%3Cellipse cx='60' cy='31.5' rx='18.5' ry='25'/%3E%3Cellipse cx='60' cy='31.5' rx='18.5' ry='25' transform='rotate(72 60 60)'/%3E%3Cellipse cx='60' cy='31.5' rx='18.5' ry='25' transform='rotate(144 60 60)'/%3E%3Cellipse cx='60' cy='31.5' rx='18.5' ry='25' transform='rotate(216 60 60)'/%3E%3Cellipse cx='60' cy='31.5' rx='18.5' ry='25' transform='rotate(288 60 60)'/%3E%3C/g%3E%3Ccircle cx='60' cy='60' r='15.5' fill='%23C13F77'/%3E%3C/svg%3E") no-repeat center / contain; }
+ul.lista ul { list-style: none; margin: 2pt 0 0; padding: 0; }
+ul.lista ul li { position: relative; padding-left: 11pt; margin: 0 0 2pt; }
+ul.lista ul li::before { content: ""; position: absolute; left: 2pt; top: 5pt; width: 4.5pt; height: 4.5pt; border-radius: 50%; background: #C9A6FF; }
+
+/* Cajitas */
+.tip { background: #FFF4F7; border: 1.5px dashed #F2A7C6; border-radius: 12px; padding: 6pt 10pt; margin: 4pt 0 0; break-inside: avoid; }
+.tip .etiqueta { display: inline-block; background: #C13F77; color: #FFFFFF; font-weight: 800; font-size: 7.5pt; letter-spacing: 0.04em;
+     text-transform: uppercase; border-radius: 999px; padding: 1pt 7pt; margin-right: 5pt; }
+.caja { border-radius: 14px; padding: 7pt 10pt; break-inside: avoid; }
+.caja h3 { margin-top: 0; }
+.caja.rosa { background: #FFF0F6; } .caja.lila { background: #F6F1FF; } .caja.menta { background: #EEFBF5; }
+.caja.manteca { background: #FFF9E3; } .caja.durazno { background: #FFF3EC; }
+.dos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7pt; margin: 0 0 5pt; }
+
+/* Pestañas */
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6pt; margin: 4pt 0 6pt; break-inside: avoid; }
+.tile { border-radius: 12px; padding: 7pt 8pt; }
+.tile b { display: block; font-family: "Fredoka", sans-serif; font-weight: 600; font-size: 10.5pt; color: #9C2C5F; margin-bottom: 2pt; }
+.tile span { font-size: 9pt; line-height: 1.4; display: block; }
+
+.nota { color: #6E5263; }
+</style>
+</head>
+<body>
+<svg style="display:none" aria-hidden="true">
+  <symbol id="flor" viewBox="0 0 120 120"><g style="fill: var(--petalo, #F7B3CB)"><ellipse cx="60" cy="31.5" rx="18.5" ry="25"/><ellipse cx="60" cy="31.5" rx="18.5" ry="25" transform="rotate(72 60 60)"/><ellipse cx="60" cy="31.5" rx="18.5" ry="25" transform="rotate(144 60 60)"/><ellipse cx="60" cy="31.5" rx="18.5" ry="25" transform="rotate(216 60 60)"/><ellipse cx="60" cy="31.5" rx="18.5" ry="25" transform="rotate(288 60 60)"/></g><circle cx="60" cy="60" r="15.5" style="fill: var(--centro, #C13F77)"/></symbol>
+</svg>
+
+<header class="hero">
+  <svg class="grande" aria-hidden="true"><use href="#flor"/></svg>
+  <svg class="chiquita" style="right:128pt;top:70pt;width:22pt;height:22pt;--petalo:#FFFFFF;--centro:#F28DB6" aria-hidden="true"><use href="#flor"/></svg>
+  <svg class="chiquita" style="right:10pt;top:104pt;width:16pt;height:16pt;--petalo:#C9A6FF;--centro:#FFFFFF" aria-hidden="true"><use href="#flor"/></svg>
+  <h1>Guía rápida</h1>
+  <p class="sub"><span class="marca">AgenditaMia</span> · turnos y recordatorios para tu estética</p>
+  <p class="intro">Todo lo que hace falta para el día a día: abrirlo, agendar, mandar los recordatorios, pasar las clientas y cuidar la conexión con Google.</p>
+  <span class="firma">Julieta Martinez Kioso</span>
+</header>
+
+<section class="sec">
+  <h2><span class="ico rosa"><svg><use href="#flor"/></svg></span>Abrir el sistema</h2>
+  <p>El sistema se abre solo al prender la PC, en su propia ventana y a pantalla completa.</p>
+  <ol class="pasos">
+    <li>Si no se abrió, o cerraste la ventana, tocá el ícono <b>AgenditaMia</b> (la florcita) del Escritorio, del menú Inicio o de la barra de tareas.</li>
+    <li>Escribí la contraseña del local para entrar.</li>
+  </ol>
+  <div class="tip"><span class="etiqueta">Tip</span>Cerrar la ventana no apaga el sistema: sigue conectado con el Google Calendar del local. El ícono la vuelve a mostrar al instante. Para tenerlo en la barra de tareas: en Inicio, buscá «AgenditaMia» → clic derecho → <b>Anclar a la barra de tareas</b>.</div>
+</section>
+
+<section class="sec">
+  <h2><span class="ico lila"><svg style="--petalo:#C9A6FF;--centro:#7A55C7"><use href="#flor"/></svg></span>La pantalla</h2>
+  <p>Todo lo que se hace en el sistema aparece en el Google Calendar del local, y lo que se carga en el Calendar desde el celular aparece en el sistema.</p>
+  <div class="tiles">
+    <div class="tile caja rosa"><b>Agenda</b><span>Agendar, cambiar y cancelar turnos. Abajo a la derecha, el panel de Verificación.</span></div>
+    <div class="tile caja lila"><b>Recordatorios</b><span>Mandar por WhatsApp el recordatorio de los turnos de mañana.</span></div>
+    <div class="tile caja menta"><b>Clientas</b><span>La lista de clientas, cargar una nueva y pasar los contactos del Calendar.</span></div>
+    <div class="tile caja manteca"><b>Nosotras</b><span>Horarios de cada una, días y horas sin trabajar, horario del local y mensaje del recordatorio.</span></div>
+  </div>
+  <p>Arriba se ve cómo está la conexión con el Calendar: <b>Calendar al día</b>, con la hora de la última pasada, está bien. El botón <b>↻ Sincronizar</b> la hace en el momento, sin esperar.</p>
+</section>
+
+<section class="sec">
+  <h2><span class="ico menta"><svg style="--petalo:#8EDDC0;--centro:#2E8A63"><use href="#flor"/></svg></span>Agendar un turno</h2>
+  <p>En la pestaña <b>Agenda</b>, de arriba hacia abajo:</p>
+  <ol class="pasos">
+    <li><b>Fecha:</b> con ◀ ▶, o tocá la fecha para elegirla en el calendario.</li>
+    <li><b>Clienta:</b> escribí nombre, apellido o parte del teléfono y elegila. Si no está en la lista, el <b>+</b> de al lado la carga en el momento (alcanza con el nombre).</li>
+    <li><b>Empleada y duración:</b> al lado de cada una se ve su horario de ese día.</li>
+    <li><b>Horario:</b> elegí uno de los sugeridos, o <b>Otros horarios</b> para ver todos cada 15 minutos.</li>
+    <li>Tocá <b>Agendar</b>: el turno queda en el Calendar con el color de la empleada.</li>
+  </ol>
+  <ul class="lista">
+    <li><b>Dos juntos:</b> dos turnos seguidos de la misma clienta, cada uno con su empleada.</li>
+    <li><b>Sobreturno</b> o <b>Fuera de su horario:</b> se escribe la hora a mano. El sistema avisa y hay que tocar <b>Agendar igual</b>.</li>
+    <li>En el día, tocar un <b>LIBRE</b> completa arriba la empleada y el horario. Tocar un turno muestra <b>Editar</b> y <b>Cancelar turno</b>.</li>
+  </ul>
+  <div class="caja manteca">
+    <h3>Verificación</h3>
+    <p>Lo que el sistema no puede resolver solo queda en el panel de <b>Verificación</b>, con el motivo y las opciones para resolverlo. Por ejemplo, un turno cargado desde el celular con una clienta que no está en la lista: <b>Agregar clienta</b> o <b>Es otra clienta</b>. Conviene mirarlo todos los días.</p>
+    <p style="margin:0">Lo que ya empezó no se cambia ni se cancela desde el sistema.</p>
+  </div>
+</section>
+
+<section class="sec">
+  <h2><span class="ico rosa"><svg><use href="#flor"/></svg></span>Recordatorios por WhatsApp</h2>
+  <p>La pestaña <b>Recordatorios</b> muestra los turnos de mañana, una fila por clienta.</p>
+  <ol class="pasos">
+    <li>Tocá <b>WhatsApp</b> en su fila: se abre la app de WhatsApp con su chat y el mensaje ya escrito, con su nombre, el día y la hora.</li>
+    <li>Revisá el mensaje y envialo en WhatsApp.</li>
+    <li>Volvé al sistema: la fila ya queda como <b>Enviado</b>, con la hora.</li>
+  </ol>
+  <ul class="lista">
+    <li>La primera vez, el navegador pregunta si puede abrir WhatsApp: tildá que lo permita siempre y aceptá.</li>
+    <li><b>Ya se lo mandé</b> la marca sin abrir WhatsApp, por ejemplo si se le avisó desde el celular. <b>Desmarcar</b> la vuelve a pendiente.</li>
+    <li>Con ◀ ▶ se ven otros días: el sábado, los del lunes.</li>
+    <li>Si una clienta no tiene teléfono, aparece con <b>Cargarlo</b>.</li>
+    <li>En una compu sin la app de WhatsApp, tocá <b>Usar WhatsApp Web</b> arriba de la lista. Vale solo para esa compu.</li>
+  </ul>
+</section>
+
+<section class="sec">
+  <h2><span class="ico lila"><svg style="--petalo:#C9A6FF;--centro:#7A55C7"><use href="#flor"/></svg></span>Pasar los contactos al sistema</h2>
+  <p>Las clientas se pasan desde los turnos del Google Calendar, en <b>Clientas → Importar del Calendar</b>. Solo lee el Calendar: no cambia ni borra nada.</p>
+  <div class="dos">
+    <div class="caja lila">
+      <h3>Qué clientas toma</h3>
+      <ul class="lista">
+        <li>Las de los turnos <b>desde hace un mes</b> (se puede elegir hasta 6 meses) y, con la casilla tildada, las de los turnos <b>ya agendados</b> para adelante.</li>
+        <li>De cada turno toma el <b>nombre</b> (y el apellido, si lo tiene) del título y, si lo tiene, el <b>teléfono</b>. «Ana Ruiz manos» queda como Ana Ruiz.</li>
+        <li>Junta a la misma clienta aunque esté escrita con o sin mayúsculas o tildes.</li>
+        <li><b>No toma</b> los LIBRE, los bloqueos (NO DISPONIBLE, CERRADO, FERIADO), los eventos de todo el día ni las clientas que ya están en la lista. A las que están sin teléfono les propone el que encuentre.</li>
+        <li><b>La lista de contactos del celular no agrega clientas.</b> Solo completa el teléfono de las que aparecen en los turnos, con el contacto que se llama igual. Si se llama parecido («Ana Ruiz uñas»), lo usa pero avisa para revisar.</li>
+      </ul>
+    </div>
+    <div class="caja rosa">
+      <h3>Paso a paso</h3>
+      <ol class="pasos">
+        <li>Opcional: sacá la lista de contactos del celular (más abajo) y pasala a la PC.</li>
+        <li>En <b>Clientas</b>, tocá <b>Importar del Calendar</b>.</li>
+        <li>Elegí desde hace cuántos meses, dejá tildados los turnos ya agendados y, si la tenés, elegí la lista de contactos (.vcf o .csv).</li>
+        <li>Tocá <b>Buscar clientas</b>.</li>
+        <li>Revisá la lista: corregí nombre, apellido o teléfono y destildá lo que no es una clienta, como «tengo médico».</li>
+        <li>Tocá <b>Agregar las elegidas</b>.</li>
+      </ol>
+    </div>
+  </div>
+  <div class="caja manteca" style="margin-bottom:6pt">
+    <h3>Queda sin tildar, con un aviso, lo que hay que mirar antes de agregar</h3>
+    <ul class="lista" style="margin:0">
+      <li>Viene solo con el nombre y puede ser una clienta que ya tiene apellido («Pau» y «Pau Ríos»).</li>
+      <li>El teléfono no se puede leer, por ejemplo porque le falta la característica.</li>
+      <li>El teléfono ya es de otra clienta, o se repite en otra fila.</li>
+      <li>El nombre es casi igual al de otra clienta: puede ser la misma escrita distinto en el celular.</li>
+    </ul>
+  </div>
+  <p class="nota">Se puede repetir cuando haga falta: las que ya se agregaron no vuelven a aparecer. El archivo de contactos se lee en el momento y no se guarda.</p>
+  <h3>Sacar la lista de contactos del celular</h3>
+  <div class="dos">
+    <div class="caja menta"><b>Android (contactos de Google)</b><br>En la compu, entrá a <a href="https://contacts.google.com">Contactos de Google</a> con la cuenta del celular. Elegí todos los contactos y, en <b>Más acciones → Exportar</b>, elegí <b>CSV de Google</b> (<a href="https://support.google.com/contacts/answer/7199294?hl=es-419">ayuda de Google</a>).</div>
+    <div class="caja durazno"><b>iPhone</b><br>En la compu, entrá a <a href="https://www.icloud.com/contacts">icloud.com/contacts</a>, elegí <b>Seleccionar todos los contactos</b> y después <b>Exportar tarjeta vCard</b> (<a href="https://support.apple.com/es-lamr/guide/icloud/mmfba748b2/icloud">ayuda de Apple</a>).</div>
+  </div>
+  <p class="nota">Una planilla de Excel se guarda antes como CSV.</p>
+</section>
+
+<section class="sec">
+  <h2><span class="ico menta"><svg style="--petalo:#8EDDC0;--centro:#2E8A63"><use href="#flor"/></svg></span>Horarios y días sin trabajar</h2>
+  <p>Todo se carga en <b>Nosotras</b>. Cada cambio aparece en el Calendar, y los turnos que ya estaban nunca se borran: si quedan afuera, van a Verificación.</p>
+  <ul class="lista">
+    <li><b>Empleadas:</b> cada una con su color del Calendar y su horario de la semana. Para un cambio, tocá <b>Cambiar horario</b> en su tarjeta y elegí:
+      <ul>
+        <li><b>¿Para cuándo?</b> Unos días, o desde una fecha (por ejemplo, cuando empieza la facultad).</li>
+        <li><b>¿Qué pasa?</b> No trabaja, no está unas horas, o trabaja en otro horario.</li>
+        <li><b>Lo mismo para</b> copia el cambio a otras, por ejemplo si en Nochebuena cierran todas temprano.</li>
+      </ul>
+    </li>
+    <li><b>Avanzados → Días y horas sin trabajar:</b> feriados, vacaciones o un rato (médico, trámite), de una o de todo el local. Antes de agregarlo se ve cómo va a quedar.</li>
+    <li><b>Avanzados → Horario del local:</b> a qué hora abre, el último turno y a qué hora cierra cada día. Fuera de ese horario solo se agenda como sobreturno.</li>
+    <li><b>Avanzados → Mensaje de los recordatorios:</b> el texto que llega por WhatsApp. Las marcas {nombre}, {dia} y {hora} se agregan donde está el cursor: hacé clic en el texto antes de tocarlas. <b>Volver al mensaje de siempre</b> deja el original.</li>
+  </ul>
+  <p class="nota">Los cambios de Avanzados llegan por mail a la cuenta del local. <b>Pase al local</b> se usa solo al instalar el sistema.</p>
+</section>
+
+<section class="sec" style="break-inside: avoid">
+  <h2><span class="ico manteca"><svg style="--petalo:#FFD66B;--centro:#C9861A"><use href="#flor"/></svg></span>Cada 7 días: renovar la sesión de Google</h2>
+  <p>La conexión con Google dura 7 días. Solo hay que renovarla cuando aparece el aviso arriba de la pantalla, dos días antes de que venza.</p>
+  <ol class="pasos">
+    <li>Tocá el botón del aviso: <b>Renovar la sesión</b>, o <b>Iniciar sesión con Google</b> si la sesión ya se cortó o si Google pide permisos nuevos.</li>
+    <li>Se abre Google en otra pestaña: elegí la cuenta del local, la del Calendar.</li>
+    <li>Si Google avisa que no verificó la app, tocá <b>Avanzado</b> y después <b>Ir a… (no seguro)</b>. Es la app propia del sistema.</li>
+    <li><b>Tildá todos los permisos</b> y aceptá.</li>
+    <li>La pestaña dice «Listo, ya iniciaste sesión»: cerrala. En el sistema aparece «Listo: la sesión de Google quedó renovada».</li>
+  </ol>
+  <div class="tip"><span class="etiqueta">Ojo</span>Si pasan 10 minutos sin terminar, se corta: tocá el botón de nuevo. Mientras la sesión está vencida, el sistema no se conecta con el Calendar. Lo que se cargue desde el celular aparece apenas se renueva.</div>
+</section>
+
+<section class="sec" style="break-inside: avoid">
+  <h2><span class="ico durazno"><svg style="--petalo:#FFB59A;--centro:#D9603A"><use href="#flor"/></svg></span>Si algo no anda</h2>
+  <div class="dos" style="margin:0">
+    <div class="caja rosa"><b>La PC estuvo apagada o sin internet.</b> El Calendar sigue andando desde el celular. Al prender la PC o al volver internet, el sistema se pone al día solo. Mientras tanto, arriba dice «Sin conexión».</div>
+    <div class="caja lila"><b>Arriba dice «Falta iniciar sesión con Google».</b> Hay que renovar la sesión, como se explica arriba.</div>
+    <div class="caja menta"><b>Un turno no aparece o se ve raro.</b> Tocá <b>↻ Sincronizar</b> y mirá el panel de Verificación.</div>
+    <div class="caja manteca"><b>El ícono no abre el sistema.</b> Sale un cartel con el error. Sacale una captura y mandásela a Julieta Martinez Kioso, al 1156683415.</div>
+  </div>
+</section>
+</body>
+</html>
