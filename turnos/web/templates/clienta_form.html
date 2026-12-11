@@ -7,6 +7,7 @@
 {% if clienta %}
 <p class="turnos-clienta">{% if ultimo_turno %}Último turno: <b>{{ ultimo_turno }}</b>{% else %}Todavía no tiene turnos anotados{% endif %}
   · {% if proximo_turno %}Próximo: <b>{{ proximo_turno }}</b>{% else %}Sin turno agendado{% endif %}</p>
+{% if not proximo_turno %}<p class="dar-turno"><a class="boton chico" href="{{ url_for('agenda', clienta_id=clienta.id, clienta_nombre=clienta.nombre_completo) }}">Agendar turno</a></p>{% endif %}
 {% endif %}
 
 {% if errores %}<div class="mensaje error" role="alert">Revisá los datos marcados.</div>{% endif %}

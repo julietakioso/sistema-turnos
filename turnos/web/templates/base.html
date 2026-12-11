@@ -27,17 +27,6 @@
         {% endif %}
       {% endfor %}
     </nav>
-    {% if cumples_hoy %}
-    <a class="tortita" href="{{ url_for('cumples') }}" aria-label="{{ ('Hoy cumple ' ~ cumples_hoy[0].nombre) if cumples_hoy | length == 1 else ('Hoy cumplen ' ~ cumples_hoy | length ~ ' clientas') }}">
-      {% include "_tortita.html" %}
-      {% if cumples_hoy | rejectattr('saludada') | list %}<span class="punto-tortita" aria-hidden="true"></span>{% endif %}
-      <span class="globo-tortita" role="tooltip">
-        <b>{{ 'Hoy cumple' if cumples_hoy | length == 1 else 'Hoy cumplen' }}</b>
-        <span class="lista-tortita">{% for c in cumples_hoy %}<span>{{ c.nombre }}{% if c.edad %} ({{ c.edad }}){% endif %}{% if c.saludada %} <span class="saludada">✓ saludada</span>{% endif %}</span>{% endfor %}</span>
-        <span class="ir-tortita">Tocá para saludar{{ 'la' if cumples_hoy | length == 1 else 'las' }} ›</span>
-      </span>
-    </a>
-    {% endif %}
     {% if estado_sync %}
     <span class="estado-sync {{ estado_sync.clase }}" title="{{ estado_sync.detalle }}" role="status"><span class="punto-estado"></span>{{ estado_sync.texto }}</span>
     <form method="post" action="{{ url_for('sincronizar_ahora') }}" class="form-sincronizar" id="form-sincronizar">
@@ -52,6 +41,19 @@
     </form>
     {% endif %}
   </header>
+{% if cumples_hoy %}
+<div class="ancla-tortita">
+<a class="tortita" href="{{ url_for('cumples') }}" aria-label="{{ ('Hoy cumple ' ~ cumples_hoy[0].nombre) if cumples_hoy | length == 1 else ('Hoy cumplen ' ~ cumples_hoy | length ~ ' clientas') }}">
+  {% include "_tortita.html" %}
+  {% if cumples_hoy | rejectattr('saludada') | list %}<span class="punto-tortita" aria-hidden="true"></span>{% endif %}
+  <span class="globo-tortita" role="tooltip">
+    <b>{{ 'Hoy cumple' if cumples_hoy | length == 1 else 'Hoy cumplen' }}</b>
+    <span class="lista-tortita">{% for c in cumples_hoy %}<span>{{ c.nombre }}{% if c.edad %} ({{ c.edad }}){% endif %}{% if c.saludada %} <span class="saludada">✓ saludada</span>{% endif %}</span>{% endfor %}</span>
+    <span class="ir-tortita">Tocá para saludar{{ 'la' if cumples_hoy | length == 1 else 'las' }} ›</span>
+  </span>
+</a>
+</div>
+{% endif %}
 
   <main class="contenido{% block ancho %}{% endblock %}">
     {% if aviso_sesion %}

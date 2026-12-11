@@ -237,7 +237,9 @@ from turnos.volver import (
     leer_mensaje_volver,
     para_volver,
     pendientes,
+    proximos_turnos,
     turnos_de_la_clienta,
+    ultimos_turnos,
 )
 from turnos.volver import armar_mensaje as armar_mensaje_volver
 from turnos.volver import desmarcar as desmarcar_invitacion
@@ -722,6 +724,7 @@ def crear_app(
             "clientas.html",
             pestana_activa="clientas",
             clientas=listar_clientas(conexion(), busqueda),
+            turnos_de=turnos_para_la_lista(),
             busqueda=busqueda,
             resaltar=resaltar,
             recien=recien,
@@ -729,6 +732,22 @@ def crear_app(
             cumples=aviso_de_cumples(),
             **datos_de_la_hoja(),
         )
+
+    def turnos_para_la_lista() -> dict[int, dict[str, str | None]]:
+        """Por clienta, cuándo fue su último turno y cuándo es el próximo (para el panel que se abre al tocarla)."""
+        momento = ahora()
+        hoy = momento.date()
+        ultimos = ultimos_turnos(repositorio(), momento)
+        proximos = proximos_turnos(repositorio(), momento)
+        return {
+            clienta_id: {
+                "ultimo": _dia_en_texto(ultimos[clienta_id], hoy) if clienta_id in ultimos else None,
+                "proximo": (f"{_dia_en_texto(proximos[clienta_id].date(), hoy)} a las "
+                            f"{texto_hora(proximos[clienta_id].time())}") if clienta_id in proximos else None,
+                "dia_proximo": proximos[clienta_id].date().isoformat() if clienta_id in proximos else None,
+            }
+            for clienta_id in set(ultimos) | set(proximos)
+        }
 
     def aviso_de_cumples() -> dict[str, object]:
         """Para el aviso de Clientas: las de hoy o, si no hay, la próxima."""
