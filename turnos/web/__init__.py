@@ -2053,6 +2053,7 @@ def crear_app(
         momento = ahora()
         hoy = momento.date()
         repo = repositorio()
+        colores_disponibles(repo, leer_colores, momento)  # los colores de la agenda, al día
         r = res.armar_resumen(repo, cfg, p, momento)
         serie = res.tendencia(repo, cfg, p, momento)
         anterior, siguiente = p.anterior(), p.siguiente()
@@ -2069,6 +2070,7 @@ def crear_app(
         dias = [{"titulo": f"{res.DIAS_CORTOS[d.fecha.weekday()].capitalize()} {d.fecha.day}/{d.fecha.month}",
                  "turnos": d.turnos, "franjas": [{
                      "empleada": f.empleada, "texto": f"{res.hora(f.desde)} a {res.hora(f.hasta)}",
+                     "color": r.color(f.empleada),
                      "turnos": f.turnos, "izq": pos(f.desde), "ancho": max(pos(f.hasta) - pos(f.desde), 1.5)}
                      for f in d.franjas]} for d in r.dias]
         horas_escala = [{"hora": h, "izq": round(100 * (h - desde_h) / (hasta_h - desde_h), 2)}
@@ -2079,7 +2081,7 @@ def crear_app(
             anterior=anterior if anterior.hasta >= primer_dia_con_datos(cfg) else None,
             siguiente=siguiente if siguiente.desde <= hoy else None,
             hoy_periodo=res.periodo(p.tipo, hoy), maximo_empleada=maximo_empleada, maximo_serie=maximo_serie,
-            dias=dias, horas_escala=horas_escala, horas=res.horas,
+            dias=dias, horas_escala=horas_escala,
             destino=destino_del_resumen(cfg), por_mail=cfg.resumen_por_mail, opciones=opciones,
             mail_calendario=mail_del_calendario(cfg), fecha_cambio=min(p.hasta, hoy).isoformat(),
             errores_opciones=errores_opciones or {}, errores_clave=errores_clave or {},
@@ -2141,6 +2143,7 @@ def crear_app(
             return cerrado
         cfg, p, momento = config_actual(), periodo_pedido(), ahora()
         repo = repositorio()
+        colores_disponibles(repo, leer_colores, momento)
         pdf = armar_pdf(res.armar_resumen(repo, cfg, p, momento), res.tendencia(repo, cfg, p, momento))
         return send_file(io.BytesIO(pdf), mimetype="application/pdf", download_name=res.nombre_del_pdf(p),
                          as_attachment=False, max_age=0)
@@ -2151,6 +2154,7 @@ def crear_app(
             return cerrado
         cfg, p, momento = config_actual(), periodo_pedido(), ahora()
         repo = repositorio()
+        colores_disponibles(repo, leer_colores, momento)
         correo_id = res.encolar_resumen(repo, cfg, p, momento, reservado=RESERVA_CORREO, automatico=False)
         r = mandar_pendientes(repo, config_vigente(), fabrica_correo, momento, solo=[correo_id])
         volver = redirect(url_for("ver_resumen", ver=p.tipo, fecha=p.desde.isoformat()))

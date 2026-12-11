@@ -14,7 +14,7 @@ from turnos.clientas import guardar_clienta
 from turnos.config import cargar_config, guardar_config
 from turnos.modelos import Turno
 from turnos.repositorio import ORIGEN_CALENDAR, Repositorio
-from turnos.resumen import nombre_del_pdf, semana_de
+from turnos.resumen import MESES, mes_de, nombre_del_pdf, semana_de
 from turnos.web import crear_app
 
 TZ = ZoneInfo("America/Argentina/Buenos_Aires")
@@ -172,11 +172,19 @@ def test_muestra_la_semana_y_el_mes_y_se_navega(navegador, tmp_path, ruta_config
     inicio = datetime.combine(semana_de(hoy).desde, time(10), tzinfo=TZ)
     repo.insertar_turno(Turno(inicio=inicio, fin=inicio + timedelta(hours=1), empleada_id=1, clienta_id=ana.id),
                         "Turno", None, ORIGEN_CALENDAR)
+    mes_anterior = mes_de(semana_de(hoy).hasta).anterior()  # para el promedio semanal de Lara
+    for dia in range(1, 6):
+        inicio = datetime.combine(mes_anterior.desde + timedelta(days=dia), time(10), tzinfo=TZ)
+        repo.insertar_turno(Turno(inicio=inicio, fin=inicio + timedelta(hours=1), empleada_id=1), "Turno", None,
+                            ORIGEN_CALENDAR)
     repo.commit()
     repo.conexion.close()
     _abrir(navegador)
     texto = _texto(navegador.get("/nosotras/resumen"))
     assert semana_de(hoy).titulo in texto and "Ana Pérez" in texto and "Lara" in texto
+    assert f"vs. promedio semanal de {MESES[mes_anterior.desde.month - 1]}" in texto and "promedio " in texto
+    assert "background: #e67c73" in texto  # el color de agenda de Lara (el 4 de Google)
+    assert "Horas de turnos" not in texto and "Turnos cancelados" not in texto and "de lunes a sábado" in texto
     assert 'aria-label="Semana anterior"' in texto and 'aria-label="Semana siguiente"' not in texto  # no hay futuro
     pasada = _texto(navegador.get(f"/nosotras/resumen?ver=semana&fecha={hoy - timedelta(days=14)}"))
     assert 'aria-label="Semana siguiente"' in pasada and "Ir a esta semana" in pasada

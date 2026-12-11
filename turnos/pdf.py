@@ -117,7 +117,10 @@ def _rgb(color: Color) -> str:
 
 
 def hex_a_color(texto: str) -> Color:
+    """«#e67c73» o «#e7c» → (231, 124, 115)."""
     texto = texto.lstrip("#")
+    if len(texto) == 3:
+        texto = "".join(c * 2 for c in texto)
     return int(texto[0:2], 16), int(texto[2:4], 16), int(texto[4:6], 16)
 
 

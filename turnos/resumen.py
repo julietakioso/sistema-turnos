@@ -1,61 +1,67 @@
 """Resumen de la semana (Nosotras → Avanzados, con contraseña): cómo fue la semana o el mes, para comparar.
 
 Sale de lo que anota el sistema: los turnos, las clientas que se agregaron a la lista, los mensajes de Invitar a
-volver (y si después volvieron, con qué descuento) y los saludos de cumpleaños. La semana va de domingo a sábado:
-el sábado, 2 horas después de que empezó el último turno (sin turnos, a las 17), llega por mail con el PDF.
+volver (y si después volvieron, con qué descuento) y los saludos de cumpleaños. La semana va de lunes a sábado: el
+domingo no cuenta para nada (tampoco en el mes). El sábado, 2 horas después de que empezó el último turno (sin
+turnos, a las 17), llega por mail con el PDF.
 """
 
 from __future__ import annotations
 
 import calendar
 import json
+import re
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 
 from turnos.clientas import listar_clientas
-from turnos.cumples import saludos_entre
+from turnos.empleadas import HEX_CLASICOS, colores_guardados
 from turnos.modelos import Clienta, ConfigSistema, EstadoTurno
-from turnos.repositorio import Repositorio, a_texto
+from turnos.repositorio import Repositorio, a_texto, de_texto
 
 DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 DIAS_CORTOS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
          "noviembre", "diciembre")
-SABADO = 5
+SABADO, DOMINGO = 5, 6
 DESPUES_DEL_ULTIMO = timedelta(hours=2)  # el resumen sale 2 horas después de que empezó el último turno del sábado
 HORA_SIN_TURNOS = time(17)  # si el sábado no hubo turnos
 CLAVE_MANDADO = "resumen_mandado"  # en estado_sync: el último sábado que ya se mandó (o se dio por visto)
 SIN_EMPLEADA = "Sin empleada"
+COLOR_SIN_DATO = "#a38a97"  # el gris de la agenda para un color que no se conoce
+_HEX = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+
+
+def cuenta(dia: date) -> bool:
+    """El domingo no entra en el resumen."""
+    return dia.weekday() != DOMINGO
 
 
 # ---------------------------------------------------------------- períodos
 @dataclass(frozen=True)
 class Periodo:
-    tipo: str  # «semana» (de domingo a sábado) o «mes»
+    tipo: str  # «semana» (de lunes a sábado) o «mes»
     desde: date
     hasta: date  # incluido
 
     @property
-    def dias(self) -> list[date]:
-        return [self.desde + timedelta(days=i) for i in range((self.hasta - self.desde).days + 1)]
-
-    @property
     def titulo(self) -> str:
-        """«Semana del 30 de noviembre al 5 de diciembre» o «Diciembre de 2026»."""
+        """«Semana del 7 al 12 de diciembre» o «Diciembre de 2026»."""
         if self.tipo == "mes":
             return f"{MESES[self.desde.month - 1].capitalize()} de {self.desde.year}"
         return f"Semana del {_dia_mes(self.desde, self.hasta)} al {self.hasta.day} de {MESES[self.hasta.month - 1]}"
 
     @property
     def corto(self) -> str:
-        """Para el asunto del mail y el gráfico: «30/11 al 5/12» o «diciembre 2026»."""
+        """Para el asunto del mail: «7/12 al 12/12» o «diciembre 2026»."""
         if self.tipo == "mes":
             return f"{MESES[self.desde.month - 1]} {self.desde.year}"
         return f"{self.desde.day}/{self.desde.month} al {self.hasta.day}/{self.hasta.month}"
 
     @property
     def etiqueta(self) -> str:
-        """Debajo de cada barra del gráfico: «30/11» (el domingo) o «dic»."""
+        """Debajo de cada barra del gráfico: «7/12» (el lunes) o «dic»."""
         if self.tipo == "mes":
             return MESES[self.desde.month - 1][:3]
         return f"{self.desde.day}/{self.desde.month}"
@@ -69,14 +75,18 @@ class Periodo:
         return "la semana anterior" if self.tipo == "semana" else "el mes anterior"
 
     def anterior(self) -> Periodo:
-        return periodo(self.tipo, self.desde - timedelta(days=1))
+        if self.tipo == "mes":
+            return mes_de(self.desde - timedelta(days=1))
+        return semana_de(self.desde - timedelta(days=7))
 
     def siguiente(self) -> Periodo:
-        return periodo(self.tipo, self.hasta + timedelta(days=1))
+        if self.tipo == "mes":
+            return mes_de(self.hasta + timedelta(days=1))
+        return semana_de(self.desde + timedelta(days=7))
 
 
 def _dia_mes(fecha: date, otra: date) -> str:
-    """«30 de noviembre» si el otro día es de otro mes; si no, solo «1»."""
+    """«30 de noviembre» si el otro día es de otro mes; si no, solo «7»."""
     if (fecha.year, fecha.month) == (otra.year, otra.month):
         return str(fecha.day)
     anio = f" de {fecha.year}" if fecha.year != otra.year else ""
@@ -84,9 +94,9 @@ def _dia_mes(fecha: date, otra: date) -> str:
 
 
 def semana_de(fecha: date) -> Periodo:
-    """La semana (de domingo a sábado) que tiene ese día."""
-    sabado = fecha + timedelta(days=(SABADO - fecha.weekday()) % 7)
-    return Periodo("semana", sabado - timedelta(days=6), sabado)
+    """La semana de lunes a sábado que tiene ese día (el domingo es de la que terminó el sábado)."""
+    lunes = fecha - timedelta(days=fecha.weekday())
+    return Periodo("semana", lunes, lunes + timedelta(days=5))
 
 
 def mes_de(fecha: date) -> Periodo:
@@ -100,13 +110,12 @@ def periodo(tipo: str, fecha: date) -> Periodo:
 # ---------------------------------------------------------------- el resumen
 @dataclass(frozen=True)
 class Franja:
-    """Lo que trabajó una empleada un día: de su primer turno al último."""
+    """Lo que trabajó una empleada un día: de su primer turno a que terminó el último."""
 
     empleada: str
     desde: time
     hasta: time
     turnos: int
-    minutos: int
 
 
 @dataclass(frozen=True)
@@ -123,8 +132,14 @@ class Dia:
 class PorEmpleada:
     empleada: str
     turnos: int
-    minutos: int
-    dias: int  # días con turnos
+
+
+@dataclass(frozen=True)
+class Promedios:
+    """Los turnos por semana de cada una en el mes anterior (contra eso se compara la semana)."""
+
+    mes: Periodo
+    por_empleada: dict[str, float]
 
 
 @dataclass(frozen=True)
@@ -156,10 +171,8 @@ class Invitaciones:
 class Resumen:
     periodo: Periodo
     turnos: int
-    minutos: int
     clientas: int  # distintas que vinieron
     sin_clienta: int  # turnos que todavía no tienen clienta (Verificación)
-    cancelados: int
     nuevas: tuple[Clienta, ...]  # las que se agregaron a la lista
     por_empleada: tuple[PorEmpleada, ...]
     dias: tuple[Dia, ...]  # solo los días con turnos
@@ -167,6 +180,8 @@ class Resumen:
     saludos: int  # cumpleaños saludados
     generado: datetime
     por_venir: int = 0  # turnos del período que todavía no terminaron (también se cuentan)
+    colores: dict[str, str] = field(default_factory=dict)  # el color de agenda de cada una
+    promedios: Promedios | None = None  # semana: el promedio semanal de cada una el mes anterior
     anterior: Resumen | None = field(default=None, repr=False)
 
     @property
@@ -194,88 +209,106 @@ class Resumen:
         antes = self.antes(que)
         if antes is None:
             return ""
-        en_horas = que == "minutos"
         if self.en_curso:
-            texto = f"{self.periodo.nombre_anterior}: {horas(antes) if en_horas else antes}"
+            texto = f"{self.periodo.nombre_anterior}: {antes}"
             return texto[0].upper() + texto[1:] if mayuscula else texto
-        return comparacion(valor(self, que), antes, self.periodo.nombre_anterior, en_horas=en_horas)
+        return comparacion(valor(self, que), antes, self.periodo.nombre_anterior)
+
+    def color(self, empleada: str) -> str:
+        return self.colores.get(empleada, COLOR_SIN_DATO)
+
+    @property
+    def columna_empleada(self) -> str:
+        """Título de la columna que compara a cada una (vacío: no hay con qué)."""
+        if self.periodo.tipo == "semana":
+            return f"vs. promedio semanal de {MESES[self.promedios.mes.desde.month - 1]}" if self.promedios else ""
+        if self.anterior is None:
+            return ""
+        return "El mes anterior" if self.en_curso else "vs. el mes anterior"
+
+    def comparacion_empleada(self, e: PorEmpleada) -> tuple[str, str]:
+        """(la diferencia, una nota): «+1,6» y «promedio 12,4». La semana, contra su promedio semanal del mes
+        anterior; el mes, contra el mes anterior."""
+        if self.periodo.tipo == "semana":
+            if self.promedios is None:
+                return "", ""
+            promedio = self.promedios.por_empleada.get(e.empleada, 0.0)
+            if not promedio:
+                return "—", f"sin turnos en {MESES[self.promedios.mes.desde.month - 1]}"
+            nota = f"promedio {decimal(promedio)}"
+            return ("", nota) if self.en_curso else (diferencia(e.turnos - promedio), nota)
+        antes = self.empleada_antes(e.empleada)
+        if antes is None:
+            return "", ""
+        return (str(antes), "") if self.en_curso else (signo(e.turnos, antes), "")
 
     def empleada_antes(self, empleada: str) -> int | None:
         if self.anterior is None:
             return None
         return next((e.turnos for e in self.anterior.por_empleada if e.empleada == empleada), 0)
 
-    @property
-    def columna_antes(self) -> str:
-        """Título de la columna de la tabla por empleada: la diferencia o, si no terminó, el número de antes."""
-        return "Antes" if self.en_curso else "vs. antes"
-
-    def empleada_comparada(self, empleada: str, turnos: int) -> str:
-        antes = self.empleada_antes(empleada)
-        if antes is None:
-            return ""
-        return str(antes) if self.en_curso else signo(turnos, antes)
-
 
 def valor(r: Resumen, que: str) -> int:
-    return {"turnos": r.turnos, "minutos": r.minutos, "clientas": r.clientas, "nuevas": len(r.nuevas),
-            "cancelados": r.cancelados, "invitadas": r.invitaciones.mandadas, "volvieron": r.invitaciones.volvieron,
-            "saludos": r.saludos}[que]
+    return {"turnos": r.turnos, "clientas": r.clientas, "nuevas": len(r.nuevas), "invitadas": r.invitaciones.mandadas,
+            "volvieron": r.invitaciones.volvieron, "saludos": r.saludos}[que]
 
 
-def _limites(repo: Repositorio, p: Periodo) -> tuple[datetime, datetime]:
-    return (datetime.combine(p.desde, time(0), tzinfo=repo.tz),
-            datetime.combine(p.hasta + timedelta(days=1), time(0), tzinfo=repo.tz))
+def _limites(repo: Repositorio, desde: date, hasta: date) -> tuple[datetime, datetime]:
+    return (datetime.combine(desde, time(0), tzinfo=repo.tz),
+            datetime.combine(hasta + timedelta(days=1), time(0), tzinfo=repo.tz))
 
 
 def armar_resumen(repo: Repositorio, config: ConfigSistema, p: Periodo, ahora: datetime, *,
                   comparar: bool = True) -> Resumen:
-    """Los números de ese período (y, con ``comparar``, también los del anterior)."""
-    desde, hasta = _limites(repo, p)
-    nombres = repo.nombres_de_empleadas() | {e.id: e.nombre for e in config.empleadas}
-    turnos = repo.turnos_entre(desde, hasta, estados=(EstadoTurno.ACTIVO, EstadoTurno.CANCELADO))
-    turnos = [g.turno for g in turnos if desde <= g.turno.inicio < hasta]  # los que empiezan en el período
-    activos = [t for t in turnos if t.estado == EstadoTurno.ACTIVO]
+    """Los números de ese período (y, con ``comparar``, lo de antes para comparar y los colores)."""
+    desde, hasta = _limites(repo, p.desde, p.hasta)
+    nombres = _nombres(repo, config)
+    activos = _turnos(repo, desde, hasta)
     por_dia: dict[date, dict[str, list[tuple[datetime, datetime]]]] = {}
     for t in activos:
         inicio, fin = t.inicio.astimezone(repo.tz), t.fin.astimezone(repo.tz)
-        empleada = nombres.get(t.empleada_id, SIN_EMPLEADA) if t.empleada_id is not None else SIN_EMPLEADA
-        por_dia.setdefault(inicio.date(), {}).setdefault(empleada, []).append((inicio, fin))
-    orden = [e.nombre for e in config.empleadas]
-
-    def clave(nombre: str) -> tuple[int, str]:
-        return (orden.index(nombre) if nombre in orden else len(orden) + (nombre == SIN_EMPLEADA), nombre)
-
+        por_dia.setdefault(inicio.date(), {}).setdefault(nombres(t.empleada_id), []).append((inicio, fin))
+    orden = _orden(config)
     dias = tuple(
-        Dia(fecha, [Franja(emp, min(i for i, _ in ts).time(), _hasta(max(f for _, f in ts), fecha), len(ts),
-                           sum(_minutos(i, f) for i, f in ts))
-                    for emp, ts in sorted(empleadas.items(), key=lambda x: clave(x[0]))])
+        Dia(fecha, [Franja(emp, min(i for i, _ in ts).time(), _hasta(max(f for _, f in ts), fecha), len(ts))
+                    for emp, ts in sorted(empleadas.items(), key=lambda x: orden(x[0]))])
         for fecha, empleadas in sorted(por_dia.items()))
-    totales: dict[str, list[int]] = {}
+    cuantos: Counter[str] = Counter()
     for d in dias:
         for f in d.franjas:
-            t = totales.setdefault(f.empleada, [0, 0, 0])
-            t[0], t[1], t[2] = t[0] + f.turnos, t[1] + f.minutos, t[2] + 1
+            cuantos[f.empleada] += f.turnos
     resumen = Resumen(
-        periodo=p, turnos=len(activos), minutos=sum(f.minutos for d in dias for f in d.franjas),
+        periodo=p, turnos=len(activos),
         clientas=len({t.clienta_id for t in activos if t.clienta_id is not None}),
-        sin_clienta=sum(1 for t in activos if t.clienta_id is None), cancelados=len(turnos) - len(activos),
+        sin_clienta=sum(1 for t in activos if t.clienta_id is None),
         nuevas=tuple(sorted((c for c in listar_clientas(repo.conexion)
-                             if c.fecha_alta and p.desde <= c.fecha_alta <= p.hasta),
+                             if c.fecha_alta and p.desde <= c.fecha_alta <= p.hasta and cuenta(c.fecha_alta)),
                             key=lambda c: (c.fecha_alta, c.id or 0))),
-        por_empleada=tuple(sorted((PorEmpleada(emp, *t) for emp, t in totales.items()),
-                                  key=lambda x: clave(x.empleada))),
-        dias=dias, invitaciones=_invitaciones(repo, desde, hasta, ahora),
-        saludos=saludos_entre(repo, desde, hasta), generado=ahora,
-        por_venir=sum(1 for t in activos if t.fin > ahora),
+        por_empleada=tuple(PorEmpleada(emp, n) for emp, n in sorted(cuantos.items(), key=lambda x: orden(x[0]))),
+        dias=dias, invitaciones=_invitaciones(repo, desde, hasta, ahora), saludos=_saludos(repo, desde, hasta),
+        generado=ahora, por_venir=sum(1 for t in activos if t.fin > ahora),
     )
     if comparar:
-        resumen = replace(resumen, anterior=armar_resumen(repo, config, p.anterior(), ahora, comparar=False))
+        resumen = replace(resumen, anterior=armar_resumen(repo, config, p.anterior(), ahora, comparar=False),
+                          colores=colores_de_empleadas(repo, config), promedios=_promedios(repo, config, p, ahora))
     return resumen
 
 
-def _minutos(inicio: datetime, fin: datetime) -> int:
-    return int((fin - inicio).total_seconds() // 60)
+def _nombres(repo: Repositorio, config: ConfigSistema):  # noqa: ANN202
+    guardados = repo.nombres_de_empleadas() | {e.id: e.nombre for e in config.empleadas}
+    return lambda empleada_id: guardados.get(empleada_id, SIN_EMPLEADA) if empleada_id is not None else SIN_EMPLEADA
+
+
+def _orden(config: ConfigSistema):  # noqa: ANN202
+    """Como en Nosotras; las que se borraron, después, y «Sin empleada» al final."""
+    orden = [e.nombre for e in config.empleadas]
+    return lambda nombre: (orden.index(nombre) if nombre in orden else len(orden) + (nombre == SIN_EMPLEADA), nombre)
+
+
+def _turnos(repo: Repositorio, desde: datetime, hasta: datetime) -> list:
+    """Los turnos activos que empiezan en [desde, hasta), sin los del domingo."""
+    return [g.turno for g in repo.turnos_entre(desde, hasta)
+            if desde <= g.turno.inicio < hasta and cuenta(g.turno.inicio.astimezone(repo.tz).date())]
 
 
 def _hasta(fin: datetime, dia: date) -> time:
@@ -283,30 +316,68 @@ def _hasta(fin: datetime, dia: date) -> time:
     return fin.time() if fin.date() == dia else time(23, 59)
 
 
+def _promedios(repo: Repositorio, config: ConfigSistema, p: Periodo, ahora: datetime) -> Promedios | None:
+    """Para la semana: cuántos turnos por semana tuvo cada una el mes anterior (el anterior al del sábado). Solo
+    cuenta desde que se usa el sistema; con menos de una semana de datos no se compara."""
+    if p.tipo != "semana":
+        return None
+    mes = mes_de(p.hasta).anterior()
+    desde = max(mes.desde, config.fecha_implementacion)
+    hasta = min(mes.hasta, ahora.astimezone(repo.tz).date())
+    dias = (hasta - desde).days + 1
+    if dias < 7:
+        return None
+    nombres = _nombres(repo, config)
+    cuantos = Counter(nombres(t.empleada_id) for t in _turnos(repo, *_limites(repo, desde, hasta)))
+    semanas = dias / 7
+    return Promedios(mes, {nombre: n / semanas for nombre, n in cuantos.items()})
+
+
+def colores_de_empleadas(repo: Repositorio, config: ConfigSistema) -> dict[str, str]:
+    """El color de agenda de cada una (el de sus turnos), de la copia de los colores de Google que guarda el
+    sistema: no hace falta internet."""
+    guardados, _ = colores_guardados(repo)
+    fondos = {**HEX_CLASICOS, **{c.id: c.fondo for c in guardados if c.fondo}}
+    return {e.nombre: fondos[e.color_id] if _HEX.match(fondos.get(e.color_id) or "") else COLOR_SIN_DATO
+            for e in config.empleadas}
+
+
+def _saludos(repo: Repositorio, desde: datetime, hasta: datetime) -> int:
+    filas = repo.conexion.execute("SELECT enviado FROM saludos_cumple WHERE enviado >= ? AND enviado < ?",
+                                  (a_texto(desde), a_texto(hasta)))
+    return sum(1 for f in filas if cuenta(de_texto(f["enviado"], repo.tz).date()))
+
+
 def _invitaciones(repo: Repositorio, desde: datetime, hasta: datetime, ahora: datetime) -> Invitaciones:
-    """De cada mensaje mandado, el primer turno suyo después del mensaje: si ya empezó, volvió."""
-    tope = a_texto(min(hasta, ahora))
-    filas = repo.conexion.execute(
-        """SELECT h.enviada, h.descuento,
-                  (SELECT MIN(t.inicio) FROM turnos t WHERE t.clienta_id = h.clienta_id AND t.estado = ?
-                   AND t.inicio > h.enviada) AS volvio
-           FROM historial_invitaciones h WHERE h.enviada < ? ORDER BY h.enviada""",
-        (EstadoTurno.ACTIVO.value, a_texto(hasta)),
-    ).fetchall()
-    d = a_texto(desde)
+    """De cada mensaje mandado, el primer turno suyo después del mensaje (sin contar domingos): si ya empezó,
+    volvió."""
+    tope = min(hasta, ahora)
+    mensajes = repo.conexion.execute(
+        "SELECT clienta_id, enviada, descuento FROM historial_invitaciones WHERE enviada < ? ORDER BY enviada",
+        (a_texto(hasta),)).fetchall()
+    turnos: dict[int, list[datetime]] = {}
+    if mensajes:
+        for f in repo.conexion.execute(
+                "SELECT clienta_id, inicio FROM turnos WHERE estado = ? AND clienta_id IN "
+                "(SELECT clienta_id FROM historial_invitaciones) ORDER BY inicio", (EstadoTurno.ACTIVO.value,)):
+            inicio = de_texto(f["inicio"], repo.tz)
+            if cuenta(inicio.date()):
+                turnos.setdefault(f["clienta_id"], []).append(inicio)
+    mandadas = volvieron = volvieron_total = con_turno = 0
     descuentos: dict[str, list[int]] = {}
-    for f in filas:
-        cuenta = descuentos.setdefault(f["descuento"] or "sin anotar", [0, 0])
-        cuenta[0] += 1
-        cuenta[1] += bool(f["volvio"] and f["volvio"] < tope)
-    return Invitaciones(
-        mandadas=sum(1 for f in filas if f["enviada"] >= d),
-        volvieron=sum(1 for f in filas if f["volvio"] and d <= f["volvio"] < tope),
-        mandadas_total=len(filas),
-        volvieron_total=sum(1 for f in filas if f["volvio"] and f["volvio"] < tope),
-        con_turno=sum(1 for f in filas if f["volvio"] and f["volvio"] >= tope),
-        por_descuento=tuple(PorDescuento(k, *v) for k, v in descuentos.items()),
-    )
+    for m in mensajes:
+        enviada = de_texto(m["enviada"], repo.tz)
+        volvio = next((t for t in turnos.get(m["clienta_id"], []) if t > enviada), None)
+        mandadas += desde <= enviada and cuenta(enviada.date())
+        volvieron += volvio is not None and desde <= volvio < tope
+        volvieron_total += volvio is not None and volvio < tope
+        con_turno += volvio is not None and volvio >= tope
+        anotada = descuentos.setdefault(m["descuento"] or "sin anotar", [0, 0])
+        anotada[0] += 1
+        anotada[1] += volvio is not None and volvio < tope
+    return Invitaciones(mandadas=mandadas, volvieron=volvieron, mandadas_total=len(mensajes),
+                        volvieron_total=volvieron_total, con_turno=con_turno,
+                        por_descuento=tuple(PorDescuento(k, *v) for k, v in descuentos.items()))
 
 
 def tendencia(repo: Repositorio, config: ConfigSistema, p: Periodo, ahora: datetime,
@@ -321,29 +392,31 @@ def tendencia(repo: Repositorio, config: ConfigSistema, p: Periodo, ahora: datet
 
 
 # ---------------------------------------------------------------- textos
-def horas(minutos: int) -> str:
-    """«4 h 30», «3 h», «45 min» o «0 h»."""
-    if not minutos:
-        return "0 h"
-    h, m = divmod(abs(minutos), 60)
-    if not h:
-        return f"{m} min"
-    return f"{h} h {m:02d}" if m else f"{h} h"
-
-
 def hora(t: time) -> str:
     return f"{t.hour}:{t.minute:02d}"
 
 
-def comparacion(ahora_: int, antes: int | None, nombre_anterior: str, *, en_horas: bool = False) -> str:
-    """«5 más que la semana anterior», «2 h menos que el mes anterior» o «igual que la semana anterior»."""
+def decimal(numero: float) -> str:
+    """«12,4» o «12» (con coma, como se escribe acá)."""
+    texto = f"{numero:.1f}".replace(".", ",")
+    return texto[:-2] if texto.endswith(",0") else texto
+
+
+def diferencia(numero: float) -> str:
+    """«+1,6», «−2» o «=»."""
+    if abs(numero) < 0.05:
+        return "="
+    return f"+{decimal(numero)}" if numero > 0 else f"−{decimal(-numero)}"
+
+
+def comparacion(ahora_: int, antes: int | None, nombre_anterior: str) -> str:
+    """«5 más que la semana anterior», «2 menos que el mes anterior» o «igual que la semana anterior»."""
     if antes is None:
         return ""
-    diferencia = ahora_ - antes
-    if diferencia == 0 or (en_horas and abs(diferencia) < 1):
+    cambio = ahora_ - antes
+    if cambio == 0:
         return f"igual que {nombre_anterior}"
-    cuanto = horas(diferencia) if en_horas else str(abs(diferencia))
-    return f"{cuanto} {'más' if diferencia > 0 else 'menos'} que {nombre_anterior}"
+    return f"{abs(cambio)} {'más' if cambio > 0 else 'menos'} que {nombre_anterior}"
 
 
 def signo(ahora_: int, antes: int | None) -> str:
@@ -352,11 +425,6 @@ def signo(ahora_: int, antes: int | None) -> str:
         return ""
     d = ahora_ - antes
     return "=" if d == 0 else (f"+{d}" if d > 0 else f"−{-d}")
-
-
-def dia_largo(fecha: date) -> str:
-    """«Lunes 1 de diciembre»."""
-    return f"{DIAS[fecha.weekday()].capitalize()} {fecha.day} de {MESES[fecha.month - 1]}"
 
 
 def dia_corto(fecha: date) -> str:
@@ -466,8 +534,7 @@ def cuerpo_del_mail(r: Resumen, *, automatico: bool = True) -> str:
     p, inv = r.periodo, r.invitaciones
     comparado = r.comparar("turnos", mayuscula=False)
     renglones = [
-        f"{_cuantos(r.turnos, 'turno', 'turnos')}{f' ({comparado})' if comparado else ''}, "
-        f"{horas(r.minutos)} de turnos en total.",
+        f"{_cuantos(r.turnos, 'turno', 'turnos')}{f' ({comparado})' if comparado else ''}.",
         f"{_cuantos(r.clientas, 'clienta atendida', 'clientas atendidas')}; "
         f"{_cuantos(len(r.nuevas), 'nueva', 'nuevas')}.",
     ]
@@ -490,21 +557,21 @@ def cuerpo_del_mail(r: Resumen, *, automatico: bool = True) -> str:
 
 
 def asunto_del_mail(r: Resumen) -> str:
-    """«Resumen de la semana (6/12 al 12/12)» o «Resumen del mes (diciembre 2026)»."""
+    """«Resumen de la semana (7/12 al 12/12)» o «Resumen del mes (diciembre 2026)»."""
     return f"Resumen {'de la semana' if r.periodo.tipo == 'semana' else 'del mes'} ({r.periodo.corto})"
 
 
 def nombre_del_pdf(p: Periodo) -> str:
-    """Solo letras, números, espacios y guiones: «Resumen semana 30-11 al 05-12-2026.pdf»."""
+    """Solo letras, números, espacios y guiones: «Resumen semana 07-12 al 12-12-2026.pdf»."""
     if p.tipo == "mes":
         return f"Resumen {MESES[p.desde.month - 1]} {p.desde.year}.pdf"
     return f"Resumen semana {p.desde:%d-%m} al {p.hasta:%d-%m-%Y}.pdf"
 
 
 __all__ = [
-    "CLAVE_MANDADO", "Dia", "Franja", "Invitaciones", "Periodo", "PorDescuento", "PorEmpleada", "Resumen",
-    "anotar_mandado", "armar_resumen", "asunto_del_mail", "comparacion", "cuando", "cuerpo_del_mail", "dia_corto",
-    "dia_largo", "encolar_resumen", "hora", "horas", "leer_mandado", "lista_de_nombres", "mandar_si_toca", "mes_de",
-    "momento_del_resumen", "nombre_del_pdf", "periodo", "resumen_pendiente", "semana_de", "signo", "tendencia",
-    "ultimo_sabado", "valor",
+    "CLAVE_MANDADO", "Dia", "Franja", "Invitaciones", "Periodo", "PorDescuento", "PorEmpleada", "Promedios",
+    "Resumen", "anotar_mandado", "armar_resumen", "asunto_del_mail", "colores_de_empleadas", "comparacion", "cuando",
+    "cuenta", "cuerpo_del_mail", "decimal", "dia_corto", "diferencia", "encolar_resumen", "hora", "leer_mandado",
+    "lista_de_nombres", "mandar_si_toca", "mes_de", "momento_del_resumen", "nombre_del_pdf", "periodo",
+    "resumen_pendiente", "semana_de", "signo", "tendencia", "ultimo_sabado", "valor",
 ]

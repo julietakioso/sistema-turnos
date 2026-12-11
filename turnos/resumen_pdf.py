@@ -5,13 +5,12 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
-from turnos.pdf import ALTO, ANCHO, Color, Documento, Pagina, partir
+from turnos.pdf import ALTO, ANCHO, Color, Documento, Pagina, hex_a_color, partir
 from turnos.resumen import (
     DIAS_CORTOS,
     Resumen,
     dia_corto,
     hora,
-    horas,
     lista_de_nombres,
 )
 
@@ -105,7 +104,7 @@ def _encabezado(h: Hoja, r: Resumen, titulo: str) -> None:
     h.p.texto(MARGEN, h.y, titulo, tam=22, negrita=True, color=TEXTO)
     h.y += 18
     if p.tipo == "semana":
-        rango = (f"Del domingo {p.desde.day}/{p.desde.month} al sábado {p.hasta.day}/{p.hasta.month} "
+        rango = (f"Del lunes {p.desde.day}/{p.desde.month} al sábado {p.hasta.day}/{p.hasta.month} "
                  f"de {p.hasta.year}")
     else:
         rango = p.titulo
@@ -126,7 +125,6 @@ def _comparacion(r: Resumen, que: str) -> str:
 def _numeros(h: Hoja, r: Resumen) -> None:
     datos = [
         ("Turnos", str(r.turnos), _comparacion(r, "turnos")),
-        ("Horas de turnos", horas(r.minutos), _comparacion(r, "minutos")),
         ("Clientas atendidas", str(r.clientas), _comparacion(r, "clientas")),
         ("Clientas nuevas", str(len(r.nuevas)), _comparacion(r, "nuevas")),
     ]
@@ -145,20 +143,20 @@ def _numeros(h: Hoja, r: Resumen) -> None:
 
 
 def _por_empleada(h: Hoja, r: Resumen) -> None:
-    h.seccion("Por empleada", "Turnos, horas de turnos y días que trabajó cada una.")
+    h.seccion("Por empleada", "Turnos de cada una" + (", comparados con su promedio por semana del mes anterior."
+                                                      if r.periodo.tipo == "semana" and r.promedios else "."))
     if not r.por_empleada:
         h.parrafo("No hubo turnos.", color=SUAVE)
         return
     x = MARGEN
-    columnas = {"turnos": x + 190, "dif": x + 232, "horas": x + 300, "dias": x + 340}
-    barra_x, barra_w = x + 362, ANCHO_UTIL - 362
+    turnos_x, dif_x, nota_x = x + 170, x + 232, x + 240
+    barra_x = x + 340
+    barra_w = ANCHO_UTIL - 340
     h.lugar(16)
     h.p.texto(x + 8, h.y + 10, "Empleada", tam=8, color=SUAVE)
-    h.p.texto(columnas["turnos"], h.y + 10, "Turnos", tam=8, color=SUAVE, alinear="der")
-    if r.anterior is not None:
-        h.p.texto(columnas["dif"], h.y + 10, r.columna_antes, tam=8, color=SUAVE, alinear="der")
-    h.p.texto(columnas["horas"], h.y + 10, "Horas", tam=8, color=SUAVE, alinear="der")
-    h.p.texto(columnas["dias"], h.y + 10, "Días", tam=8, color=SUAVE, alinear="der")
+    h.p.texto(turnos_x, h.y + 10, "Turnos", tam=8, color=SUAVE, alinear="der")
+    if r.columna_empleada:
+        h.p.texto(x + 190, h.y + 10, r.columna_empleada, tam=8, color=SUAVE)
     h.y += 15
     maximo = max(e.turnos for e in r.por_empleada) or 1
     for i, e in enumerate(r.por_empleada):
@@ -167,13 +165,14 @@ def _por_empleada(h: Hoja, r: Resumen) -> None:
             h.p.rect(x, h.y, ANCHO_UTIL, 20, relleno=FONDO, radio=6)
         base = h.y + 13.5
         h.p.texto(x + 8, base, e.empleada, tam=10, negrita=True, color=TEXTO)
-        h.p.texto(columnas["turnos"], base, str(e.turnos), tam=10, negrita=True, color=TEXTO, alinear="der")
-        if r.anterior is not None:
-            h.p.texto(columnas["dif"], base, r.empleada_comparada(e.empleada, e.turnos), tam=9, color=SUAVE,
-                      alinear="der")
-        h.p.texto(columnas["horas"], base, horas(e.minutos), tam=10, color=TEXTO, alinear="der")
-        h.p.texto(columnas["dias"], base, str(e.dias), tam=10, color=TEXTO, alinear="der")
-        h.p.rect(barra_x, h.y + 6, barra_w * e.turnos / maximo, 8, relleno=ROSA, radio=4)
+        h.p.texto(turnos_x, base, str(e.turnos), tam=10, negrita=True, color=TEXTO, alinear="der")
+        dif, nota = r.comparacion_empleada(e)
+        if dif:
+            h.p.texto(dif_x, base, dif, tam=10, negrita=True, color=TEXTO, alinear="der")
+        if nota:
+            h.p.texto(nota_x, base, nota, tam=8, color=SUAVE)
+        h.p.rect(barra_x, h.y + 6, barra_w * e.turnos / maximo, 8, relleno=hex_a_color(r.color(e.empleada)),
+                 radio=4)
         h.y += 20
 
 
@@ -230,10 +229,7 @@ def _nuevas(h: Hoja, r: Resumen) -> None:
 
 def _mas_datos(h: Hoja, r: Resumen) -> None:
     h.seccion("Más datos", contenido=30)
-    renglones = [
-        f"Cumpleaños saludados: {r.saludos}.",
-        f"Turnos cancelados: {r.cancelados}.",
-    ]
+    renglones = [f"Cumpleaños saludados: {r.saludos}."]
     if r.sin_clienta:
         renglones.append(f"Turnos sin clienta asignada: {r.sin_clienta} (se revisan en Verificación).")
     for renglon in renglones:
@@ -244,7 +240,7 @@ def _tendencia(h: Hoja, r: Resumen, serie: Sequence[Resumen]) -> None:
     p = r.periodo
     titulo = f"Últimas {len(serie)} semanas" if p.tipo == "semana" else f"Últimos {len(serie)} meses"
     alto = 86
-    h.seccion(titulo, "Turnos de cada " + ("semana (desde el domingo)." if p.tipo == "semana" else "mes."),
+    h.seccion(titulo, "Turnos de cada " + ("semana (de lunes a sábado)." if p.tipo == "semana" else "mes."),
               contenido=alto + 26)
     h.lugar(alto + 26)
     maximo = max(x.turnos for x in serie) or 1
@@ -311,7 +307,7 @@ def _dia_por_dia(h: Hoja, r: Resumen) -> None:
             y = arriba + 4 + i * fila
             h.p.texto(x_nombre, y + 10, f.empleada, tam=9, color=TEXTO)
             x1, x2 = x_de(f.desde), x_de(f.hasta)
-            h.p.rect(x1, y + 3, max(x2 - x1, 3), 9, relleno=ROSA, radio=4.5)
+            h.p.rect(x1, y + 3, max(x2 - x1, 3), 9, relleno=hex_a_color(r.color(f.empleada)), radio=4.5)
             h.p.texto(x_texto, y + 10, f"{hora(f.desde)} a {hora(f.hasta)} · {f.turnos} "
                       f"{'turno' if f.turnos == 1 else 'turnos'}", tam=8.5, color=TEXTO)
         h.y = arriba + alto

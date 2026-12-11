@@ -87,10 +87,6 @@
     <span class="comparacion">{{ r.comparar('turnos') }}</span>
   </div>
   <div class="numero-resumen">
-    <span class="rotulo-numero">Horas de turnos</span><b>{{ horas(r.minutos) }}</b>
-    <span class="comparacion">{{ r.comparar('minutos') }}</span>
-  </div>
-  <div class="numero-resumen">
     <span class="rotulo-numero">Clientas atendidas</span><b>{{ r.clientas }}</b>
     <span class="comparacion">{{ r.comparar('clientas') }}</span>
   </div>
@@ -103,17 +99,16 @@
 <section class="tarjeta seccion-resumen">
   <h2>Por empleada</h2>
   {% if r.por_empleada %}
-  <table class="tabla-resumen">
-    <thead><tr><th>Empleada</th><th class="cifra">Turnos</th><th class="cifra" title="{{ 'Turnos de ' ~ p.nombre_anterior if r.en_curso else 'Comparado con ' ~ p.nombre_anterior }}">{{ r.columna_antes }}</th><th class="cifra">Horas</th><th class="cifra">Días</th><th class="col-barra"><span class="visualmente-oculto">Parte de los turnos</span></th></tr></thead>
+  <table class="tabla-resumen tabla-empleadas">
+    <thead><tr><th>Empleada</th><th class="cifra">Turnos</th>{% if r.columna_empleada %}<th class="col-vs">{{ r.columna_empleada }}</th>{% endif %}<th class="col-barra"><span class="visualmente-oculto">Parte de los turnos</span></th></tr></thead>
     <tbody>
       {% for e in r.por_empleada %}
+      {% set dif, nota = r.comparacion_empleada(e) %}
       <tr>
         <th scope="row">{{ e.empleada }}</th>
         <td class="cifra"><b>{{ e.turnos }}</b></td>
-        <td class="cifra suave">{{ r.empleada_comparada(e.empleada, e.turnos) }}</td>
-        <td class="cifra">{{ horas(e.minutos) }}</td>
-        <td class="cifra">{{ e.dias }}</td>
-        <td class="col-barra"><span class="barrita" style="width: {{ (100 * e.turnos / maximo_empleada) | round(1) }}%"></span></td>
+        {% if r.columna_empleada %}<td class="col-vs">{% if dif %}<b class="dif">{{ dif }}</b>{% endif %}{% if nota %} <span class="nota-vs">{{ nota }}</span>{% endif %}</td>{% endif %}
+        <td class="col-barra"><span class="barrita" style="width: {{ (100 * e.turnos / maximo_empleada) | round(1) }}%; background: {{ r.color(e.empleada) }}"></span></td>
       </tr>
       {% endfor %}
     </tbody>
@@ -158,7 +153,7 @@
 {% if serie | length > 1 %}
 <section class="tarjeta seccion-resumen">
   <h2>{{ 'Últimas ' ~ (serie | length) ~ ' semanas' if semana else 'Últimos ' ~ (serie | length) ~ ' meses' }}</h2>
-  <p class="nota-resumen">Turnos de cada {{ 'semana (desde el domingo)' if semana else 'mes' }}. Tocá una barra para verla.</p>
+  <p class="nota-resumen">Turnos de cada {{ 'semana (de lunes a sábado)' if semana else 'mes' }}. Tocá una barra para verla.</p>
   <ol class="grafico-resumen">
     {% for x in serie %}
     <li{% if x.periodo == p %} class="actual"{% endif %}>
@@ -185,7 +180,7 @@
         {% for f in d.franjas %}
         <li>
           <span class="quien-resumen">{{ f.empleada }}</span>
-          <span class="pista-horas" aria-hidden="true">{% for h in horas_escala %}<i style="left: {{ h.izq }}%"></i>{% endfor %}<span class="barra-franja" style="left: {{ f.izq }}%; width: {{ f.ancho }}%"></span></span>
+          <span class="pista-horas" aria-hidden="true">{% for h in horas_escala %}<i style="left: {{ h.izq }}%"></i>{% endfor %}<span class="barra-franja" style="left: {{ f.izq }}%; width: {{ f.ancho }}%; background: {{ f.color }}"></span></span>
           <span class="detalle-franja">{{ f.texto }} · {{ f.turnos }} {{ 'turno' if f.turnos == 1 else 'turnos' }}</span>
         </li>
         {% endfor %}
@@ -200,7 +195,6 @@
   <h2>Más datos</h2>
   <ul class="mas-datos">
     <li>Cumpleaños saludados: <b>{{ r.saludos }}</b></li>
-    <li>Turnos cancelados: <b>{{ r.cancelados }}</b></li>
     {% if r.sin_clienta %}<li>Turnos sin clienta asignada: <b>{{ r.sin_clienta }}</b> (se revisan en Verificación)</li>{% endif %}
   </ul>
 </section>

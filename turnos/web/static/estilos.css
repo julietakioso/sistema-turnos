@@ -991,7 +991,7 @@ a.flecha-periodo:hover { background: var(--acento-suave); border-color: var(--ro
 .flecha-periodo.apagada { color: var(--apagado); background: transparent; border-style: dashed; }
 .ir-a-hoy { margin: 0.35rem 0 0; text-align: center; font-size: 0.88rem; }
 .aviso-en-curso { margin: 0.5rem 0 0; text-align: center; font-size: 0.88rem; color: var(--acento-oscuro); }
-.numeros-resumen { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 1rem 0; }
+.numeros-resumen { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 1rem 0; }
 .numero-resumen { background: var(--superficie); border: 1px solid var(--borde); border-radius: 14px; padding: 12px 14px; display: grid; align-content: start; gap: 2px; box-shadow: var(--sombra); }
 .rotulo-numero { font-size: 0.82rem; color: var(--texto-suave); font-weight: 600; }
 .numero-resumen b { font-size: 1.85rem; font-weight: 900; line-height: 1.15; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
@@ -1010,6 +1010,10 @@ a.flecha-periodo:hover { background: var(--acento-suave); border-color: var(--ro
 .tabla-resumen .cifra { text-align: right; white-space: nowrap; }
 .tabla-resumen .suave { color: var(--texto-suave); font-size: 0.9rem; }
 .col-barra { width: 34%; }
+.tabla-empleadas .col-vs { white-space: nowrap; }
+.tabla-empleadas thead .col-vs { white-space: normal; }
+.col-vs .dif { display: inline-block; min-width: 2.6rem; text-align: right; font-variant-numeric: tabular-nums; }
+.nota-vs { font-size: 0.8rem; color: var(--texto-suave); }
 .barrita { display: block; height: 9px; border-radius: 5px; background: var(--rosa-pastel); min-width: 3px; }
 .pista { display: inline-block; vertical-align: middle; width: calc(100% - 52px); height: 9px; border-radius: 5px; background: var(--acento-suave); overflow: hidden; }
 .pista .barrita { height: 100%; border-radius: 0; }
@@ -1059,8 +1063,14 @@ a.flecha-periodo:hover { background: var(--acento-suave); border-color: var(--ro
 .check-resumen { display: flex; align-items: center; gap: 8px; font-weight: 600; min-height: 44px; }
 .check-resumen input { width: 20px; height: 20px; accent-color: var(--acento); }
 @media (max-width: 600px) {
-  .numeros-resumen { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .numero-resumen b { font-size: 1.6rem; }
+  .numeros-resumen { gap: 6px; }
+  .numero-resumen { padding: 10px; }
+  .numero-resumen b { font-size: 1.5rem; }
+  .numero-resumen .rotulo-numero { font-size: 0.74rem; line-height: 1.2; }
+  .numero-resumen .comparacion { font-size: 0.7rem; }
+  .tabla-empleadas .col-vs { white-space: normal; }
+  .nota-vs { display: block; font-size: 0.72rem; }
+  .col-vs .dif { min-width: 0; text-align: left; }
   .periodo-resumen h2 { font-size: 1rem; }
   .seccion-resumen { padding: 1rem; }
   .tabla-resumen th, .tabla-resumen td { padding: 6px 6px; }

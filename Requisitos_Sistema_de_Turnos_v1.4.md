@@ -164,11 +164,11 @@ Un sistema interno para que las empleadas y la encargada agenden los turnos de l
   - El día del cumple aparece en `Clientas` → `Cumpleaños` con el botón de WhatsApp para mandarle el saludo con un **regalo**, como en los recordatorios (RF21): se marca como saludada al abrirlo o con `Ya se lo mandé` (una vez por año) y se puede desmarcar. Las de ayer que no se saludaron también aparecen. Debajo, los próximos cumpleaños del mes.
   - Arriba a la derecha, en todas las pantallas, una **tortita** chiquita avisa que alguien cumple; al pasar el mouse muestra la lista. En `Clientas` también se avisa.
   - El regalo («un 15% de descuento») y el mensaje (con `{nombre}` y `{regalo}`) se cambian en esa pantalla y se guardan en `config.json`. El 29 de febrero, en los años que no son bisiestos, se festeja el 28.
-- **RF25 - Resumen de la semana.** En `Nosotras` → `Avanzados`, protegido con una **contraseña propia** (distinta de la del sistema), un resumen por **semana** (de domingo a sábado) o por **mes**, comparado con el período anterior:
-  - Turnos, horas de turnos, clientas atendidas y clientas nuevas (las que se agregaron a la lista).
-  - **Turnos por empleada** y, **día por día**, la **franja horaria** de cada una (de su primer turno a que termina el último).
+- **RF25 - Resumen de la semana.** En `Nosotras` → `Avanzados`, protegido con una **contraseña propia** (distinta de la del sistema), un resumen por **semana** (de lunes a sábado: el domingo no cuenta, tampoco en el mes) o por **mes**, comparado con el período anterior:
+  - Turnos, clientas atendidas y clientas nuevas (las que se agregaron a la lista).
+  - **Turnos por empleada**: en la semana, comparados con su **promedio semanal del mes anterior**; en el mes, con el mes anterior. Y, **día por día**, la **franja horaria** de cada una (de su primer turno a que termina el último), con su color de agenda.
   - **Invitar a volver** (RF23): cuántas invitaciones se mandaron y **cuántas invitadas volvieron** después, también **por descuento**, para saber si el descuento sirve.
-  - Las últimas 8 semanas (o 6 meses) en un gráfico, los cumpleaños saludados y los turnos cancelados.
+  - Las últimas 8 semanas (o 6 meses) en un gráfico y los cumpleaños saludados.
   - Se puede abrir como **PDF** y mandar por mail. **Cada sábado, 2 horas después del último turno** (para que todas hayan terminado; sin turnos, a las 17), llega solo por mail con el PDF adjunto; se puede apagar o elegir otro mail.
 
 ---
