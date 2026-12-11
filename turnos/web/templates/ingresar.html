@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block titulo %}Entrar · AgenditaMia{% endblock %}
 {% block contenido %}
-<section class="tarjeta ingreso">
+<section class="tarjeta ingreso{% if error %} con-error{% endif %}" id="ingreso">
   {% with clase="flor flor-grande" %}{% include "_flor.html" %}{% endwith %}
   <h1 class="logo-grande">AgenditaMia</h1>
   <p class="bajada-logo">Turnos y recordatorios para tu estética</p>
@@ -17,3 +17,21 @@
   </form>
 </section>
 {% endblock %}
+{% block scripts %}<script>
+// Al tocar «Entrar», la tarjeta se queda quieta un instante (con la ruedita en el botón) hasta que carga la pantalla siguiente.
+(function () {
+  var tarjeta = document.getElementById("ingreso");
+  if (!tarjeta) return;
+  var form = tarjeta.querySelector("form");
+  var boton = form.querySelector("button");
+  form.addEventListener("submit", function () {
+    // Después de que sale el formulario (si no, el navegador no manda la contraseña).
+    setTimeout(function () { tarjeta.classList.add("enviando"); boton.disabled = true; boton.textContent = "Entrando…"; }, 0);
+  });
+  // Si se vuelve con «Atrás», que no quede esperando.
+  window.addEventListener("pageshow", function (ev) {
+    if (!ev.persisted) return;
+    tarjeta.classList.remove("enviando"); boton.disabled = false; boton.textContent = "Entrar";
+  });
+})();
+</script>{% endblock %}

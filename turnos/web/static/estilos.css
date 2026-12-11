@@ -29,6 +29,15 @@
   --aviso-suave: #fff3d6;
   --radio: 16px;
   --sombra: 0 1px 2px rgba(156, 44, 95, 0.06), 0 4px 14px rgba(156, 44, 95, 0.06);
+  --sombra-media: 0 2px 4px rgba(156, 44, 95, 0.06), 0 12px 30px rgba(156, 44, 95, 0.12);
+  --sombra-boton: 0 2px 6px rgba(193, 63, 119, 0.28);
+  --sombra-boton-alta: 0 6px 16px rgba(193, 63, 119, 0.34);
+  /* Movimiento: corto y suave; solo se animan transform y opacity (y colores). */
+  --suave: cubic-bezier(0.2, 0, 0, 1);
+  --rebote: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --t-rapido: 140ms;
+  --t-medio: 240ms;
+  --t-lento: 460ms;
   font-family: "Nunito", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   color: var(--texto);
   background: var(--fondo);
@@ -59,15 +68,30 @@ h2 { font-weight: 800; }
 .flor-grande { width: 52px; height: 52px; justify-self: center; }
 .pestanas { display: flex; gap: 0.25rem; overflow-x: auto; flex: 1; }
 .pestana {
+  position: relative;
   padding: 1rem 0.85rem;
   text-decoration: none;
   color: var(--texto-suave);
   border-bottom: 3px solid transparent;
   white-space: nowrap;
   font-weight: 600;
+  transition: color var(--t-rapido) var(--suave);
+}
+.pestana::after {
+  content: "";
+  position: absolute;
+  left: 0.85rem; right: 0.85rem; bottom: -3px;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--acento);
+  transform: scaleX(0);
+  transition: transform var(--t-medio) var(--suave);
 }
 .pestana:hover { color: var(--texto); }
-.pestana.activa { color: var(--acento-oscuro); border-bottom-color: var(--acento); }
+.pestana:hover::after { transform: scaleX(0.4); }
+.pestana.activa { color: var(--acento-oscuro); }
+.pestana.activa::after { transform: scaleX(1); }
+.pestana.deshabilitada::after { display: none; }
 .pestana.deshabilitada { color: var(--apagado); cursor: not-allowed; }
 .salir { margin: 0; }
 .estado-sync { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: var(--texto-suave); white-space: nowrap; }
@@ -108,15 +132,22 @@ h2 { font-weight: 800; }
   align-items: center;
   justify-content: center;
   gap: 0.35rem;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--t-rapido) var(--suave), border-color var(--t-rapido) var(--suave),
+    color var(--t-rapido) var(--suave), box-shadow var(--t-medio) var(--suave), transform var(--t-rapido) var(--suave);
 }
 .boton {
-  background: var(--acento);
+  background-color: var(--acento);
+  background-image: linear-gradient(180deg, rgba(0, 0, 0, 0), rgba(90, 10, 45, 0.1));  /* un poquito de volumen, del mismo rosa */
   color: #fff;
   border: none;
   padding: 0.65rem 1.2rem;
   font-weight: 700;
+  min-height: 44px;
+  box-shadow: var(--sombra-boton);
 }
-.boton:hover { background: var(--acento-oscuro); }
+.boton:hover { background-color: var(--acento-oscuro); transform: translateY(-1px); box-shadow: var(--sombra-boton-alta); }
+.boton:active { transform: translateY(0) scale(0.98); box-shadow: var(--sombra-boton); transition-duration: 60ms; }
 .boton-ancho { width: 100%; }
 .boton-secundario {
   background: transparent;
@@ -124,9 +155,20 @@ h2 { font-weight: 800; }
   border: 1px solid var(--borde);
   padding: 0.6rem 1.1rem;
 }
-.boton-secundario:hover { background: var(--acento-suave); border-color: var(--rosa-pastel); }
+.boton-secundario:hover { background: var(--acento-suave); border-color: var(--rosa-pastel); transform: translateY(-1px); }
+.boton-secundario:active { transform: scale(0.98); }
 .boton-texto { background: none; border: none; color: var(--texto-suave); padding: 0.5rem; }
 .boton-texto:hover { color: var(--texto); }
+.boton-texto:active { transform: scale(0.97); }
+/* Botones que esperan (mientras se manda algo a Google, o al entrar): quedan quietos con una ruedita. */
+form[data-esperando] .boton:disabled::before, .ingreso.enviando .boton:disabled::before {
+  content: "";
+  width: 1em; height: 1em; flex: none;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: girar 0.7s linear infinite;
+}
 :focus-visible { outline: 3px solid rgba(193, 63, 119, 0.45); outline-offset: 2px; }
 
 /* Mensajes */
@@ -190,7 +232,9 @@ h2 { font-weight: 800; }
   background: var(--superficie);
   min-height: 44px;
   width: 100%;
+  transition: border-color var(--t-rapido) var(--suave), box-shadow var(--t-medio) var(--suave);
 }
+.campo input:not([type="radio"]):not([type="checkbox"]):focus, .campo select:focus { border-color: var(--acento); box-shadow: 0 0 0 4px var(--acento-suave); }
 .telefono-grupo { display: grid; grid-template-columns: minmax(140px, 200px) 1fr; gap: 0.6rem; }
 .telefono-numero {
   display: flex;
@@ -220,11 +264,36 @@ h2 { font-weight: 800; }
 .acciones { display: flex; gap: 0.75rem; flex-wrap: wrap; }
 
 /* Ingreso */
-.ingreso { max-width: 380px; margin: 3rem auto 0; display: grid; gap: 0.75rem; }
+.ingreso { max-width: 380px; margin: 3rem auto 0; display: grid; gap: 0.75rem; padding: 2rem 1.75rem 1.75rem; box-shadow: var(--sombra-media); }
 .ingreso h1, .ingreso > p { margin: 0; text-align: center; }
 .ingreso .logo-grande { font-size: 2.6rem; font-weight: 900; letter-spacing: -0.02em; line-height: 1; color: var(--acento); }
 .ingreso .bajada-logo { font-weight: 700; color: var(--texto); margin-top: -0.25rem; }
 .ingreso form { display: grid; gap: 1rem; }
+/* Fondo de la pantalla de la contraseña: rubor con dos manchitas rosa pastel, bien suaves. */
+body:has(.ingreso) {
+  min-height: 100vh;
+  background:
+    radial-gradient(48rem 26rem at 8% -8%, #fde3ec 0%, rgba(253, 227, 236, 0) 70%),
+    radial-gradient(40rem 26rem at 100% 105%, #fbd5e3 0%, rgba(251, 213, 227, 0) 70%),
+    var(--fondo);
+}
+/* Entrada: la tarjeta sube, la florcita se abre y lo demás va apareciendo en orden. */
+.ingreso { animation: ingreso-tarjeta 560ms var(--suave) both; }
+.ingreso > * { animation: ingreso-sube 520ms var(--suave) both; animation-delay: calc(140ms + var(--i, 0) * 70ms); }
+.ingreso > .logo-grande { --i: 1; }
+.ingreso > .bajada-logo { --i: 2; }
+.ingreso > .texto-suave, .ingreso > .mensaje { --i: 3; }
+.ingreso > form { --i: 4; }
+.ingreso > .flor-grande { animation: ingreso-flor 800ms var(--rebote) both; animation-delay: 160ms; transform-origin: 50% 50%; }
+.ingreso.enviando { opacity: 0.92; transform: scale(0.985); transition: opacity var(--t-medio) var(--suave), transform var(--t-medio) var(--suave); }
+/* Contraseña equivocada: arranca más rápido y el campo tiembla un poquito. */
+.ingreso.con-error > * { animation-duration: 260ms; animation-delay: 0ms; }
+.ingreso.con-error .campo { animation: ingreso-tiembla 420ms 260ms both; }
+.ingreso.con-error .campo input { border-color: var(--error); }
+@keyframes ingreso-tarjeta { from { opacity: 0; transform: translateY(18px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes ingreso-sube { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes ingreso-flor { from { opacity: 0; transform: rotate(-70deg) scale(0.2); } to { opacity: 1; transform: none; } }
+@keyframes ingreso-tiembla { 0%, 100% { transform: none; } 20% { transform: translateX(-7px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(2px); } }
 
 .visualmente-oculto {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
@@ -513,7 +582,8 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 
 .pie-agendar { display: flex; justify-content: flex-end; }
 .pie-agendar .boton { min-width: 220px; }
-.boton[disabled] { background: #e3c3d1; cursor: not-allowed; }
+.boton[disabled] { background-color: #e3c3d1; background-image: none; box-shadow: none; transform: none; cursor: not-allowed; }
+form[data-esperando] .boton[disabled], .ingreso.enviando .boton[disabled] { background-color: var(--acento); background-image: none; opacity: 0.85; cursor: progress; }
 
 .agenda-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; margin-top: 16px; }
 .agenda-grid.ampliada { grid-template-columns: 1fr; }
@@ -927,28 +997,50 @@ fieldset.campo legend { font-weight: 600; padding: 0; margin-bottom: 0.45rem; }
 .lista-cerrados li { gap: 10px; }
 .lista-cerrados .cerrado-texto { flex: 1; min-width: 0; }
 
-/* ---------------------------------------------------------------- horario del local: una tarjeta por día */
-.como-leerlo { background: var(--fondo); border-radius: 14px; padding: 12px 14px; margin: 0 0 0.8rem; display: grid; gap: 8px; max-width: 520px; }
-.regla { position: relative; height: 18px; }
+/* ---------------------------------------------------------------- horario del local: un renglón por día */
+.como-leerlo { background: var(--fondo); border-radius: 14px; padding: 4px 14px; margin: 0 0 0.8rem; max-width: 520px; }
+.como-leerlo summary { cursor: pointer; font-weight: 700; font-size: 0.9rem; color: var(--acento-oscuro); min-height: 40px; display: flex; align-items: center; list-style: none; }
+.como-leerlo summary::-webkit-details-marker { display: none; }
+.como-leerlo summary::after { content: "+"; margin-left: auto; font-size: 1.3rem; line-height: 1; transition: transform var(--t-medio) var(--suave); }
+.como-leerlo[open] summary::after { transform: rotate(45deg); }
+.como-leerlo[open] { padding-bottom: 10px; }
+.como-leerlo[open] > :not(summary) { animation: ingreso-sube var(--t-medio) var(--suave) both; }
+.como-leerlo > p { margin: 10px 0 0; font-size: 0.88rem; }
+.regla { position: relative; height: 18px; margin-top: 6px; }
 .regla::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 6px; border-radius: 3px; background: var(--rosa-pastel); }
 .regla::after { content: ""; position: absolute; left: 0; width: 82%; top: 6px; height: 6px; border-radius: 3px; background: var(--acento); }
 .punto-regla { position: absolute; top: 1px; width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 3px solid var(--acento); box-sizing: border-box; z-index: 1; }
 .punto-regla.abre { left: 0; }
 .punto-regla.ultimo { left: calc(78% - 8px); }
 .punto-regla.cierra { right: 0; border-color: var(--acento-oscuro); }
-.regla-textos { display: flex; justify-content: space-between; font-size: 0.78rem; font-weight: 700; }
-.dias-local { display: grid; gap: 8px; margin: 0 0 1rem; max-width: 520px; }
-.tarjeta-dia { border: 1.5px solid var(--borde); border-radius: 14px; padding: 8px 14px 12px; display: grid; gap: 8px; background: var(--superficie); }
-.tarjeta-dia.con-error { border-color: var(--error); }
-.tarjeta-dia.no-abre { border-style: dashed; background: var(--fondo); }
-.tarjeta-dia.no-abre .horas-del-dia, .tarjeta-dia.no-abre #copiar-lunes { display: none; }
-.dia-cabecera { display: flex; justify-content: space-between; align-items: center; min-height: 44px; gap: 10px; }
-.no-abre-opcion { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-weight: 600; font-size: 0.9rem; }
-.no-abre-opcion input { width: 18px; height: 18px; accent-color: var(--acento); }
-.horas-del-dia { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.horas-del-dia label { display: grid; gap: 4px; font-size: 0.8rem; color: var(--texto-suave); font-weight: 600; line-height: 1.2; }
-.horas-del-dia input.hora { font: inherit; font-weight: 400; color: var(--texto); width: 100%; min-height: 46px; padding: 0 6px; text-align: center; box-sizing: border-box; border: 1.5px solid var(--apagado); border-radius: 12px; background: var(--superficie); }
-.tarjeta-dia #copiar-lunes { justify-self: start; }
+.regla-textos { display: flex; justify-content: space-between; font-size: 0.78rem; font-weight: 700; margin-top: 4px; }
+
+.dias-local { display: grid; gap: 6px; margin: 0 0 1rem; max-width: 520px; }
+.dias-cabecera, .tarjeta-dia { display: grid; grid-template-columns: 2.6rem repeat(3, minmax(0, 1fr)) 2.9rem; gap: 6px; align-items: center; }
+.dias-cabecera { font-size: 0.7rem; font-weight: 800; letter-spacing: 0.02em; text-transform: uppercase; color: var(--texto-suave); text-align: center; line-height: 1.1; align-items: end; }
+.tarjeta-dia { border-radius: 14px; padding: 0; background: transparent; transition: background-color var(--t-medio) var(--suave); }
+.tarjeta-dia.con-error { background: var(--error-suave); }
+.tarjeta-dia.no-abre { background: var(--fondo); }
+.tarjeta-dia.no-abre input.hora { opacity: 0.4; background: transparent; border-style: dashed; }
+.dia-nombre { font-weight: 800; }
+.nombre-largo { display: none; }
+.hora-campo { display: block; }
+.tarjeta-dia input.hora { font: inherit; font-weight: 600; color: var(--texto); width: 100%; min-height: 44px; padding: 0 4px; text-align: center; border: 1.5px solid var(--apagado); border-radius: 12px; background: var(--superficie); transition: border-color var(--t-rapido) var(--suave), box-shadow var(--t-medio) var(--suave), opacity var(--t-medio) var(--suave); }
+.tarjeta-dia input.hora:focus { border-color: var(--acento); box-shadow: 0 0 0 4px var(--acento-suave); }
+.tarjeta-dia input.hora[aria-invalid="true"] { border-color: var(--error); }
+.no-abre-opcion { display: flex; align-items: center; justify-content: center; min-height: 44px; cursor: pointer; }
+.no-abre-opcion input { width: 22px; height: 22px; margin: 0; accent-color: var(--acento); cursor: pointer; }
+.tarjeta-dia .error-campo { grid-column: 1 / -1; padding: 0 6px 6px; }
+.acciones-horario { align-items: center; }
+@media (min-width: 560px) {
+  .dias-cabecera, .tarjeta-dia { grid-template-columns: 5.6rem repeat(3, minmax(0, 1fr)) 4rem; gap: 10px; }
+  .nombre-largo { display: inline; }
+  .nombre-corto { display: none; }
+  .dia-nombre { padding-left: 4px; }
+}
+@media (max-width: 559px) {
+  .horario-local { padding: 1.25rem 1rem; }
+}
 
 /* ---------------------------------------------------------------- Recordatorios: app de WhatsApp o WhatsApp Web */
 .como-abre-whatsapp { margin: 0 0 1rem; }
@@ -1087,4 +1179,27 @@ a.flecha-periodo:hover { background: var(--acento-suave); border-color: var(--ro
   .dia-resumen li { grid-template-columns: var(--col-quien) minmax(0, 1fr); row-gap: 0; }
   .dia-resumen .detalle-franja { grid-column: 2; font-size: 0.76rem; color: var(--texto-suave); }
   .tarjeta-resumen { padding: 12px 14px; }
+}
+
+/* ---------------------------------------------------------------- Movimiento general */
+/* Al abrir cualquier pantalla, lo primero que se ve entra con un fundido corto (no más de 8 bloques, así no se hace largo). */
+.contenido > :nth-child(-n + 8):not(.ingreso) { animation: ingreso-sube var(--t-lento) var(--suave) both; }
+.contenido > :nth-child(2):not(.ingreso) { animation-delay: 50ms; }
+.contenido > :nth-child(3):not(.ingreso) { animation-delay: 100ms; }
+.contenido > :nth-child(4):not(.ingreso) { animation-delay: 150ms; }
+.contenido > :nth-child(n + 5):not(.ingreso) { animation-delay: 200ms; }
+.tarjeta { transition: box-shadow var(--t-medio) var(--suave), border-color var(--t-medio) var(--suave); }
+a.tarjeta:hover { box-shadow: var(--sombra-media); border-color: var(--rosa-pastel); }
+.ficha, .segmentado label, .marca { transition: background-color var(--t-rapido) var(--suave), border-color var(--t-rapido) var(--suave), color var(--t-rapido) var(--suave), transform var(--t-rapido) var(--suave); }
+.ficha:active, .segmentado label:active, .marca:active { transform: scale(0.97); }
+
+/* Quien prefiere menos movimiento (o tiene el celu en «reducir animaciones») no ve nada de esto moverse. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
