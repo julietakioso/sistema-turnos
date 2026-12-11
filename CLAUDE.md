@@ -8,7 +8,9 @@ ese nombre.
 - Credenciales y config (`credenciales/`, `token.json`, `config*.json`) y datos de clientas (`datos/`) nunca van a
   GitHub.
 - Nada de force push ni operaciones destructivas en `main`.
-- Mergear a `main` solo con su aprobación. Se trabaja en la rama `pase-al-local` (PR #41).
+- Mergear a `main` solo con su aprobación. Se trabaja en la rama `pase-al-local`, que es la que tiene la PC del
+  local (ahí prueba con `git pull`); cuando hay algo para mergear, se abre un PR de `pase-al-local` a `main`. El PR
+  #41 (pase al local, programa de Windows, Invitar a volver, Cumpleaños, Resumen y la marca) ya está en `main`.
 - Ella prueba en su PC con Windows: `py -m turnos.web` → http://127.0.0.1:5000, o con el ícono AgenditaMia.
 - Respuestas en español rioplatense, cortas y pensadas para el celu.
 - Los commits y PRs terminan con las líneas de atribución de Claude y el link de la sesión.
