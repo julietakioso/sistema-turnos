@@ -42,3 +42,6 @@ exportaciones/
 .idea/
 .DS_Store
 Thumbs.db
+
+# La guía en PDF se arma con guia/armar_pdf.py (no va a GitHub)
+guia/*.pdf

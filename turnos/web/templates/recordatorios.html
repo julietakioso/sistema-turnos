@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block titulo %}Recordatorios · Sistema de turnos{% endblock %}
+{% block titulo %}Recordatorios · AgenditaMia{% endblock %}
 {% block contenido %}
 <div class="cabecera-recordatorios">
   <div class="selector-fecha dia-recordatorios">
@@ -21,10 +21,15 @@
   <div class="barra-progreso" aria-hidden="true"><span style="width: {{ (100 * enviados / total) | round(1) }}%"></span></div>
 </div>
 
-<figure class="ejemplo-mensaje">
-  <figcaption>Así le llega a {{ filas[0].nombre_corto }}{% if 'nosotras' in pestanas_activas %} · <a href="{{ url_for('nosotras_avanzados', _anchor='mensaje-recordatorio') }}">Cambiar el mensaje</a>{% endif %}</figcaption>
-  <p class="globo">{{ ejemplo }}</p>
-</figure>
+<form method="post" action="{{ url_for('elegir_whatsapp') }}" class="como-abre-whatsapp">
+  <input type="hidden" name="csrf" value="{{ token_csrf }}">
+  <input type="hidden" name="volver" value="{{ volver }}">
+  {% if whatsapp_en == 'web' %}
+  <p>Los botones abren <b>WhatsApp Web</b>, en una pestaña aparte. <button type="submit" name="en" value="app" class="link-boton">Usar la app de WhatsApp</button></p>
+  {% else %}
+  <p>Los botones abren la <b>app de WhatsApp</b> con el chat y el mensaje listos. ¿Esta compu no tiene la app? <button type="submit" name="en" value="web" class="link-boton">Usar WhatsApp Web</button></p>
+  {% endif %}
+</form>
 
 <ol class="lista-recordatorios">
   {% for r in filas %}
@@ -40,7 +45,7 @@
     <div class="acciones-recordatorio">
       <div class="si-pendiente">
         {% if r.link %}
-        <a class="boton abrir-whatsapp" href="{{ r.link }}" target="whatsapp" title="{{ r.mensaje }}"><svg class="icono-chat" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5c-4.4 0-8 3-8 6.8 0 2 1 3.8 2.7 5L4 17.5l3.6-1.8c.8.2 1.6.3 2.4.3 4.4 0 8-3 8-6.7s-3.6-6.8-8-6.8z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>WhatsApp</a>
+        <a class="boton abrir-whatsapp" href="{{ r.link }}"{% if whatsapp_en == 'web' %} target="whatsapp"{% endif %} title="{{ r.mensaje }}"><svg class="icono-chat" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5c-4.4 0-8 3-8 6.8 0 2 1 3.8 2.7 5L4 17.5l3.6-1.8c.8.2 1.6.3 2.4.3 4.4 0 8-3 8-6.7s-3.6-6.8-8-6.8z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>WhatsApp</a>
         {% else %}
         <p class="falta-telefono">No tiene teléfono cargado. <a href="{{ url_for('editar_clienta', clienta_id=r.clienta_id, volver=volver) }}">Cargarlo</a></p>
         {% endif %}
@@ -55,7 +60,7 @@
       <div class="si-enviado">
         <p class="enviado-texto"><span aria-hidden="true">✓</span> Enviado <span class="enviado-cuando">{{ r.enviado or "" }}</span></p>
         <div class="enviado-acciones">
-          {% if r.link %}<a class="boton-texto chico abrir-whatsapp" href="{{ r.link }}" target="whatsapp" title="{{ r.mensaje }}">Abrir de nuevo</a>{% endif %}
+          {% if r.link %}<a class="boton-texto chico abrir-whatsapp" href="{{ r.link }}"{% if whatsapp_en == 'web' %} target="whatsapp"{% endif %} title="{{ r.mensaje }}">Abrir de nuevo</a>{% endif %}
           <form method="post" action="{{ url_for('desmarcar_recordatorio') }}" class="form-recordatorio desmarcar">
             <input type="hidden" name="csrf" value="{{ token_csrf }}">
             <input type="hidden" name="clienta_id" value="{{ r.clienta_id }}">

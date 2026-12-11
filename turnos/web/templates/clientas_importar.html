@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block titulo %}Importar clientas · Sistema de turnos{% endblock %}
+{% block titulo %}Importar clientas · AgenditaMia{% endblock %}
 {% block contenido %}
 <a href="{{ url_for('lista_clientas') }}" class="volver">‹ Volver a Clientas</a>
 <h1>Importar clientas del Calendar</h1>
@@ -43,7 +43,7 @@
       <input type="hidden" name="f{{ i }}-nombre" value="{{ f.nombre }}"><input type="hidden" name="f{{ i }}-apellido" value="{{ f.apellido }}">
       {% else %}
       <input name="f{{ i }}-nombre" value="{{ f.nombre }}" placeholder="Nombre" aria-label="Nombre" autocomplete="off">
-      <input name="f{{ i }}-apellido" value="{{ f.apellido }}" placeholder="Apellido" aria-label="Apellido" autocomplete="off">
+      <input name="f{{ i }}-apellido" value="{{ f.apellido }}" placeholder="Sin apellido" aria-label="Apellido" autocomplete="off">
       {% endif %}
       <input name="f{{ i }}-telefono" value="{{ f.telefono }}" placeholder="Sin teléfono" type="tel" inputmode="tel" aria-label="Teléfono" autocomplete="off">
       <span class="info">{{ f.info }}{% if f.ejemplo %} · «{{ f.ejemplo }}»{% endif %}</span>

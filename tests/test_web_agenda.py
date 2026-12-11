@@ -158,6 +158,9 @@ def test_alta_rapida_de_clienta(entorno):
                                                   "csrf": _csrf(navegador)})
     assert r.status_code == 422 and r.get_json()["duplicada"]["nombre"] == "Ana Ruiz"
     assert navegador.post("/clientas/rapida", data={"nombre": "Sin", "apellido": "Token"}).status_code == 400
+    r = navegador.post("/clientas/rapida", data={"nombre": "mica", "apellido": "", "csrf": _csrf(navegador)})
+    assert r.status_code == 200 and r.get_json()["nombre"] == "Mica"  # sin apellido también
+    assert 'Apellido <span class="opcional">(opcional)</span>' in _texto(navegador.get("/agenda"))
 
 
 def test_el_panel_muestra_lo_que_hay_para_revisar(entorno):
@@ -285,10 +288,10 @@ def test_con_errores_vuelve_con_lo_escrito(entorno):
     v, _ = _pendiente(entorno)
     navegador = entorno["navegador"]
     respuesta = navegador.post(f"/verificacion/{v.id}/clienta-nueva", data={
-        "nombre": "Bea", "apellido": "", "telefono": "1122334455", "volver": _volver(), "csrf": _csrf(navegador)})
+        "nombre": "", "apellido": "Sosa", "telefono": "1122334455", "volver": _volver(), "csrf": _csrf(navegador)})
     texto = _texto(respuesta)
     assert respuesta.status_code == 422
-    assert "Falta el apellido." in texto and "Ese teléfono ya es de Ana Ruiz." in texto
+    assert "Falta el nombre." in texto and "Ese teléfono ya es de Ana Ruiz." in texto
     assert 'value="1122334455"' in texto and "Es Ana Ruiz: vincular el turno a ella" in texto
     assert '"empleada": "1"' in texto  # lo elegido en la Agenda sigue
     assert len(entorno["repo"].clientas()) == 1

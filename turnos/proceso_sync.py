@@ -29,6 +29,7 @@ from turnos.calendario_google import ClienteCalendar
 from turnos.config import ConfigError, ConfigSistema, cargar_config
 from turnos.correo import Enviador, mandar_pendientes
 from turnos.repositorio import Repositorio, a_texto, de_texto
+from turnos.resumen import anotar_mandado, mandar_si_toca, ultimo_sabado
 from turnos.sesion_google import ErrorGoogle, SesionRequeridaError, SinConexionError
 from turnos.sincronizacion import ResultadoSync, Sincronizador
 
@@ -41,6 +42,9 @@ CLAVE_INTENTO = "ultimo_intento"  # cuándo arrancó la última pasada que termi
 CLAVE_RESUMEN = "resumen_ultima"  # qué cambió en la última pasada que anduvo, para la pantalla
 CLAVE_AVISOS = "avisos_ultima"  # avisos de la última pasada que anduvo (ej. LIBRE repetidos sin migrar)
 CLAVE_SESION_NUEVA = "sesion_google_nueva"  # la pantalla inició sesión con Google: hay que usar el token nuevo
+CLAVE_PAUSA = "sync_en_pausa"  # la pantalla pidió frenar la sincronización (migración, reinicio del estado)
+CLAVE_SOLO_LECTURA_DESDE = "solo_lectura_desde"  # cuándo se vio por primera vez andando en modo solo lectura
+MAX_PAUSA = timedelta(minutes=20)  # si quien pidió la pausa se cayó, la sincronización sigue sola
 VENCIMIENTO_TURNO = timedelta(seconds=60)
 RENOVAR_CADA = timedelta(seconds=10)
 ESPERA_MAX_SIN_CONEXION = 60
@@ -94,6 +98,22 @@ def avisar_sesion_nueva(repo: Repositorio, ahora: datetime) -> None:
     """Se inició sesión con Google de nuevo: la sincronización deja el cliente viejo y pasa enseguida."""
     repo.guardar_estado(CLAVE_SESION_NUEVA, a_texto(ahora))
     pedir_sincronizacion(repo, ahora)
+
+
+def pausar_sincronizacion(repo: Repositorio, ahora: datetime) -> None:
+    """Pide que la sincronización suelte su turno y espere (se reanuda sola a los 20 minutos)."""
+    repo.guardar_estado(CLAVE_PAUSA, a_texto(ahora + MAX_PAUSA))
+    repo.commit()
+
+
+def reanudar_sincronizacion(repo: Repositorio) -> None:
+    repo.conexion.execute("DELETE FROM estado_sync WHERE clave = ?", (CLAVE_PAUSA,))
+    repo.commit()
+
+
+def sincronizacion_pausada(repo: Repositorio, ahora: datetime) -> bool:
+    hasta = repo.leer_estado(CLAVE_PAUSA)
+    return bool(hasta) and ahora < de_texto(hasta, ahora.tzinfo)
 
 
 @dataclass(frozen=True)
@@ -222,6 +242,11 @@ class ProcesoSync:
                 sesion = repo.leer_estado(CLAVE_SESION_NUEVA)
                 if sesion != sesion_vista:  # se renovó la sesión desde la pantalla: el cliente viejo vence
                     cliente, sesion_vista = None, sesion
+                if not self.simular and not una_vez and sincronizacion_pausada(repo, self.reloj()):
+                    self._esperar_pausa(repo)  # la pantalla está migrando o reiniciando: se suelta el turno y se espera
+                    if self.detener.is_set():
+                        return 0
+                    continue
                 inicio = self.reloj()
                 try:
                     if cliente is None:
@@ -233,6 +258,8 @@ class ProcesoSync:
                         repo.guardar_estado(CLAVE_RESUMEN, resumen_corto(resultado))
                         repo.guardar_estado(CLAVE_AVISOS, json.dumps(list(dict.fromkeys(resultado.avisos)),
                                                                      ensure_ascii=False))
+                    if not self.simular and self.config.modo_solo_lectura and not repo.leer_estado(CLAVE_SOLO_LECTURA_DESDE):
+                        repo.guardar_estado(CLAVE_SOLO_LECTURA_DESDE, a_texto(inicio))  # para contar los días
                     self.informar(resultado)
                     espera = ESPERA_SI_QUEDAN_ESCRITURAS if resultado.quedan_escrituras else self.config.intervalo_sync_segundos
                 except SesionRequeridaError as exc:
@@ -251,6 +278,7 @@ class ProcesoSync:
                     cliente, errores = None, errores + 1
                     self._registrar_falla(repo, f"Error inesperado en la sincronización ({type(exc).__name__}: {exc})", exc)
                     espera = min(self.config.intervalo_sync_segundos * 2 ** (errores - 1), ESPERA_MAX_ERROR)
+                self._armar_resumen(repo)
                 self._mandar_correos(repo)
                 if not self.simular:
                     # Con esto el pedido queda atendido aunque la pasada falle (si no, reintentaría cada segundo).
@@ -267,6 +295,39 @@ class ProcesoSync:
                     self._soltar_turno(repo)
             finally:
                 conexion.close()
+
+    def _esperar_pausa(self, repo: Repositorio) -> None:
+        """Suelta el turno mientras la pantalla trabaja sola con el Calendar, y lo vuelve a tomar al terminar."""
+        self._soltar_turno(repo)
+        while not self.detener.is_set():
+            self.dormir(1.0, self.despertar)
+            self.despertar.clear()
+            repo.conexion.commit()  # para ver lo que escribe la pantalla
+            if not sincronizacion_pausada(repo, self.reloj()):
+                break
+        if not self.detener.is_set():
+            self._tomar_turno(repo)
+
+    def _armar_resumen(self, repo: Repositorio) -> None:
+        """El sábado, 2 horas después del último turno: el resumen de la semana va a la cola de mails (sale
+        enseguida, en ``_mandar_correos``). Nunca frena la sincronización."""
+        if self.simular or self.fabrica_correo is None:
+            return
+        momento = self.reloj()
+        try:
+            correo_id = mandar_si_toca(repo, self.config, momento)
+        except Exception as exc:  # noqa: BLE001 - un resumen que no se arma no puede frenar nada
+            repo.conexion.rollback()
+            texto = f"No se pudo armar el resumen de la semana ({type(exc).__name__}: {exc})."
+            self.avisar(texto)
+            try:  # para no reintentarlo en cada pasada: desde la pantalla se puede mandar a mano
+                anotar_mandado(repo, ultimo_sabado(momento.astimezone(self.config.zona_horaria).date()), momento,
+                               error=texto)
+            except Exception:  # noqa: BLE001
+                repo.conexion.rollback()
+            return
+        if correo_id is not None:
+            self.avisar("Resumen de la semana listo para mandar por mail.")
 
     def _mandar_correos(self, repo: Repositorio) -> None:
         """Los mails de Avanzados que quedaron sin mandar. Nunca frena la sincronización."""
@@ -329,6 +390,8 @@ class ProcesoSync:
             pedido = repo.leer_estado(CLAVE_PEDIDO)
             repo.conexion.commit()  # cerrar la lectura para ver lo que escriben otros procesos
             if pedido and (ultima is None or pedido > ultima):
+                return
+            if not self.simular and sincronizacion_pausada(repo, self.reloj()):
                 return
             if not self.simular and self.reloj() - renovado >= RENOVAR_CADA:
                 self._tomar_turno(repo)

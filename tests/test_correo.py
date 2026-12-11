@@ -76,6 +76,33 @@ def test_el_mail_va_con_tildes_y_en_el_formato_de_gmail():
     assert "Nico no trabaja el mié 9/12." in cuerpo and "Lo que se cambia en Empleadas no manda mail." in cuerpo
 
 
+def test_el_resumen_va_con_el_pdf_adjunto():
+    crudo = armar_mensaje("juli@gmail.com", "Resumen de la semana (6/12 al 12/12)", "Hola",
+                          adjunto=("Resumen semana 06-12 al 12-12-2026.pdf", b"%PDF-1.4 prueba"))
+    mensaje = email.message_from_bytes(base64.urlsafe_b64decode(crudo), policy=policy.default)
+    [adjunto] = list(mensaje.iter_attachments())
+    assert adjunto.get_content_type() == "application/pdf"
+    assert adjunto.get_filename() == "Resumen semana 06-12 al 12-12-2026.pdf"
+    assert adjunto.get_content() == b"%PDF-1.4 prueba"
+    assert mensaje.get_body(preferencelist=("plain",)).get_content() == "Hola\n"
+
+
+def test_la_cola_manda_el_adjunto_a_otro_mail_y_despues_no_lo_guarda(repo, config):
+    recibidos = []
+
+    class ConAdjunto(CorreoFalso):
+        def enviar(self, para, asunto, cuerpo, adjunto=None):  # noqa: ANN001
+            recibidos.append((para, asunto, adjunto))
+
+    normal = encolar(repo, "Turnos: cambio", "Cuerpo", AHORA)
+    resumen = encolar(repo, "Resumen", "Cuerpo", AHORA, adjunto=("r.pdf", b"%PDF"), para="duenia@gmail.com")
+    r = mandar_pendientes(repo, config, ConAdjunto, AHORA)
+    assert recibidos == [("juli.turnos@gmail.com", "Turnos: cambio", None),
+                         ("duenia@gmail.com", "Resumen", ("r.pdf", b"%PDF"))]
+    assert r.error is None and obtener(repo, resumen).para == "duenia@gmail.com"
+    assert obtener(repo, resumen).adjunto is None and obtener(repo, normal).para == "juli.turnos@gmail.com"
+
+
 def test_se_manda_al_mail_del_calendario(repo, config):
     correo = CorreoFalso()
     uno = encolar(repo, "Asunto 1", "Cuerpo 1", AHORA)

@@ -113,6 +113,18 @@ def test_agregar_clienta_corrige_el_nombre_en_el_calendar(e):
     assert e.repo.obtener_turno(r.turno.turno.id).turno.clienta_id == r.clienta.id
 
 
+def test_agregar_clienta_sin_apellido(e):
+    evento = e.evento("bea 1122334455 - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    v = e.pendiente()
+    datos = clienta_del_pendiente(e.repo, CONFIG, v)
+    assert (datos.nombre, datos.apellido) == ("Bea", "")
+    r = e.agregar(v, nombre="Bea", apellido="", telefono="11 2233-4455", observacion="manos")
+    assert r.clienta.nombre_completo == "Bea" and r.clienta.telefono == "5491122334455"
+    assert e.titulo(evento) == "Bea - manos - Lara" and e.repo.verificaciones() == []
+    assert e.sync(AHORA + timedelta(seconds=15)).verificaciones_nuevas == 0  # la sincronización la reconoce
+
+
 def test_si_borra_el_telefono_del_formulario_no_se_toma_del_titulo(e):
     e.evento("Bea Sosa 11 2233 4455 - Lara", h("15:00"), h("16:30"))
     e.sync()
@@ -171,8 +183,8 @@ def test_datos_invalidos_no_crean_nada(e):
     e.sync()
     v = e.pendiente()
     with pytest.raises(DatosClientaInvalidosError) as exc:
-        e.agregar(v, nombre="Bea", apellido="", telefono="11 2233-4455")
-    assert set(exc.value.errores) == {"apellido", "telefono"}
+        e.agregar(v, nombre="", apellido="Sosa", telefono="11 2233-4455")
+    assert set(exc.value.errores) == {"nombre", "telefono"}
     assert exc.value.clienta_con_mismo_telefono.nombre_completo == "Ana Ruiz"
     assert len(e.repo.clientas()) == 1 and e.repo.verificaciones() == [v]
 

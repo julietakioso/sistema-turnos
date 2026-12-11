@@ -214,3 +214,22 @@ def test_los_libre_van_hasta_dentro_de_dos_meses_salvo_en_pruebas(tmp_path):
     guardado = json.loads(ruta.read_text(encoding="utf-8"))
     assert "semanas_de_libre" not in guardado and "semanas_libre_adelante" not in guardado
     assert cargar_config(ruta).semanas_libre_adelante == 9
+
+
+def test_opciones_del_resumen_de_la_semana(tmp_path: Path) -> None:
+    config = cargar_config_desde_dict(_config_valida())
+    assert (config.clave_resumen, config.resumen_por_mail, config.mail_resumen) == ("", True, "")
+    ruta = tmp_path / "config.json"
+    guardar_config(config, ruta)
+    texto = ruta.read_text(encoding="utf-8")
+    assert "clave_resumen" not in texto and "resumen_por_mail" not in texto and "mail_resumen" not in texto
+    datos = {**_config_valida(), "clave_resumen": "pbkdf2:sha256:1$sal$hash", "resumen_por_mail": False,
+             "mail_resumen": " duenia@gmail.com "}
+    config = cargar_config_desde_dict(datos)
+    assert (config.resumen_por_mail, config.mail_resumen) == (False, "duenia@gmail.com")
+    guardar_config(config, ruta)
+    assert cargar_config(ruta) == config
+    for malo, texto in (({"resumen_por_mail": "sí"}, "true o false"), ({"mail_resumen": "no es mail"}, "un mail"),
+                        ({"clave_resumen": 1234}, "borrá esa línea")):
+        with pytest.raises(ConfigError, match=texto):
+            cargar_config_desde_dict({**_config_valida(), **malo})

@@ -130,6 +130,16 @@ def test_agregar_clienta_y_verla_en_la_lista(ingresada) -> None:
     assert 'data-busqueda="maria perez"' in html
 
 
+def test_agregar_clienta_sin_apellido(ingresada) -> None:
+    html = ingresada.get("/clientas/nueva").get_data(as_text=True)
+    assert 'Apellido <span class="opcional">(opcional)</span>' in html
+    assert not re.search(r'id="apellido"[^>]*required', html)
+    respuesta = _agregar(ingresada, nombre="mica", apellido="")
+    assert respuesta.status_code == 302
+    html = ingresada.get("/clientas").get_data(as_text=True)
+    assert "Se agregó a Mica." in html and 'data-busqueda="mica"' in html
+
+
 def test_lista_en_orden_alfabetico_y_buscador(ingresada) -> None:
     for nombre, apellido in [("Óscar", "Ibáñez"), ("Ana", "Ruiz"), ("Beatriz", "Acosta")]:
         _agregar(ingresada, nombre=nombre, apellido=apellido)
@@ -153,12 +163,12 @@ def test_formulario_nuevo_trae_argentina_con_prefijo(ingresada) -> None:
 
 
 def test_errores_quedan_marcados_y_se_conserva_lo_escrito(ingresada) -> None:
-    respuesta = _agregar(ingresada, nombre="Ana", apellido="", telefono="123")
+    respuesta = _agregar(ingresada, nombre="", apellido="Ruiz", telefono="123")
     html = respuesta.get_data(as_text=True)
     assert respuesta.status_code == 422
-    assert "Falta el apellido." in html
+    assert "Falta el nombre." in html
     assert "no es válido para el país elegido" in html
-    assert 'value="Ana"' in html
+    assert 'value="Ruiz"' in html
     assert 'value="123"' in html
 
 
@@ -253,10 +263,23 @@ def test_arranque_con_config_levanta_en_localhost(tmp_path, monkeypatch, capsys)
         def join(self, timeout=None):
             esperas.append(timeout)
 
-    monkeypatch.setattr("flask.Flask.run", lambda self, **kw: llamadas.append(kw))
+    class ServidorFalso:
+        def __init__(self, host, puerto, app, threaded):
+            llamadas.append({"host": host, "port": puerto, "threaded": threaded})
+            self.app = app
+
+        def serve_forever(self):
+            # Mientras anda, deja en datos/ cómo reconocerlo (para el programa de escritorio)
+            info = json.loads((tmp_path / "datos" / "servidor.json").read_text(encoding="utf-8"))
+            assert info["puerto"] == 5050 and len(info["token"]) > 20 and info["version"]
+            estado = self.app.test_client().get("/sistema/estado").get_json()
+            assert estado == {"sistema": "turnos", "version": info["version"]}
+
+    monkeypatch.setattr("turnos.web.__main__.make_server", ServidorFalso)
     monkeypatch.setattr("turnos.web.__main__.threading.Thread", HiloFalso)
     assert main_web(["--config", str(ruta), "--puerto", "5050"]) == 0
-    assert llamadas == [{"host": "127.0.0.1", "port": 5050, "debug": False}]
+    assert llamadas == [{"host": "127.0.0.1", "port": 5050, "threaded": True}]
+    assert not (tmp_path / "datos" / "servidor.json").exists()  # al cerrar se saca
     assert (tmp_path / "datos" / "turnos.db").exists()
     assert (tmp_path / "datos" / ".clave_sesion").exists()
     salida = capsys.readouterr().out
@@ -277,8 +300,8 @@ def test_la_barra_muestra_el_estado_de_la_sincronizacion(ingresada) -> None:
 
 
 def test_el_foco_va_al_primer_campo_con_error(ingresada) -> None:
-    html = _agregar(ingresada, nombre="Ana", apellido="", telefono="").get_data(as_text=True)
-    assert re.search(r'id="apellido"[^>]*autofocus', html)
+    html = _agregar(ingresada, nombre="Ana", apellido="", telefono="123").get_data(as_text=True)
+    assert re.search(r'id="telefono"[^>]*autofocus', html)
     assert not re.search(r'id="nombre"[^>]*autofocus', html)
     assert re.search(r'id="nombre"[^>]*autofocus', ingresada.get("/clientas/nueva").get_data(as_text=True))
 

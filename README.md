@@ -8,11 +8,13 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
 
 ## Estado actual (guía de continuidad)
 
+Para trabajar en el repo (también con Claude): las reglas y el mapa del código están en `CLAUDE.md`. La **Guía rápida** para el local está en `guia/guia.html`; el PDF se arma con `python guia/armar_pdf.py` (necesita Playwright y un Chrome; el PDF no va a GitHub).
+
 ### Implementado
 - [x] **Etapa 1 — Lógica de dominio pura en Python y pruebas unitarias**
   - `turnos/modelos.py`: modelos de dominio (`Empleada` con soporte de múltiples franjas por día / horario cortado, `Clienta`, `ordenar_clientas_alfabeticamente`, `Turno`, `BloqueLibre`, `Bloqueo`, `Verificacion`, `ConfigSistema` con `intervalo_sync_segundos`, estados y motivos incluido `CONFLICTO_BLOQUEO`).
   - `turnos/config.py`: carga, validación estricta y guardado (`guardar_config`) de configuración (`config.example.json` como plantilla, zona horaria `America/Argentina/Buenos_Aires`, una o más franjas por día por empleada sin superposición, `color_id` único e `intervalo_sync_segundos` por defecto 15 s).
-  - `turnos/telefonos.py`: validación y normalización nativa con `phonenumbers` (E.164 sin `+` para BD/WhatsApp, formato visual estándar `+54 9 11 2233-4455` para pantalla), teléfono opcional pero único, extracción desde títulos de Calendar y link `wa.me`.
+  - `turnos/telefonos.py`: validación y normalización nativa con `phonenumbers` (E.164 sin `+` para BD/WhatsApp, formato visual estándar `+54 9 11 2233-4455` para pantalla), teléfono opcional pero único, extracción desde títulos de Calendar y link de WhatsApp Web.
   - `turnos/titulos.py`: normalización de títulos y colores (RF14–RF17), detección de `LIBRE`/`Turno libre` y bloqueos por convención, conflictos color vs. empleada, homónimas, nombres compuestos y teléfono ya existente.
   - `turnos/agenda.py`: tramos libres reales (incluyendo horario cortado), sugerencias pegadas, opción OTROS cada 15m, **huecos cortos (únicamente 15m o 30m)**, sobreturnos y verificación fuera de franja, hasta 2 servicios en simultáneo por clienta, turnos seguidos con 2 empleadas, bloqueos sin borrar turnos tomados + `empleadas_disponibles_para_reasignar` y recálculo/diff de `LIBRE`.
   - `tests/`: suite completa con `pytest` (78 pruebas cubriendo todas las reglas anteriores).
@@ -70,7 +72,7 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
 ### En curso
 - [x] **Etapa 4 — Pantalla web:** completa desde el 06/12/2026 (con Recordatorios); empezó con la pestaña **Clientas** (01/12/2026). Ver [Pantalla web](#pantalla-web-clientas).
   - `turnos/base_datos.py`: base local SQLite en modo WAL (`datos/turnos.db`, ignorada por Git) con la tabla `clientas`.
-  - `turnos/clientas.py`: alta, edición y búsqueda (sin tildes ni mayúsculas, nombre y apellido en cualquier orden o al menos 3 dígitos del teléfono), teléfono validado con `phonenumbers` y único entre clientas, aviso de homónimas y limpieza de nombres (espacios de más; si vienen todo en minúscula o en mayúscula, se capitalizan).
+  - `turnos/clientas.py`: alta, edición y búsqueda (sin tildes ni mayúsculas, nombre y apellido en cualquier orden o al menos 3 dígitos del teléfono), apellido opcional, teléfono validado con `phonenumbers` y único entre clientas, aviso de homónimas y limpieza de nombres (espacios de más; si vienen todo en minúscula o en mayúscula, se capitalizan).
   - `turnos/web/`: app Flask solo en `127.0.0.1`, con la contraseña `password_local` (RNF5) y protección de formularios. Tiene las pestañas del diseño (por ahora solo Clientas está activa), la lista alfabética con buscador en vivo y el formulario de alta y edición con selector de país y prefijo `+54 9`.
   - `tests/`: 45 pruebas nuevas (224 en total).
   - [x] Pestaña **Nosotras** (01/12/2026): agregar, editar y borrar empleadas desde la pantalla, sin tocar `config.json` a mano. Ver [Nosotras](#nosotras-empleadas-horarios-y-días-sin-trabajar).
@@ -146,7 +148,32 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - Si la sesión sigue andando después de los 7 días (la app pasó a Producción), deja de avisar.
     - También avisa si la sesión guardada es de antes de algún permiso nuevo (los mails, la hoja de clientas), con el mismo botón.
     - Pruebas: 25 nuevas (699 en total).
-  - Los bloqueos de unas horas (por ejemplo, médico de 15 a 17) se cargan en el Calendar («NO DISPONIBLE - motivo - Juli») o desde Verificación (Es un bloqueo).
+  - [x] **Programa de Windows y WhatsApp en la app** (09/12/2026): el sistema se abre como un programa, en su propia ventana y solo al prender la PC (RNF4). Ver [Abrirlo como un programa](#abrirlo-como-un-programa-windows).
+    - `turnos/escritorio.py` (`py -m turnos.escritorio`): arranca el sistema escondido (con `pythonw`, sin la ventana negra; lo que escribiría queda en `datos/servidor.log`), espera a que responda y abre la ventana con Chrome o Edge en modo aplicación. Si ya estaba andando, solo muestra la ventana; si se actualizó el código, lo reinicia solo. Un candado evita que dos doble clic arranquen dos sistemas. `instalar` crea los accesos directos «Turnos» con el ícono de la florcita (Escritorio, menú Inicio y al iniciar sesión en Windows); `desinstalar` los saca y `apagar` lo cierra esperando a que la sincronización termine su pasada.
+    - El sistema deja en `datos/servidor.json` el puerto, la versión del código y un token: `/sistema/estado` dice si está andando y con qué código, y `/sistema/apagar` solo lo cierra con ese token (una página de internet no lo conoce). La pantalla tiene ícono, nombre y color de programa (`manifest.webmanifest`).
+    - Los botones de **Recordatorios** abren la **app de WhatsApp** (`whatsapp://send`, en la compu o en el celular) con el chat y el mensaje listos. En una compu sin la app, «Usar WhatsApp Web» lo cambia solo para esa compu (se guarda en el navegador).
+    - Pruebas: 26 nuevas (752 en total).
+  - [x] **Marca «anotada»** (10/12/2026): arriba a la izquierda y en la pantalla de la contraseña dice **anotada** con la florcita (en minúscula, color frambuesa); en el ingreso, debajo, «Turnos y recordatorios para tu estética». Los títulos de las ventanas terminan en «· Anotada» y el programa se llama Anotada (`manifest.webmanifest`). El logo tiene su propia clase (`.logo-app`): antes usaba `.marca`, la misma de los botones de las marcas del mensaje en Avanzados, y por eso se veía como una pastilla rosa.
+    - Pruebas: 1 nueva (753 en total).
+  - [x] **Ventana a pantalla completa** (10/12/2026): el programa abre la ventana maximizada, con el ícono y al prender la PC (antes Chrome la abría del tamaño que recordaba, en la mitad de la pantalla). Apenas carga, la busca entre las ventanas de Chrome o Edge que no estaban antes, por el título («… · Anotada»), y la maximiza con Windows (`ShowWindow`); las demás ventanas no se tocan. Espera hasta 90 s, porque recién prendida la PC el navegador tarda. Si Windows no deja verlas o agrandarla, la ventana se abre igual.
+    - Pruebas: 6 nuevas (759 en total).
+  - [x] **Clientas sin apellido** (10/12/2026): el apellido es opcional en Clientas (Nueva y Editar), en «+ Nueva clienta» de la Agenda, en Verificación → Agregar clienta y al importar del Calendar; en las pantallas dice «Apellido (opcional)». En el Calendar va solo el nombre («Mica - Lara») y la sincronización la reconoce igual. Al importar, las que vienen solo con el nombre quedan tildadas, salvo que puedan ser otra que tiene apellido («Pau» y «Pau Ríos», de la lista o de otra fila).
+    - Pruebas: 4 nuevas (763 en total).
+  - [x] **Anotada en la barra de tareas** (10/12/2026): el ícono anclado y la ventana abierta eran dos botones en la barra de tareas, porque la ventana es del navegador. Ahora los accesos directos se llaman **Anotada** (`instalar` saca los «Turnos» de antes, así al prender la PC no se abre dos veces) y tienen el mismo AppUserModelID (`Anotada.Turnos`) que el programa le pone a la ventana apenas aparece (`SHGetPropertyStoreForWindow`), con el comando, el ícono y el nombre para anclarla desde ahí. Si Windows no deja, la ventana se abre igual, aparte.
+    - Pruebas: 2 nuevas (765 en total).
+  - [x] **Marca AgenditaMia** (10/12/2026): reemplaza a «anotada» y después a «MiAgendita» en todo: arriba a la izquierda y en la pantalla de la contraseña (con la florcita), en los títulos de las ventanas («… · AgenditaMia», que es como el programa reconoce la ventana), en el manifiesto, en el resumen y su PDF, y en los accesos directos (`instalar` saca también los «MiAgendita» y «Anotada»). El AppUserModelID quedó `MiAgendita.Turnos`: es interno y ya no cambia con la marca, así el ícono anclado sigue en el mismo botón que la ventana.
+    - Pruebas: las mismas, actualizadas (765 en total).
+  - [x] **Invitar a volver** (10/12/2026): `turnos/volver.py` (RF23). El último turno de cada clienta sale solo de la tabla `turnos` (activos que ya empezaron): cuenta desde que se usa el sistema. **Buscar en el Calendar** lo de antes se probó y se sacó el mismo día, para que no traiga problemas (si quedó la tabla `visitas_del_calendar` en una base, se borra sola). Las que pasó un mes desde su último turno y no tienen turno agendado aparecen en `Clientas` → `Invitar a volver`, con el mensaje del descuento por WhatsApp (reusa la pantalla de Recordatorios), **Ignorar** y **Volver a mostrar**. Lo mandado o ignorado se anota en `invitaciones` con el último turno de ese momento: si vuelve a venir, deja de valer. Descuento y mensaje en `config.json`. La ficha de la clienta muestra su último y su próximo turno.
+    - Pruebas: 11 nuevas (776 en total). El Paso 2 de Pase al local también reinicia `invitaciones`.
+  - [x] **Cumpleaños** (10/12/2026): `turnos/cumples.py` (RF24). Columna `cumple` en `clientas` («MM-DD» o «AAAA-MM-DD»), cargada en la ficha (día, mes y año opcional, validado: «el 31 de abril no existe», «en 1990 no hubo 29 de febrero»). `Clientas` → `Cumpleaños` con los de hoy y los de ayer sin saludar (WhatsApp con el regalo, como Recordatorios), los próximos del mes y cuántas no lo tienen cargado; aviso en Clientas y la tortita chiquita arriba a la derecha con la lista al pasar el mouse. Regalo y mensaje en `config.json`. `marcas.js` arma la vista previa de los mensajes de Cumpleaños e Invitar a volver.
+    - Pruebas: 8 nuevas (784 en total).
+  - [x] **Resumen de la semana** (10/12/2026): `turnos/resumen.py` (RF25). En Nosotras → Avanzados, con su propia contraseña (cifrada en `config.json`, `clave_resumen`; 20 minutos abierta). Semana (de lunes a sábado; el domingo no cuenta) o mes, comparado con el anterior: turnos, clientas atendidas y nuevas; por empleada (en la semana, contra su promedio semanal del mes anterior; con el color de agenda de cada una); Invitar a volver con cuántas volvieron y **por descuento** (tabla nueva `historial_invitaciones`, que también reinicia el Paso 2 de Pase al local); clientas nuevas; últimas 8 semanas o 6 meses; día por día con la franja de cada una. Sin horas ni cancelados. PDF propio sin librerías (`turnos/pdf.py`, `turnos/resumen_pdf.py`). Cada sábado, 2 horas después del último turno, la sincronización lo manda por mail con el PDF adjunto (la cola de `correos` acepta adjunto y otro destino); se apaga o se cambia el mail desde la pantalla.
+    - Pruebas: 29 nuevas (813 en total).
+  - [x] **Horarios más claros** (06/12/2026): en Avanzados, los feriados y los bloqueos de unas horas son **un solo formulario**, «Días y horas sin trabajar»: ¿Quién no está? → ¿Cuánto tiempo? (Todo el día / Unas horas) → ¿Cuándo? → motivo, con una lista única ordenada por fecha y un cuadro **«Va a quedar así»** (la frase y el título que queda en el Calendar). En Empleadas → Cambiar horario, la pregunta es **¿Para cuándo?** (Unos días / Desde una fecha) y **¿Qué pasa?** (No trabaja / **No está unas horas** / Trabaja en otro horario); «No está unas horas» crea el bloqueo con horario también para las que se marquen en «Lo mismo para». El **Horario del local** pasó de tabla a una tarjeta por día (Abre, Último turno, Cierra, en ese orden) con un botón para copiar el lunes a martes–viernes.
+  - [x] **Bloqueos de unas horas y WhatsApp Web directo** (06/12/2026):
+    - En Nosotras → Avanzados, **Bloqueos de unas horas**: quién no está (una empleada o todo el local), el día y de qué hora a qué hora, con motivo opcional. En el Calendar queda «NO DISPONIBLE - Médico - Juli» (con su color) o «CERRADO - Reunión» con ese horario, sin notificaciones; la sincronización lo reconoce, saca los `LIBRE` de ese rato y manda a Verificación los turnos que queden debajo (no se borran). La lista muestra los que vienen, con **Quitar** (si ya empezó no se borra, RNF9), y cada cambio llega por mail como los demás de Avanzados. Los días enteros siguen en «Feriados y días sin trabajar». También se pueden cargar en el Calendar a mano o desde Verificación (Es un bloqueo).
+    - El botón de **Recordatorios** abre el chat directo en **WhatsApp Web** (`web.whatsapp.com/send`) en lugar de pasar por la página intermedia de `wa.me`.
+    - Pruebas: 4 nuevas (y 3 ajustadas del link).
 - [x] **Etapa 5 — Importación de clientas y Google Sheets:** completa desde el 06/12/2026.
   - [x] **Hoja de Google Sheets con la lista de clientas** (06/12/2026): en Clientas, **Crear la hoja** y después **Actualizar**. Ver [Hoja de Google](#hoja-de-google).
     - `turnos/hoja.py`: crea la hoja «Clientas - Sistema de turnos» en el Drive de la cuenta del sistema y le pasa nombre, apellido y teléfono, ordenadas como en Clientas. El número de la clienta va en una columna oculta: cada una se actualiza en su fila aunque en la hoja se reordene, y lo anotado a mano en otras columnas o filas no se toca. Va en un solo sentido (sistema → hoja). Si la hoja se borró (o es de otra cuenta), crea otra.
@@ -156,13 +183,18 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
   - [x] **Importar clientas del Calendar** (04/12/2026), pensado para la migración: en Clientas, **Importar del Calendar**. Ver [Importar clientas del Calendar](#importar-clientas-del-calendar).
     - `turnos/importar.py`: lee los turnos desde hace un mes (desde el 06/12; se pueden elegir hasta 6 meses) y, si se tilda, también los ya agendados hasta donde llegan los `LIBRE`. Arma una fila por clienta que no está en la lista (los nombres repetidos se juntan sin distinguir mayúsculas ni tildes, y lo que va en minúscula después del nombre, como «manos», no se toma como apellido) con el teléfono del título más reciente que lo traiga. A las de la lista que no tienen teléfono se les puede completar.
     - Lista de contactos opcional, `.vcf` (la del celular o Google Contactos) o `.csv`: completa los teléfonos que faltan con el contacto que se llama igual; si coincide solo en parte («Carla Gómez clienta»), lo usa pero avisa. El archivo se lee en el momento y no se guarda.
-    - Antes de agregar se revisa: se corrigen nombre, apellido y teléfono y se destilda lo que no es una clienta («tengo médico»). Queda sin tildar, con un aviso, lo que hay que resolver: sin apellido, teléfono que no se puede leer, teléfono de otra clienta o repetido, y un nombre casi igual al de una clienta de la lista o de otra fila («Jorgelina Kioso» y «Jorgelina Kiosso» pueden ser la misma escrita distinto; de dos filas así queda tildada la que tiene teléfono o más turnos). Si una fila tiene un error no se agrega ninguna y se marca cuál.
+    - Antes de agregar se revisa: se corrigen nombre, apellido y teléfono y se destilda lo que no es una clienta («tengo médico»). Queda sin tildar, con un aviso, lo que hay que resolver: solo el nombre cuando puede ser una clienta con apellido («Pau» y «Pau Ríos», de la lista o de otra fila), teléfono que no se puede leer, teléfono de otra clienta o repetido, y un nombre casi igual al de una clienta de la lista o de otra fila («Jorgelina Kioso» y «Jorgelina Kiosso» pueden ser la misma escrita distinto; de dos filas así queda tildada la que tiene teléfono o más turnos). Si una fila tiene un error no se agrega ninguna y se marca cuál.
     - Solo lee el Calendar: no cambia ni borra eventos (RNF9) ni manda nada a Verificación.
     - Pruebas: 9 nuevas; con las 2 de `LIBRE` hasta 2 meses y las 3 de la baja de empleadas, 554 en total.
 
 ### Pendiente de implementar
-- [ ] **Etapa 6 (prueba):** mandar un recordatorio a un número real para confirmar que el link `wa.me` abre bien el chat con el mensaje (en la PC y en el celular).
-- [ ] **Etapa 7:** Paso seguro al local (primero unos días en `modo_solo_lectura: true`, luego fijar `fecha_implementacion`, migrar y habilitar escritura).
+- [ ] **Etapa 6 (prueba):** mandar un recordatorio a un número real para confirmar que el botón abre el chat con el mensaje en la app de WhatsApp de la PC del local (o en WhatsApp Web, si esa PC no tiene la app).
+- [ ] **Programa de Windows (prueba):** en la PC, `py -m turnos.escritorio instalar`, abrirlo con el ícono y reiniciar la PC para ver que se abre solo.
+- [ ] **Etapa 7 (hecho en el sistema, falta hacerla en el local):** pase seguro al local, desde la pantalla de Nosotras → **Pase al local** (06/12/2026). Ver [Pase al local](#pase-al-local).
+  - `turnos/pase.py`: la lista de cómo estamos (empleadas reales, horario del local, calendario, sesión de Google, clientas, hoja, días de solo lectura y pendientes), **fijar la fecha de implementación** (copia de la base en `datos/copias/`, reinicio de lo que el sistema anotó mirando y la fecha en `config.json`) y **migrar y habilitar la escritura** en segundo plano.
+  - La sincronización se **pausa** sola mientras la pantalla trabaja con el Calendar (`turnos/proceso_sync.py`: suelta el turno y lo vuelve a tomar al terminar; si quien pidió la pausa se cae, sigue sola a los 20 minutos) y anota desde cuándo corre en solo lectura para contar los días.
+  - Pruebas: 20 nuevas (719 en total).
+  - Falta, en la PC del local: iniciar sesión con la cuenta del local, `calendario_id` del local, empleadas y colores reales, importar las clientas, unos días en solo lectura y los pasos 2 y 3 de la pantalla.
 
 > **Nota para continuar sin cuenta de Google todavía:** la base **SQLite local** (parte local de Etapa 3) y la **pantalla web en modo demo local** (Etapa 4) pueden construirse antes de la Etapa 2 y luego enchufar OAuth 2.0 + Google Calendar sin cambiar la UI ni la lógica de dominio. La **prueba de migración única de `LIBRE` repetidos** (Etapa 3) sí requiere el calendario de prueba de la Etapa 2.
 
@@ -173,7 +205,7 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
 - **Pestaña `Nosotras`:** agrupa (1) la **configuración por empleada**: selector del **color de Google Calendar** (etiquetas del calendario o, si no tiene, paleta clásica de `colors.get` → `event`, leídas dinámicamente; único por empleada; al cambiarlo actualiza también `EMPLEADAS` y el color de sus `LIBRE` futuros), **editor de horarios semanales** (días activos, **una o más franjas horarias por día** admitiendo horario cortado mañana y tarde, y duración habitual interna para generar los bloques `LIBRE`, guardando de forma atómica en `config.json` y recalculando solo `LIBRE` futuros) y (2) los **bloqueos de horarios o días** (elegir empleada o todo el local → `Por horario` o `Por día completo` → fecha(s) con calendario `◀`/`▶` → horarios solo si es por horario; nunca borra turnos tomados: los turnos pisados pasan al panel de **Verificación** con opción de **reasignar a otra empleada disponible**, botón **`Cambiar turno`** que abre `Agenda` en modo reprogramación o cancelar con confirmación). **Hecho así (04/12/2026):** `Nosotras` tiene dos pestañas, `Empleadas` (color, horario de la semana y `Cambiar horario` por fecha) y `Avanzados` (feriados y días sin trabajar, horario del local y mensaje de los recordatorios); los bloqueos desde la pantalla son por días completos, eligiendo quién no trabaja (o todas).
 - **Panel lateral derecho siempre visible (aprox. 1/3):** muestra todos los pendientes de verificación con su `motivo`. En `Nombre compuesto`, permite editar la sugerencia de Nombre/Apellido **o elegir otra clienta existente**.
 - **Formulario de agendar:**
-  - Fila 1: **Fecha** (con calendario custom cuyas flechas de mes son izquierda/derecha `◀`/`▶`) y al lado **Clienta** (autocompletado con el teléfono de cada sugerencia; **se limpia automáticamente al agendar un turno**). La última sugerencia es siempre **`+ Nueva clienta: <lo escrito>`**, que abre un alta rápida (nombre, apellido y teléfono opcional) sin perder lo elegido; **`Guardar y usar`** la deja seleccionada en el turno (RF1).
+  - Fila 1: **Fecha** (con calendario custom cuyas flechas de mes son izquierda/derecha `◀`/`▶`) y al lado **Clienta** (autocompletado con el teléfono de cada sugerencia; **se limpia automáticamente al agendar un turno**). La última sugerencia es siempre **`+ Nueva clienta: <lo escrito>`**, que abre un alta rápida (nombre, y apellido y teléfono opcionales) sin perder lo elegido; **`Guardar y usar`** la deja seleccionada en el turno (RF1).
   - Fila 2: debajo de la fecha, **Empleada** (o **1° Empleada** en modo `Dos juntos`). Los desplegables de empleada muestran solo nombre y **horario disponible de ese día** (sin aclarar si su bloque habitual es 1h, 1h30 o 2h; eso queda interno para los sugeridos óptimos y `LIBRE`).
   - Modos: `Simple` | `Dos juntos` (solo nombres con horario del día + duración separada de cada turno, sin especificar servicio; cada opción combinada muestra únicamente **inicio del 1° turno e inicio del 2° turno**, y el botón de agendar muestra el rango **desde–hasta del servicio completo**) | `Sobreturno`.
   - Junto a los horarios sugeridos/otros del turno simple hay una opción directa **`Fuera de su horario`** para agendar a una empleada a una hora en que no trabaja con el local abierto (o en un día no habitual), con aviso y confirmación pero sin ser sobreturno usando `verificar_choque_empleada` + `verificar_fuera_de_franja`.
@@ -207,6 +239,33 @@ pytest -v
 ```
 
 > Copiá `config.example.json` a `config.json` (ignorado por Git). Las credenciales de Google van en `credenciales/` (también ignorada por Git): ver la sección siguiente.
+
+---
+
+## Abrirlo como un programa (Windows)
+
+Para que el sistema funcione como un programa: con un ícono **AgenditaMia**, en su propia ventana a pantalla completa (sin pestañas ni barra de direcciones) y que se abra solo al prender la PC (RNF4).
+
+**Una sola vez**, en la carpeta del sistema (donde está `config.json`):
+
+```powershell
+py -m turnos.escritorio instalar
+```
+
+Crea el ícono **AgenditaMia** (la florcita) en el Escritorio, en el menú Inicio y en el Inicio de Windows, así se abre solo al iniciar sesión. Con `--sin-inicio` no se abre solo (solo Escritorio y menú Inicio). Si se mueve la carpeta del sistema o se cambia de Python, hay que volver a correrlo. Si estaba instalado con un nombre de antes (**MiAgendita**, **Turnos** o **Anotada**), saca esos íconos.
+
+**En la barra de tareas:** en Inicio, buscar «AgenditaMia», clic derecho → **Anclar a la barra de tareas**. La ventana abierta va en el mismo botón que el ícono anclado (si se ancla desde la ventana, también abre el programa). Si quedó anclado un ícono viejo: el de **MiAgendita** se junta igual con la ventana, pero sigue diciendo ese nombre (desanclalo y anclá **AgenditaMia**); los de **Turnos** o **Anotada** no se juntan, hay que desanclarlos.
+
+**Al tocar el ícono:**
+- Si el sistema no estaba andando, lo arranca escondido (sin la ventana negra) y abre la ventana. Lo que antes salía en la ventana negra queda en `datos/servidor.log`; si no arranca, un cartel muestra el error.
+- Si ya estaba andando, solo muestra la ventana.
+- Si se actualizó el código (`git pull`), lo reinicia solo con el código nuevo.
+- La ventana es de Chrome (o de Edge si no está Chrome) en modo aplicación. Los links que abren otra pestaña, como el de Google, van a una ventana común del navegador.
+- La ventana abre **a pantalla completa** (maximizada), también al prender la PC: apenas carga, el programa la agranda aunque el navegador la recuerde más chica. La reconoce porque el título dice «AgenditaMia»; las demás ventanas no se tocan.
+
+**Cerrar la ventana no apaga el sistema:** sigue sincronizando con el Calendar, y el ícono vuelve a mostrar la ventana al instante. Para apagarlo del todo: `py -m turnos.escritorio apagar` (espera a que la sincronización termine su pasada). Para sacar los íconos: `py -m turnos.escritorio desinstalar`.
+
+`py -m turnos.web` sigue andando igual, en una ventana de PowerShell (por ejemplo, para ver lo que va haciendo). Si el programa ya está abierto, avisa y no abre otro.
 
 ---
 
@@ -247,7 +306,7 @@ Para la migración (o cuando haga falta): pestaña **Clientas** → **Importar d
 1. **Buscar clientas:** lee los turnos desde hace un mes (se pueden elegir más meses) y, con la casilla tildada, también los que ya están agendados hasta donde llegan los `LIBRE` (2 meses). Al terminar la migración (`migrar-libres`), la consola lo recuerda como siguiente paso. Opcional: la **lista de contactos** para completar los teléfonos que el turno no trae.
    - Del celular o de Google Contactos: **Exportar** como **vCard (.vcf)**. Google Contactos también da un **CSV**. Una planilla de Excel se guarda antes como CSV.
    - El archivo se lee en el momento y no se guarda.
-2. **Revisar:** una fila por clienta que no está en la lista, con nombre, apellido y teléfono (del turno más reciente que lo traiga o de la lista de contactos), cuántos turnos tuvo y un título de ejemplo. Las que ya están en la lista sin teléfono aparecen para completárselo. Se corrige lo que haga falta y se destilda lo que no es una clienta («tengo médico», «señora de la calle»). Lo que hay que resolver queda sin tildar con un aviso: sin apellido, un teléfono que no se puede leer o que es de otra, o un nombre casi igual a otro (puede ser la misma clienta escrita distinto en el celular).
+2. **Revisar:** una fila por clienta que no está en la lista, con nombre, apellido y teléfono (del turno más reciente que lo traiga o de la lista de contactos), cuántos turnos tuvo y un título de ejemplo. Las que ya están en la lista sin teléfono aparecen para completárselo. Se corrige lo que haga falta y se destilda lo que no es una clienta («tengo médico», «señora de la calle»). Las que vienen solo con el nombre se agregan así (el apellido es opcional). Lo que hay que resolver queda sin tildar con un aviso: solo el nombre cuando puede ser otra que tiene apellido («Pau» y «Pau Ríos»), un teléfono que no se puede leer o que es de otra, o un nombre casi igual a otro (puede ser la misma clienta escrita distinto en el celular).
 3. **Agregar las elegidas:** si una fila tiene un error, no se agrega ninguna y se marca cuál. Después, los turnos que vienen con su nombre tal cual quedan a su nombre en la próxima pasada de la sincronización; si el título trae algo más («Lucía Fernández manos»), se confirma en Verificación, donde ella aparece primera.
 
 Solo lee el Calendar: no cambia ni borra ningún evento. Se puede usar más de una vez: las que ya se agregaron no vuelven a aparecer.
@@ -275,7 +334,7 @@ En la vista del día:
 - Tiene siempre el mismo alto: sin zoom entra el día entero. Con − + (o con dos dedos en el celular, o Ctrl + rueda en la compu) se acerca y se recorre para arriba y para abajo.
 
 En el panel de **Verificación**, los pendientes de la clienta del turno («clienta que no está en la lista», «nombre compuesto», «el teléfono es de otra clienta») tienen estas opciones:
-- **Agregar clienta:** nombre, apellido y teléfono vienen del título y se pueden corregir. Se crea la clienta y el turno queda a su nombre, también en el título del Calendar.
+- **Agregar clienta:** nombre, apellido y teléfono vienen del título y se pueden corregir (el apellido y el teléfono son opcionales). Se crea la clienta y el turno queda a su nombre, también en el título del Calendar.
 - **Es otra clienta:** sugiere las parecidas y tiene un buscador. Si el turno traía un teléfono y la clienta no tenía, se le guarda.
 - **Teléfono que no está en su ficha:** si desde el celular agendan «Julieta Martinez 1144455676» y Julieta ya está en la lista sin ese número (o con otro), el turno queda a su nombre y aparece acá con **Es ella: guardar el teléfono** (o **cambiarle el teléfono**): el número pasa a su ficha y el título queda «Julieta Martínez - Juli». Si es otra persona que se llama igual, **Agregar clienta** viene con el número cargado. Hasta confirmarlo, el número queda en el título; si se lo cargan en Clientas, el pendiente se cierra solo.
 - El número va con la característica: «11 4445-5676» o «1144455676». Con el 15 y sin el 11 no se puede leer: en Verificación aparece en Teléfono, y al guardar pide completarlo.
@@ -301,16 +360,37 @@ En modo solo lectura la agenda se puede ver, pero no agendar.
 
 Pestaña **Recordatorios**: los turnos de **mañana**, un renglón por clienta, para mandarle el recordatorio por WhatsApp. Con ◀ ▶ se ve otro día (desde hoy): por ejemplo, el sábado se pueden mandar los del lunes, o el lunes a la mañana los de ese día. Si un día no tiene turnos, lo dice (y si el local está cerrado) y ofrece el próximo que tenga.
 
-- **WhatsApp:** abre el chat de la clienta con el mensaje ya escrito (su nombre, el día y la hora de su primer turno) en una pestaña aparte, siempre la misma. Se revisa, se toca enviar en WhatsApp y se vuelve a la lista: el renglón ya queda como **Enviado**, con la hora.
+- **WhatsApp:** abre el chat de la clienta en la **app de WhatsApp** (la de la compu o la del celular) con el mensaje ya escrito (su nombre, el día y la hora de su primer turno). La primera vez el navegador pregunta si puede abrir WhatsApp: tildar «Permitir siempre» y aceptar. Se revisa, se toca enviar en WhatsApp y se vuelve a la lista: el renglón ya queda como **Enviado**, con la hora.
+- **Compu sin la app de WhatsApp:** arriba de la lista, **¿Esta compu no tiene la app? Usar WhatsApp Web** hace que en esa compu los botones abran WhatsApp Web, en una pestaña aparte (siempre la misma; la primera vez pide escanear el código con el celular del local). Se guarda en el navegador, así que cada compu y el celular eligen lo suyo; **Usar la app de WhatsApp** lo vuelve atrás.
 - **Ya se lo mandé:** para marcarlo sin abrir WhatsApp (por ejemplo, si se le avisó desde el celular). **Desmarcar** lo vuelve a pendiente; **Abrir de nuevo** abre el chat sin cambiar nada.
 - **Varios turnos el mismo día** (seguidos, en simultáneo o cargados aparte): un solo mensaje con la hora del primero.
 - **Si se reprograma** después de avisarle, o el turno pasa a otra clienta, vuelve a pendiente: «Se le avisó para las 15:00 y ahora es a las 17:30: mandale el horario nuevo». Otro turno más tarde ese mismo día no cambia el mensaje, así que sigue como enviado.
 - **Sin teléfono:** aparece igual, con «No tiene teléfono cargado» y **Cargarlo**, que abre su ficha y al guardar vuelve a la lista.
 - **Sin clienta:** los turnos que todavía no tienen una clienta vinculada (esperan en Verificación) aparecen abajo, con un link a la Agenda de ese día.
 - Los turnos cancelados (borrados en el Calendar o vueltos a `LIBRE`) no aparecen.
-- **El mensaje** se cambia en Nosotras → Avanzados → **Mensaje de los recordatorios**. Al principio es: «¡Hola, {nombre}! Te recordamos tu turno para {dia} a las {hora}. ¡Te esperamos!», donde `{dia}` es «mañana martes 8/12», «hoy» o «el lunes 14/12» según cuándo se manda.
+- **El mensaje** se cambia (y se ve cómo queda) en Nosotras → Avanzados → **Mensaje de los recordatorios**; en la lista no se muestra, para que no ocupe lugar. Al principio es: «¡Hola, {nombre}! Te recordamos tu turno para {dia} a las {hora}. ¡Te esperamos!», donde `{dia}` es «mañana martes 8/12», «hoy» o «el lunes 14/12» según cuándo se manda.
 
 ---
+
+## Cumpleaños
+
+En la **ficha de cada clienta** (Clientas → Editar) se carga el **cumpleaños**: día y mes, y el año si se sabe (para saber cuántos cumple). Es opcional; vacío lo borra (RF24).
+
+- **La tortita:** el día que alguna cumple, arriba a la derecha (en todas las pantallas) aparece una tortita chiquita. Con un puntito mientras falte saludar a alguna. Al pasar el mouse muestra quiénes cumplen (y cuántos, si se sabe el año); tocándola se abre **Cumpleaños**.
+- **En Clientas**, arriba de la lista: «Hoy cumple Caro Vega» (o cuántas), «Ayer cumplió… y no se la saludó» o, si no hay, cuál es el próximo.
+- **Clientas → Cumpleaños:** las que cumplen hoy y las de **ayer que no se saludaron** (todavía se está a tiempo), cada una con **WhatsApp** (el saludo con el regalo, como en Recordatorios: app o WhatsApp Web), **Ya se lo mandé** y **Desmarcar**. Queda anotado por año (tabla `saludos_cumple`). Debajo, los **próximos cumpleaños** del mes y a cuántas les falta cargarlo.
+- **Regalo y mensaje:** arriba, **Cambiar el regalo o el mensaje**. El regalo va como en el mensaje («un 15% de descuento», «un esmaltado de regalo»); el mensaje usa `{nombre}` y `{regalo}`. Al principio: «¡Feliz cumpleaños, {nombre}! 🎂 Para festejarlo te regalamos {regalo} en tu próximo turno. ¡Te esperamos!». Se guardan en `config.json` (`regalo_cumple` y `mensaje_cumple`, solo si no son los de siempre).
+- Quien cumple el **29 de febrero**, los años que no son bisiestos aparece el 28.
+
+## Invitar a volver
+
+En **Clientas**, arriba de la lista, dice cuántas clientas **no vienen hace más de un mes y no tienen próximo turno** (RF23). Tocándolo se abre **Invitar a volver**:
+
+- **El último turno** de cada clienta es el último turno activo suyo que ya empezó (los cancelados y los ignorados no cuentan), de los que anotó el sistema: cuenta **desde que se usa**, así que la primera aparece un mes después de empezar (lo de antes del sistema no se busca). Aparece cuando pasó un mes desde ese día (el 10/11 → desde el 10/12) y no tiene ningún turno agendado. Primero las que vinieron hace menos. La ficha de cada clienta muestra su último turno y el próximo.
+- **WhatsApp:** abre el chat con el mensaje del descuento, igual que en Recordatorios (app o WhatsApp Web), y la marca como **Invitada**. **Ya se lo mandé** la marca sin abrir el chat y **Desmarcar** la vuelve a pendiente. Sin teléfono, aparece con **Cargarlo**.
+- **Ignorar:** por esta vez. Pasa a «ignoradas por esta vez» (abajo, con **Volver a mostrar**). Lo que se hizo con cada una vale para su último turno: si saca turno, viene y pasa otro mes sin volver, aparece de nuevo como pendiente.
+- **Descuento y mensaje:** arriba, **Cambiar el descuento o el mensaje**. El descuento se escribe como va en el mensaje («10%» o «$5.000»; un número solo no, porque no se sabe si es % o $). El mensaje usa `{nombre}` y `{descuento}` y se ve cómo queda al escribir. Se guardan en `config.json` (`descuento_volver` y `mensaje_volver`, solo si no son los de siempre).
+- **Al pasar al local** (Paso 2 de Pase al local) lo que se marcó mientras se probaba se reinicia, junto con los turnos.
 
 ## Nosotras: empleadas, horarios y días sin trabajar
 
@@ -335,18 +415,36 @@ En la pantalla, pestaña **Nosotras**, con dos partes: **Empleadas** y **Avanzad
 
 ### Avanzados
 
+- **Resumen de la semana** (arriba de todo, con su propia contraseña): ver [Resumen de la semana](#resumen-de-la-semana).
 - **Feriados y días sin trabajar:** uno o varios días, con un motivo («Navidad», «Vacaciones»), y **¿Quién no trabaja?**:
   - **Todas:** el local no abre. En el Calendar aparece «FERIADO - motivo» (o «CERRADO - motivo») de todo el día para que lo vean todas, no se ofrecen turnos ni LIBRE, y lo que se agende es sobreturno.
   - **Una empleada:** solo ella no trabaja. En el Calendar aparece «NO DISPONIBLE - motivo - Juli» de todo el día, con su color; esos días no tiene LIBRE y al agendarla avisa. El motivo no puede ser el nombre de una empleada (el título se confundiría).
   - En los dos casos, los turnos que ya estaban no se borran: quedan en Verificación. Con «Quitar» se saca del Calendar; si ya empezó, «Quitar desde hoy» deja como estaban los días que pasaron.
-  - Se guardan en `config.json` como `"dias_cerrados"` (los de una empleada, con `"empleada_id"`).
+  - Se guardan en `config.json` como `"dias_cerrados"` (los de una empleada, con `"empleada_id"`). Para unas horas, ver Bloqueos de unas horas.
+- **Bloqueos de unas horas** (ahora en el mismo formulario que los días, eligiendo «Unas horas»): para cuando alguien no está un rato (médico, trámite) o el local cierra unas horas. **¿Quién no está?** (una empleada o todo el local), el día, **desde y hasta qué hora** y el motivo (opcional; no puede ser el nombre de una empleada). En el Calendar queda «NO DISPONIBLE - motivo - Juli» con su color, o «CERRADO - motivo» para todo el local, con ese horario. En ese rato no hay `LIBRE`, y los turnos que ya estaban no se borran: quedan en Verificación. La lista de abajo muestra los que vienen, con **Quitar** (si ya empezó no se borra). Cada cambio llega por mail.
 - **Horario del local:** por día, a qué hora abre, a qué hora cierra y el último turno (la hora más tarde en que empieza un turno), o «No abre». Fuera de ese horario no se ofrecen turnos ni LIBRE; si hace falta, se agenda como sobreturno. Es lo único que define el sobreturno: el horario de cada empleada no cuenta (si no trabaja a esa hora, avisa y pide confirmar). Mientras no se guarde, rige el último turno de siempre (`"ultimo_turno"`, 18:30) para todos los días, y Empleadas avisa que falta. Se guarda en `config.json` como `"horario_local"`.
 - **Mensaje de los recordatorios:** el texto que queda escrito en WhatsApp desde [Recordatorios](#recordatorios). Las marcas `{nombre}`, `{dia}` y `{hora}` se agregan tocándolas y la vista previa muestra cómo le llega a una clienta. **Volver al mensaje de siempre** deshace los cambios. Se guarda en `config.json` como `"mensaje_recordatorio"` (solo si es distinto del de siempre).
-- **Mails:** cada cambio que se hace en Avanzados (agregar o sacar un feriado o día sin trabajar, guardar el horario del local, cambiar el mensaje de los recordatorios) llega por mail al mail del calendario (`calendario_id`; si es un calendario compartido, a la cuenta con la que se inició sesión), con lo que cambió. Lo que se cambia en Empleadas no manda mail. Los mails se mandan con Gmail desde la misma cuenta de Google: hace falta habilitar **Gmail API** en Google Cloud y aceptar el permiso de mandar mails al iniciar sesión (ver [Mails de Avanzados](#mails-de-avanzados)). Si un mail no sale (sin internet, falta el permiso), queda guardado y la sincronización lo reintenta sola; Avanzados avisa cuántos faltan y por qué.
+- **Mails:** cada cambio que se hace en Avanzados (agregar o sacar un feriado, un día sin trabajar o un bloqueo de unas horas, guardar el horario del local, cambiar el mensaje de los recordatorios) llega por mail al mail del calendario (`calendario_id`; si es un calendario compartido, a la cuenta con la que se inició sesión), con lo que cambió. Lo que se cambia en Empleadas no manda mail. Los mails se mandan con Gmail desde la misma cuenta de Google: hace falta habilitar **Gmail API** en Google Cloud y aceptar el permiso de mandar mails al iniciar sesión (ver [Mails de Avanzados](#mails-de-avanzados)). Si un mail no sale (sin internet, falta el permiso), queda guardado y la sincronización lo reintenta sola; Avanzados avisa cuántos faltan y por qué.
 - Los `LIBRE` de cada una están en el Calendar desde hoy hasta dentro de 2 meses; no se elige en la pantalla.
 - En `"modo_solo_lectura": true`, los cambios se guardan pero los `LIBRE` del Calendar se actualizan recién al desactivarlo.
 
 ---
+
+## Resumen de la semana
+
+En **Nosotras → Avanzados → Resumen de la semana** (RF25). Tiene **su propia contraseña**, distinta de la del sistema (esa la saben todas): la primera vez se crea ahí mismo. Se guarda cifrada en `config.json` (`clave_resumen`); queda abierto 20 minutos (cada vez que se usa, 20 más) y con **Cerrar** se vuelve a pedir.
+
+- **Semana o mes**, con ‹ › para ir a los anteriores (no antes de que se usara el sistema). La semana va de **lunes a sábado**: el domingo no cuenta para nada (tampoco en el mes). Si todavía no terminó, cuenta también los turnos agendados que faltan y, en vez de restar, muestra el número de la anterior.
+- **Arriba:** turnos, clientas atendidas y clientas nuevas, cada una comparada con la semana (o el mes) anterior.
+- **Por empleada:** los turnos de cada una. En la semana, comparados con **su promedio por semana del mes anterior** (el mes antes del sábado, desde que se usa el sistema; con menos de una semana de datos no se compara); en el mes, con el mes anterior. Las barras van con el **color de agenda** de cada una.
+- **Invitar a volver: ¿sirve el descuento?** Las invitaciones mandadas y cuántas invitadas volvieron (vinieron a un turno después del mensaje); desde que se usa, el porcentaje y cuántas ya sacaron turno. **Por descuento**: cada mensaje queda anotado con el descuento que decía (tabla `historial_invitaciones`), así se ve si con 15% vuelven más que con 10%.
+- **Clientas nuevas:** las que se agregaron a la lista (con link a su ficha).
+- **Últimas 8 semanas** (o 6 meses): los turnos de cada una en barras; tocando una se va a esa.
+- **Día por día:** la franja de cada empleada (de su primer turno a que terminó el último), con su color de agenda, y cuántos turnos tuvo.
+- **Más datos:** cumpleaños saludados y turnos todavía sin clienta.
+- **PDF y mail:** **Abrir el PDF** (se puede guardar o imprimir) y **Mandarlo por mail**. El PDF lo arma el sistema solo (`turnos/pdf.py`, sin instalar nada).
+- **Cada sábado**, 2 horas después de que empezó el último turno del día (y no antes de que termine; si no hubo turnos, a las 17), la sincronización manda el resumen de la semana por mail con el PDF adjunto: al mail del calendario o al que se elija en **Opciones del mail y la contraseña**, donde también se apaga (`resumen_por_mail`, `mail_resumen` en `config.json`). Si la PC estaba apagada, sale apenas se prende (solo el de la última semana). Las semanas de antes de la fecha de implementación no se mandan.
+- **¿Te olvidaste la contraseña?** En la carpeta del sistema, abrí `config.json`, borrá el renglón de `"clave_resumen"` y guardá. Al entrar de nuevo, se crea una nueva.
 
 ## Sesión de Google
 
@@ -379,6 +477,28 @@ python -m turnos.sincronizar             # queda andando (Ctrl+C para cortar)
 
 ---
 
+## Pase al local
+
+Para pasar del modo de prueba a usar el sistema en el local, sin riesgo para el Calendar real. Se hace desde **Nosotras → Pase al local**, que muestra qué falta y deja los botones de cada paso. Lo que ya pasó en el Calendar no se toca nunca (RNF9).
+
+**Antes (una sola vez, en la PC del local):**
+1. Clonar el proyecto, instalar (`pip install -r requirements-dev.txt`) y copiar `config.example.json` a `config.json`. Dejar `"modo_solo_lectura": true`.
+2. En Google Cloud, con la cuenta del local en **Usuarios de prueba**: habilitar Calendar, Gmail y Sheets API y crear el cliente «App de escritorio» (`credenciales/client_secret.json`).
+3. Iniciar sesión con la cuenta del local (`py -m turnos.cli_google login`, o el aviso de la pantalla) aceptando **todos** los permisos. Con la app en modo Prueba la sesión dura 7 días: la pantalla avisa dos días antes y se renueva con un botón.
+4. `calendario_id` del local en `config.json`, y en Nosotras: las **empleadas reales** (nombre, color, horarios) y el **horario del local**. Los colores se vuelven a elegir en el calendario del local: las etiquetas tienen IDs distintos en cada calendario. Con `py -m turnos.cli_google colores` se revisa si los `LIBRE` viejos traen un `colorId` clásico; si para una misma empleada conviven los dos, hay que soportar los dos.
+5. En Clientas → **Importar del Calendar** (con la lista de contactos del celular del local, si se consigue) y, si se quiere, **Crear la hoja**.
+6. Dejarlo como programa: `py -m turnos.escritorio instalar` (ver [Abrirlo como un programa](#abrirlo-como-un-programa-windows)), así se abre solo al prender la PC.
+
+**Paso 1 · Dejarlo andando unos días** (con el ícono AgenditaMia o `py -m turnos.web`, en solo lectura). El sistema lee el Calendar y anota, pero no escribe nada. La pantalla cuenta los días («día 3»), muestra la última pasada y cuántos pendientes hay en Verificación. Mientras tanto se revisa que lo que ve coincida con lo que hay.
+
+**Paso 2 · Fijar la fecha de implementación.** Elegir desde qué día (hoy hasta dentro de 30 días) y confirmar. El sistema frena la sincronización un momento y: (a) guarda una **copia de la base** en `datos/copias/turnos-AAAAMMDD-HHMMSS.db`, (b) **reinicia lo que anotó mirando** (turnos, `LIBRE`, bloqueos, pendientes de Verificación, recordatorios marcados e invitadas a volver; las clientas, las empleadas y la hoja se quedan) y (c) guarda la fecha en `config.json`. Después la sincronización lee el Calendar de nuevo. Solo en modo solo lectura.
+
+**Paso 3 · Migrar y habilitar la escritura.** **Ver el plan** (no cambia nada) muestra qué series `LIBRE` se cortan, qué turnos ya agendados se copian como eventos sueltos y qué no se toca. Después, marcar que se revisó y **Migrar y habilitar la escritura**: corre en segundo plano con la sincronización pausada (la pantalla va mostrando el avance, y no hay que cerrarla): copia, verifica las copias, corta las series, crea los `LIBRE` sueltos y **recién al final** saca `modo_solo_lectura`. Si algo falla, queda en solo lectura y se puede volver a correr sin duplicar nada. Es lo mismo que `py -m turnos.cli_google migrar-libres`, que sigue andando por consola.
+
+**Después:** revisar Verificación y mandar un recordatorio de prueba a un número real. Con el programa instalado, el sistema se abre solo cada vez que se prende la PC del local.
+
+---
+
 ## Probar la Etapa 3 en la PC
 
 Con el calendario de prueba (el principal de la cuenta personal de Julieta) y con la pantalla del sistema cerrada:
@@ -399,7 +519,7 @@ Con el calendario de prueba (el principal de la cuenta personal de Julieta) y co
 
 ## Mails de Avanzados
 
-Cada cambio de Nosotras → Avanzados llega por mail al mail del calendario. Para que salgan, una sola vez:
+Cada cambio de Nosotras → Avanzados llega por mail al mail del calendario, y cada sábado el [resumen de la semana](#resumen-de-la-semana). Para que salgan, una sola vez:
 
 1. En [console.cloud.google.com](https://console.cloud.google.com), en el mismo proyecto del sistema: **APIs y servicios → Biblioteca → Gmail API → Habilitar**.
 2. Cerrar el sistema (Ctrl+C) y volver a iniciar sesión con Google: `py -m turnos.cli_google login`. Elegir la misma cuenta y **aceptar todos los permisos**: ahora aparece también el de enviar correo («Enviar correo electrónico en tu nombre»). El sistema solo manda; no lee ni borra mails.

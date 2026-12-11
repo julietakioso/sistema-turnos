@@ -8,11 +8,15 @@ no pueda mandar cambios en nombre de la usuaria.
 from __future__ import annotations
 
 import colorsys
+import hashlib
 import hmac
+import io
+import mimetypes
 import os
 import re
 import secrets
 import sqlite3
+import threading
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -21,7 +25,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
-from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, send_file, session, url_for
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from turnos import resumen as res
+from turnos.resumen_pdf import armar_pdf
 
 from turnos.agendar import (
     DURACIONES,
@@ -43,6 +51,7 @@ from turnos.agendar import (
 from turnos.base_datos import conectar
 from turnos.calendario_google import ClienteCalendar, nuevo_id_evento
 from turnos.clientas import (
+    MESES,
     ClientaNoEncontradaError,
     DatosClientaInvalidosError,
     guardar_clienta,
@@ -50,7 +59,19 @@ from turnos.clientas import (
     limpiar_nombre,
     listar_clientas,
     obtener_clienta,
+    partes_del_cumple,
 )
+from turnos.cumples import (
+    Cumple,
+    RegaloInvalidoError,
+    cumpleanios,
+    cumples_de_hoy,
+    desmarcar_saludo,
+    leer_mensaje_cumple,
+    leer_regalo,
+    marcar_saludo,
+)
+from turnos.cumples import armar_mensaje as armar_mensaje_cumple
 from turnos.correo import (
     Enviador,
     cambios_del_horario_local,
@@ -60,7 +81,15 @@ from turnos.correo import (
     mandar_pendientes,
     sin_mandar,
 )
-from turnos.config import SEMANAS_DE_LIBRE, ConfigError, cargar_config, empleadas_de_ejemplo, guardar_config
+from turnos.correo import obtener as obtener_correo
+from turnos.config import (
+    SEMANAS_DE_LIBRE,
+    ConfigError,
+    cargar_config,
+    empleadas_de_ejemplo,
+    es_mail,
+    guardar_config,
+)
 from turnos.editar import TurnoEditado, TurnoParaEditar, editar_turno, turno_para_editar
 from turnos.importar import (
     MAX_MESES_ATRAS,
@@ -109,14 +138,37 @@ from turnos.local import (
     dia_sin_trabajar,
     ultimo_inicio_del_dia,
     describir_dias,
+    describir_horas,
+    es_bloqueo_de_horas,
     horario_sugerido,
+    leer_bloqueo_horas,
     leer_dia_cerrado,
     leer_horario_local,
     motivo_cerrado,
+    titulo_bloqueo_horas,
     titulo_dia_cerrado,
     turnos_fuera_del_horario,
 )
-from turnos.modelos import MAX_MENSAJE_RECORDATORIO, MENSAJE_RECORDATORIO, ConfigSistema, DiaCerrado, Empleada
+from turnos.modelos import (
+    MAX_DESCUENTO,
+    MAX_MENSAJE_RECORDATORIO,
+    MAX_REGALO,
+    MENSAJE_CUMPLE,
+    MENSAJE_RECORDATORIO,
+    MENSAJE_VOLVER,
+    ConfigSistema,
+    DiaCerrado,
+    Empleada,
+)
+from turnos.pase import (
+    PaseError,
+    TrabajoPase,
+    estado_del_pase,
+    fijar_fecha_de_implementacion,
+    migrar_y_habilitar_escritura,
+    texto_del_plan,
+)
+from turnos.migracion import planificar
 from turnos.pendientes import OpcionesDelPendiente, opciones_del_pendiente
 from turnos.pendientes import cancelar as cancelar_del_pendiente
 from turnos.pendientes import dejar_asi as dejar_asi_los_turnos
@@ -151,8 +203,11 @@ from turnos.sesion_google import DURACION_EN_PRUEBA, ErrorGoogle
 from turnos.sesion_web import LoginGoogle, aviso_de_sesion
 from turnos.sincronizacion import MOTIVOS_TEXTO
 from turnos.telefonos import (
+    ABRIR_EN_APP,
+    ABRIR_EN_WEB,
     PAISES_TELEFONO,
     formatear_telefono_visual,
+    generar_link_whatsapp,
     prefijo_telefono,
     separar_telefono_para_formulario,
 )
@@ -174,6 +229,18 @@ from turnos.verificacion import (
     pasar_a_bloqueo,
     vincular_clienta,
 )
+from turnos.volver import (
+    DescuentoInvalidoError,
+    ParaVolver,
+    anotar,
+    leer_descuento,
+    leer_mensaje_volver,
+    para_volver,
+    pendientes,
+    turnos_de_la_clienta,
+)
+from turnos.volver import armar_mensaje as armar_mensaje_volver
+from turnos.volver import desmarcar as desmarcar_invitacion
 
 PESTANAS: tuple[tuple[str, str], ...] = (
     ("agenda", "Agenda"),
@@ -185,11 +252,42 @@ PREFIJOS = {region: prefijo_telefono(region) for region, _ in PAISES_TELEFONO}
 COLOR_DESCONOCIDO = "#a38a97"
 _COLOR_HEX = re.compile(r"^#[0-9a-fA-F]{3,8}$")
 _DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
+_DIAS_CHICOS = ("LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM")
 NOMBRE_ARCHIVO_CLAVE = ".clave_sesion"
 # Con qué datos se muestra el mensaje de los recordatorios de ejemplo (Avanzados y el mail del cambio).
 EJEMPLO_MENSAJE = {"nombre": "Ana", "hora": "15:00"}
 # El mail de un cambio de Avanzados lo manda la pantalla en el momento; la sincronización lo toma solo si no salió.
 RESERVA_CORREO = timedelta(minutes=2)
+ABIERTO_RESUMEN = timedelta(minutes=20)  # con la contraseña del resumen puesta: después se vuelve a pedir
+MIN_CLAVE_RESUMEN = 4
+MAX_CLAVE_RESUMEN = 100
+MAX_MAIL_RESUMEN = 100
+
+
+def _huella(clave_cifrada: str) -> str:
+    """Para la sesión: si se cambia la contraseña del resumen, lo que estaba abierto se cierra."""
+    return hashlib.sha256(clave_cifrada.encode("utf-8")).hexdigest()[:16]
+
+
+def _clave_correcta(clave_cifrada: str, escrita: str) -> bool:
+    """Si alguien tocó a mano «clave_resumen» en config.json y quedó mal, no rompe: no entra (y se borra ese
+    renglón para crear una nueva)."""
+    try:
+        return bool(clave_cifrada) and check_password_hash(clave_cifrada, escrita)
+    except (ValueError, TypeError):
+        return False
+
+
+def _problema_de_clave(clave: str, repetida: str, config: ConfigSistema) -> dict[str, str] | None:
+    if len(clave) < MIN_CLAVE_RESUMEN:
+        return {"clave": f"Que tenga por lo menos {MIN_CLAVE_RESUMEN} letras o números."}
+    if len(clave) > MAX_CLAVE_RESUMEN:
+        return {"clave": f"Que tenga hasta {MAX_CLAVE_RESUMEN} letras o números."}
+    if hmac.compare_digest(clave, config.password_local):
+        return {"clave": "Tiene que ser distinta de la contraseña para entrar al sistema (esa la saben todas)."}
+    if clave != repetida:
+        return {"repetir": "No coinciden: escribila igual las dos veces."}
+    return None
 # Lo elegido en el formulario de la Agenda: se conserva al cambiar de día (y al volver de un pendiente).
 CLAVES_SELECCION = ("clienta_id", "clienta_nombre", "servicio", "modo", "empleada", "dur", "inicio", "manual",
                     "a", "da", "b", "db", "inicio_a")
@@ -225,6 +323,16 @@ def _verificar_csrf() -> None:
     recibido = request.form.get("csrf", "")
     if not esperado or not hmac.compare_digest(recibido, esperado):
         abort(400, description="El formulario venció. Volvé a cargar la página y probá de nuevo.")
+
+
+mimetypes.add_type("application/manifest+json", ".webmanifest")  # la ficha del programa (ícono, nombre, colores)
+
+COOKIE_WHATSAPP = "whatsapp"  # en cada compu: «web» si los recordatorios se abren en WhatsApp Web y no en la app
+DURACION_COOKIE_WHATSAPP = 10 * 365 * 24 * 3600
+
+
+def _whatsapp_de_esta_compu() -> str:
+    return ABRIR_EN_WEB if request.cookies.get(COOKIE_WHATSAPP) == ABRIR_EN_WEB else ABRIR_EN_APP
 
 
 def _es_ruta_interna(destino: str | None) -> bool:
@@ -293,6 +401,21 @@ def _fecha_larga(fecha: date, hoy: date) -> str:
         texto += f" de {fecha.year}"
     cerca = {hoy: "Hoy", hoy + timedelta(days=1): "Mañana", hoy - timedelta(days=1): "Ayer"}.get(fecha)
     return f"{cerca}, {texto[0].lower()}{texto[1:]}" if cerca else texto
+
+
+def _dia_en_texto(fecha: date, hoy: date) -> str:
+    """«martes 10 de noviembre», «ayer, miércoles 9 de diciembre» o «10 de noviembre de 2025» si es de otro año."""
+    texto = _fecha_larga(fecha, hoy)
+    return texto[0].lower() + texto[1:]
+
+
+def _hace_cuanto(ultimo: date, hoy: date) -> tuple[str, str]:
+    """Cuánto hace que vino, en número y unidad: («1», «mes»), («3», «meses») o («+1», «año»)."""
+    meses = (hoy.year - ultimo.year) * 12 + hoy.month - ultimo.month - (hoy.day < ultimo.day)
+    if meses >= 12:
+        return "+1", "año"
+    meses = max(meses, 1)
+    return str(meses), "mes" if meses == 1 else "meses"
 
 
 def _dia_y_hora(momento: datetime, hoy: date) -> str:
@@ -392,13 +515,21 @@ def crear_app(
     fabrica_correo: Callable[[], Enviador] | None = None,
     fabrica_hoja: Callable[[], ClienteHoja] | None = None,
     login_google: LoginGoogle | None = None,
+    fabrica_cliente_escritura: Callable[[ConfigSistema], ClienteCalendar] | None = None,
+    version: str | None = None,
+    apagar: Callable[[], None] | None = None,
+    token_apagado: str | None = None,
 ) -> Flask:
     """Arma la pantalla. Con ``ruta_config`` se habilita Nosotras (alta, edición y baja de empleadas);
     ``leer_colores`` trae los colores del calendario de Google para elegir el de cada empleada.
     ``espera_sincronizar``: segundos que el botón «Sincronizar» espera la pasada antes de seguir.
     ``fabrica_correo``: manda los mails con los cambios de Avanzados (Gmail).
     ``fabrica_hoja``: pasa la lista de clientas a la hoja de Google Sheets (RF20).
-    ``login_google``: iniciar (o renovar) la sesión de Google desde la pantalla, sin la consola (RNF3)."""
+    ``login_google``: iniciar (o renovar) la sesión de Google desde la pantalla, sin la consola (RNF3).
+    ``fabrica_cliente_escritura``: cliente de Google que puede escribir (con la config en modo escritura) para la
+    migración del pase al local (Etapa 7).
+    ``version``, ``apagar`` y ``token_apagado``: para el programa de escritorio (``turnos.escritorio``), que pregunta
+    con qué código está andando y lo reinicia después de una actualización."""
     if not config.password_local.strip():
         raise ValueError("Falta 'password_local' en config.json: es la contraseña para entrar al sistema.")
     ruta = Path(ruta_base_datos)
@@ -440,6 +571,8 @@ def crear_app(
             datos["estado_sync"] = presentar_estado_sync(estado)
             datos["volver_aqui"] = _pagina_actual()
             datos["aviso_sesion"] = presentar_aviso_de_sesion(estado, ahora)
+            datos["cumples_hoy"] = [{"nombre": c.clienta.nombre_completo, "edad": c.edad, "saludada": bool(c.saludada)}
+                                    for c in cumples_de_hoy(Repositorio(conexion(), config.zona_horaria), ahora.date())]
         return datos
 
     # ---------------------------------------------------------------- sesión de Google desde la pantalla (RNF3)
@@ -504,9 +637,26 @@ def crear_app(
                                 f"{_dia_y_hora(vence, ahora().date())}.")
         return jsonify(datos)
 
+    # ---------------------------------------------------------------- para el programa de escritorio
+    @app.get("/sistema/estado")
+    def sistema_estado():  # noqa: ANN202
+        """Si el sistema está andando y con qué código (no dice nada de las clientas ni del local)."""
+        return jsonify({"sistema": "turnos", "version": version})
+
+    @app.post("/sistema/apagar")
+    def sistema_apagar():  # noqa: ANN202
+        """Lo cierra el programa de escritorio para abrirlo con el código nuevo. Pide el token que el sistema dejó en
+        ``datos/servidor.json`` al arrancar: una página de internet no lo conoce, así que no lo puede cerrar."""
+        if apagar is None or not token_apagado:
+            abort(404)
+        if not hmac.compare_digest(request.form.get("token", ""), token_apagado):
+            abort(403)
+        threading.Timer(0.2, apagar).start()  # primero responde
+        return jsonify({"apagando": True})
+
     @app.before_request
     def proteger():  # noqa: ANN202
-        if request.endpoint == "static":
+        if request.endpoint in ("static", "sistema_estado", "sistema_apagar"):  # el apagado tiene su propio token
             return None
         if request.method == "POST":
             _verificar_csrf()
@@ -575,8 +725,22 @@ def crear_app(
             busqueda=busqueda,
             resaltar=resaltar,
             recien=recien,
+            para_volver=pendientes(para_volver(repositorio(), ahora())),
+            cumples=aviso_de_cumples(),
             **datos_de_la_hoja(),
         )
+
+    def aviso_de_cumples() -> dict[str, object]:
+        """Para el aviso de Clientas: las de hoy o, si no hay, la próxima."""
+        hoy = ahora().date()
+        c = cumpleanios(repositorio(), hoy)
+        proxima = c.proximos[0] if c.proximos else None
+        cuando = None
+        if proxima is not None:
+            cuando = "mañana" if proxima.fecha == hoy + timedelta(days=1) else f"el {_dia_en_texto(proxima.fecha, hoy)}"
+        return {"hoy": [x.clienta.nombre_completo for x in c.hoy], "ayer": [x.clienta.nombre_completo for x in c.ayer],
+                "faltan": sum(1 for x in c.hoy + c.ayer if x.saludada is None),
+                "proxima": {"nombre": proxima.clienta.nombre_completo, "cuando": cuando} if proxima else None}
 
     # ---------------------------------------------------------------- hoja de Google Sheets (RF20)
     def datos_de_la_hoja() -> dict[str, object]:
@@ -625,11 +789,13 @@ def crear_app(
 
         if request.method == "GET":
             pais, numero = separar_telefono_para_formulario(clienta.telefono if clienta else None)
+            dia, mes, anio = partes_del_cumple(clienta.cumple if clienta else None) or ("", "", None)
             datos = {
                 "nombre": clienta.nombre if clienta else "",
                 "apellido": clienta.apellido if clienta else "",
                 "telefono": numero,
                 "pais": pais,
+                "cumple_dia": str(dia), "cumple_mes": str(mes), "cumple_anio": str(anio or ""),
             }
             return _mostrar_formulario(clienta, datos)
 
@@ -639,9 +805,14 @@ def crear_app(
             "apellido": request.form.get("apellido", ""),
             "telefono": request.form.get("telefono", ""),
             "pais": pais if pais in PREFIJOS else "AR",
+            "cumple_dia": request.form.get("cumple_dia", ""), "cumple_mes": request.form.get("cumple_mes", ""),
+            "cumple_anio": request.form.get("cumple_anio", ""),
         }
         try:
-            guardada = guardar_clienta(conn, clienta_id=clienta_id, **datos)
+            guardada = guardar_clienta(conn, clienta_id=clienta_id, nombre=datos["nombre"], apellido=datos["apellido"],
+                                       telefono=datos["telefono"], pais=datos["pais"],
+                                       cumple=(datos["cumple_dia"], datos["cumple_mes"], datos["cumple_anio"]),
+                                       hoy=ahora().date())
         except DatosClientaInvalidosError as exc:
             return _mostrar_formulario(clienta, datos, exc.errores, exc.clienta_con_mismo_telefono), 422
 
@@ -660,6 +831,13 @@ def crear_app(
 
     def _mostrar_formulario(clienta, datos, errores=None, duplicada=None):  # noqa: ANN001, ANN202
         volver = request.values.get("volver", "")
+        ultimo_texto = proximo_texto = None
+        if clienta is not None:
+            momento = ahora()
+            ultimo, proximo = turnos_de_la_clienta(repositorio(), clienta.id, momento)
+            ultimo_texto = _dia_en_texto(ultimo, momento.date()) if ultimo else None
+            if proximo:
+                proximo_texto = f"{_dia_en_texto(proximo.date(), momento.date())} a las {texto_hora(proximo.time())}"
         return render_template(
             "clienta_form.html",
             pestana_activa="clientas",
@@ -669,7 +847,10 @@ def crear_app(
             duplicada=duplicada,
             paises=PAISES_TELEFONO,
             prefijos=PREFIJOS,
+            meses=MESES,
             volver=volver if _es_ruta_interna(volver) else None,
+            ultimo_turno=ultimo_texto,
+            proximo_turno=proximo_texto,
         )
 
     @app.route("/clientas/nueva", methods=["GET", "POST"])
@@ -1328,13 +1509,14 @@ def crear_app(
         return redirect(url_for("lista_clientas"))
 
     # ================================================================ Recordatorios (RF21)
-    def fila_de_recordatorio(r: Recordatorio, cfg: ConfigSistema, fondos: dict[int, str], hoy: date) -> dict:
+    def fila_de_recordatorio(r: Recordatorio, cfg: ConfigSistema, fondos: dict[int, str], hoy: date,
+                             en: str = ABRIR_EN_APP) -> dict:
         nombres = {e.id: e.nombre for e in cfg.empleadas}
         mensaje = mensaje_para(r, cfg.mensaje_recordatorio, hoy)
         return {
             "clienta_id": r.clienta.id, "nombre": r.clienta.nombre_completo, "nombre_corto": r.nombre, "hora": r.hora,
             "clave_hora": r.clave_hora, "telefono": formatear_telefono_visual(r.clienta.telefono),
-            "mensaje": mensaje, "link": link_para(r, mensaje), "avisado_para": r.avisado_para,
+            "mensaje": mensaje, "link": link_para(r, mensaje, en=en), "avisado_para": r.avisado_para,
             "enviado": _dia_y_hora(r.enviado, hoy) if r.enviado else None,
             "turnos": [{
                 "desde": texto_hora(t.turno.inicio.time()), "hasta": texto_hora(t.turno.fin.time()),
@@ -1352,7 +1534,8 @@ def crear_app(
         dia = recordatorios_del_dia(repo, fecha)
         fondos = _fondos_de_empleadas(cfg)
         nombres = {e.id: e.nombre for e in cfg.empleadas}
-        filas = [fila_de_recordatorio(r, cfg, fondos, hoy) for r in dia.recordatorios]
+        whatsapp_en = _whatsapp_de_esta_compu()
+        filas = [fila_de_recordatorio(r, cfg, fondos, hoy, whatsapp_en) for r in dia.recordatorios]
         sin_clienta = [{
             "desde": texto_hora(t.turno.inicio.time()), "hasta": texto_hora(t.turno.fin.time()), "titulo": t.titulo,
             "empleada": nombres.get(t.turno.empleada_id, ""), "fondo": fondos.get(t.turno.empleada_id, COLOR_DESCONOCIDO),
@@ -1368,9 +1551,23 @@ def crear_app(
             siguiente=(fecha + timedelta(days=1)).isoformat(), filas=filas, enviados=dia.enviados,
             sin_clienta=sin_clienta, proximo=proximo.isoformat() if proximo else None, cerrado=cerrado,
             proximo_texto=f"{DIAS_LARGOS[proximo.weekday()]} {proximo.day}/{proximo.month}" if proximo else None,
-            ejemplo=filas[0]["mensaje"] if filas else None,
-            volver=url_for("recordatorios", fecha=fecha.isoformat()),
+            volver=url_for("recordatorios", fecha=fecha.isoformat()), whatsapp_en=whatsapp_en,
         )
+
+    @app.post("/recordatorios/whatsapp")
+    def elegir_whatsapp():  # noqa: ANN202
+        """En esta compu, los botones abren la app de WhatsApp (lo de siempre) o WhatsApp Web (si no tiene la app).
+        Se guarda en el navegador: cada compu (y el celular) elige lo suyo."""
+        volver = request.form.get("volver", "")
+        respuesta = redirect(volver if _es_ruta_interna(volver) else url_for("recordatorios"))
+        if request.form.get("en") == ABRIR_EN_WEB:
+            respuesta.set_cookie(COOKIE_WHATSAPP, ABRIR_EN_WEB, max_age=DURACION_COOKIE_WHATSAPP, httponly=True,
+                                 samesite="Lax")
+            flash("Listo: en esta compu los recordatorios se abren en WhatsApp Web.", "exito")
+        else:
+            respuesta.delete_cookie(COOKIE_WHATSAPP, httponly=True, samesite="Lax")
+            flash("Listo: en esta compu los recordatorios se abren en la app de WhatsApp.", "exito")
+        return respuesta
 
     def _recordatorio_pedido() -> tuple[int, date]:
         clienta_id = request.form.get("clienta_id", type=int)
@@ -1406,6 +1603,209 @@ def crear_app(
         clienta_id, fecha = _recordatorio_pedido()
         desmarcar(repositorio(), clienta_id=clienta_id, fecha=fecha)
         return _volver_al_recordatorio(clienta_id, fecha, enviado=None)
+
+    # ================================================================ Invitar a volver (Clientas)
+    def fila_para_volver(r: ParaVolver, cfg: ConfigSistema, hoy: date, en: str) -> dict:
+        mensaje = armar_mensaje_volver(cfg.mensaje_volver, nombre=r.nombre, descuento=cfg.descuento_volver)
+        numero, unidad = _hace_cuanto(r.ultimo, hoy)
+        telefono = r.clienta.telefono
+        return {
+            "clienta_id": r.clienta.id, "nombre": r.clienta.nombre_completo,
+            "telefono": formatear_telefono_visual(telefono), "ultimo": r.ultimo.isoformat(),
+            "ultimo_texto": _dia_en_texto(r.ultimo, hoy), "hace": numero, "hace_unidad": unidad, "mensaje": mensaje,
+            "link": generar_link_whatsapp(telefono, mensaje, en=en) if telefono else None,
+            "enviada": _dia_y_hora(r.enviada, hoy) if r.enviada else None,
+        }
+
+    def mostrar_volver(*, descuento_escrito: str | None = None, mensaje_escrito: str | None = None,
+                       errores: dict[str, str] | None = None):  # noqa: ANN202
+        cfg, repo, momento = config_vigente(), repositorio(), ahora()
+        hoy = momento.date()
+        en = _whatsapp_de_esta_compu()
+        lista = para_volver(repo, momento)
+        filas = [fila_para_volver(r, cfg, hoy, en) for r in lista if r.ignorada is None]
+        ignoradas = [fila_para_volver(r, cfg, hoy, en) for r in lista if r.ignorada is not None]
+        descuento = cfg.descuento_volver if descuento_escrito is None else descuento_escrito
+        mensaje = cfg.mensaje_volver if mensaje_escrito is None else mensaje_escrito
+        return render_template(
+            "clientas_volver.html", pestana_activa="clientas", filas=filas, ignoradas=ignoradas,
+            enviadas=sum(1 for f in filas if f["enviada"]), descuento=descuento,
+            descuento_guardado=cfg.descuento_volver,
+            mensaje=mensaje, mensaje_original=MENSAJE_VOLVER, mensaje_cambiado=cfg.mensaje_volver != MENSAJE_VOLVER,
+            vista_mensaje=armar_mensaje_volver(mensaje, nombre=EJEMPLO_MENSAJE["nombre"], descuento=descuento),
+            ejemplo_nombre=EJEMPLO_MENSAJE["nombre"], max_mensaje=MAX_MENSAJE_RECORDATORIO,
+            max_descuento=MAX_DESCUENTO, errores=errores or {}, whatsapp_en=en, volver=url_for("clientas_volver"),
+        )
+
+    @app.get("/clientas/volver")
+    def clientas_volver():  # noqa: ANN202
+        """Las que hace más de un mes que no vienen y no tienen turno: mandarles el descuento o ignorarlas."""
+        return mostrar_volver()
+
+    def _invitacion_pedida(*, con_ultimo: bool = True) -> tuple[int, date]:
+        clienta_id = request.form.get("clienta_id", type=int)
+        ultimo = _fecha(request.form.get("ultimo"))
+        if clienta_id is None or (con_ultimo and ultimo is None):
+            abort(400)
+        try:
+            obtener_clienta(conexion(), clienta_id)
+        except ClientaNoEncontradaError:
+            abort(404)
+        return clienta_id, ultimo or date.min
+
+    def _responder_invitacion(clienta_id: int, **datos: object):  # noqa: ANN202
+        """Desde la pantalla (con JavaScript) responde los datos; sin JavaScript vuelve a la lista."""
+        if request.accept_mimetypes.best == "application/json":
+            return jsonify(datos)
+        return redirect(url_for("clientas_volver", _anchor=f"volver-{clienta_id}"))
+
+    @app.post("/clientas/volver/enviada")
+    def marcar_volver():  # noqa: ANN202
+        """Al abrir el WhatsApp (o con «Ya se lo mandé»): queda anotado para su último turno."""
+        clienta_id, ultimo = _invitacion_pedida()
+        momento = ahora()
+        cuando = anotar(repositorio(), clienta_id=clienta_id, ultimo=ultimo, estado="enviada", ahora=momento,
+                        descuento=config_actual().descuento_volver)
+        return _responder_invitacion(clienta_id, enviado=_dia_y_hora(cuando, momento.date()))
+
+    @app.post("/clientas/volver/pendiente")
+    def desmarcar_volver():  # noqa: ANN202
+        """«Desmarcar» una enviada o «Volver a mostrar» una ignorada."""
+        clienta_id, _ = _invitacion_pedida(con_ultimo=False)
+        desmarcar_invitacion(repositorio(), clienta_id=clienta_id)
+        if request.form.get("de") == "ignoradas":
+            flash(f"Listo: {obtener_clienta(conexion(), clienta_id).nombre_completo} volvió a la lista.", "exito")
+        return _responder_invitacion(clienta_id, enviado=None)
+
+    @app.post("/clientas/volver/ignorar")
+    def ignorar_volver():  # noqa: ANN202
+        """Por esta vez: si después viene y pasa otro mes sin volver, aparece de nuevo."""
+        clienta_id, ultimo = _invitacion_pedida()
+        anotar(repositorio(), clienta_id=clienta_id, ultimo=ultimo, estado="ignorada", ahora=ahora())
+        flash(f"Listo: {obtener_clienta(conexion(), clienta_id).nombre_completo} no aparece más por ahora. Si vuelve "
+              "a venir y pasa otro mes sin turno, aparece de nuevo.", "exito")
+        return redirect(url_for("clientas_volver"))
+
+    @app.post("/clientas/volver/mensaje")
+    def guardar_volver():  # noqa: ANN202
+        cfg = config_actual()
+        descuento_escrito, mensaje_escrito = request.form.get("descuento", ""), request.form.get("mensaje", "")
+        errores: dict[str, str] = {}
+        descuento = mensaje = ""
+        try:
+            descuento = leer_descuento(descuento_escrito)
+        except DescuentoInvalidoError as exc:
+            errores["descuento"] = str(exc)
+        try:
+            original = request.form.get("accion") == "original"
+            mensaje = MENSAJE_VOLVER if original else leer_mensaje_volver(mensaje_escrito)
+        except MensajeInvalidoError as exc:
+            errores["mensaje"] = str(exc)
+        if errores:
+            return mostrar_volver(descuento_escrito=descuento_escrito, mensaje_escrito=mensaje_escrito,
+                                  errores=errores), 422
+        if (descuento, mensaje) == (cfg.descuento_volver, cfg.mensaje_volver):
+            flash("Ya estaba así: no cambió nada.", "exito")
+        else:
+            guardar_config(replace(cfg, descuento_volver=descuento, mensaje_volver=mensaje), ruta_config)
+            de_siempre = mensaje == MENSAJE_VOLVER != cfg.mensaje_volver
+            flash(f"Listo: se guardó. El descuento es {descuento}."
+                  + (" El mensaje volvió a ser el de siempre." if de_siempre else ""), "exito")
+        return redirect(url_for("clientas_volver"))
+
+    # ================================================================ Cumpleaños (Clientas)
+    def fila_de_cumple(c: Cumple, cfg: ConfigSistema, hoy: date, en: str) -> dict:
+        mensaje = armar_mensaje_cumple(cfg.mensaje_cumple, nombre=c.nombre, regalo=cfg.regalo_cumple)
+        telefono = c.clienta.telefono
+        return {
+            "clienta_id": c.clienta.id, "nombre": c.clienta.nombre_completo, "anio": c.fecha.year,
+            "telefono": formatear_telefono_visual(telefono), "edad": c.edad, "dia": c.fecha.day,
+            "mes": MESES[c.fecha.month - 1][:3], "cuando": _dia_en_texto(c.fecha, hoy), "mensaje": mensaje,
+            "link": generar_link_whatsapp(telefono, mensaje, en=en) if telefono else None,
+            "saludada": _dia_y_hora(c.saludada, hoy) if c.saludada else None, "es_ayer": c.fecha < hoy,
+        }
+
+    def mostrar_cumples(*, regalo_escrito: str | None = None, mensaje_escrito: str | None = None,
+                        errores: dict[str, str] | None = None):  # noqa: ANN202
+        cfg, momento = config_vigente(), ahora()
+        hoy = momento.date()
+        en = _whatsapp_de_esta_compu()
+        c = cumpleanios(repositorio(), hoy)
+        de_hoy = [fila_de_cumple(x, cfg, hoy, en) for x in c.hoy + c.ayer]
+        regalo = cfg.regalo_cumple if regalo_escrito is None else regalo_escrito
+        mensaje = cfg.mensaje_cumple if mensaje_escrito is None else mensaje_escrito
+        return render_template(
+            "clientas_cumples.html", pestana_activa="clientas", filas=de_hoy, hoy_iso=hoy.isoformat(),
+            saludadas=sum(1 for f in de_hoy if f["saludada"]),
+            proximos=[fila_de_cumple(x, cfg, hoy, en) for x in c.proximos], sin_cargar=c.sin_cargar,
+            regalo=regalo, regalo_guardado=cfg.regalo_cumple, mensaje=mensaje, mensaje_original=MENSAJE_CUMPLE,
+            mensaje_cambiado=cfg.mensaje_cumple != MENSAJE_CUMPLE,
+            vista_mensaje=armar_mensaje_cumple(mensaje, nombre=EJEMPLO_MENSAJE["nombre"], regalo=regalo),
+            ejemplo_nombre=EJEMPLO_MENSAJE["nombre"], max_mensaje=MAX_MENSAJE_RECORDATORIO, max_regalo=MAX_REGALO,
+            errores=errores or {}, whatsapp_en=en, volver=url_for("cumples"),
+        )
+
+    @app.get("/clientas/cumples")
+    def cumples():  # noqa: ANN202
+        """Las que cumplen hoy (y las de ayer sin saludar), para saludarlas con el regalo, y los próximos."""
+        return mostrar_cumples()
+
+    def _saludo_pedido() -> tuple[int, int]:
+        clienta_id = request.form.get("clienta_id", type=int)
+        anio = request.form.get("anio", type=int)
+        if clienta_id is None or anio is None:
+            abort(400)
+        try:
+            obtener_clienta(conexion(), clienta_id)
+        except ClientaNoEncontradaError:
+            abort(404)
+        return clienta_id, anio
+
+    def _responder_saludo(clienta_id: int, **datos: object):  # noqa: ANN202
+        if request.accept_mimetypes.best == "application/json":
+            return jsonify(datos)
+        return redirect(url_for("cumples", _anchor=f"cumple-{clienta_id}"))
+
+    @app.post("/clientas/cumples/saludada")
+    def marcar_cumple():  # noqa: ANN202
+        """Al abrir el WhatsApp (o con «Ya se lo mandé»): queda anotado por ese año."""
+        clienta_id, anio = _saludo_pedido()
+        momento = ahora()
+        enviado = marcar_saludo(repositorio(), clienta_id=clienta_id, anio=anio, ahora=momento)
+        return _responder_saludo(clienta_id, enviado=_dia_y_hora(enviado, momento.date()))
+
+    @app.post("/clientas/cumples/pendiente")
+    def desmarcar_cumple():  # noqa: ANN202
+        clienta_id, anio = _saludo_pedido()
+        desmarcar_saludo(repositorio(), clienta_id=clienta_id, anio=anio)
+        return _responder_saludo(clienta_id, enviado=None)
+
+    @app.post("/clientas/cumples/mensaje")
+    def guardar_cumples():  # noqa: ANN202
+        cfg = config_actual()
+        regalo_escrito, mensaje_escrito = request.form.get("regalo", ""), request.form.get("mensaje", "")
+        errores: dict[str, str] = {}
+        regalo = mensaje = ""
+        try:
+            regalo = leer_regalo(regalo_escrito)
+        except RegaloInvalidoError as exc:
+            errores["regalo"] = str(exc)
+        try:
+            original = request.form.get("accion") == "original"
+            mensaje = MENSAJE_CUMPLE if original else leer_mensaje_cumple(mensaje_escrito)
+        except MensajeInvalidoError as exc:
+            errores["mensaje"] = str(exc)
+        if errores:
+            return mostrar_cumples(regalo_escrito=regalo_escrito, mensaje_escrito=mensaje_escrito,
+                                   errores=errores), 422
+        if (regalo, mensaje) == (cfg.regalo_cumple, cfg.mensaje_cumple):
+            flash("Ya estaba así: no cambió nada.", "exito")
+        else:
+            guardar_config(replace(cfg, regalo_cumple=regalo, mensaje_cumple=mensaje), ruta_config)
+            de_siempre = mensaje == MENSAJE_CUMPLE != cfg.mensaje_cumple
+            flash(f"Listo: se guardó. El regalo es {regalo}."
+                  + (" El mensaje volvió a ser el de siempre." if de_siempre else ""), "exito")
+        return redirect(url_for("cumples"))
 
     # ================================================================ Nosotras (RF7)
     def repositorio() -> Repositorio:
@@ -1528,6 +1928,7 @@ def crear_app(
 
     def mostrar_avanzados(*, escrito: dict | None = None, errores: dict | None = None,
                           cerrado_escrito: dict | None = None, errores_cerrado: dict | None = None,
+                          bloqueo_escrito: dict | None = None, errores_bloqueo: dict | None = None,
                           mensaje_escrito: str | None = None, error_mensaje: str | None = None):  # noqa: ANN202
         cfg = config_actual()
         filas, sin_cargar = filas_del_horario(cfg, escrito)
@@ -1536,14 +1937,39 @@ def crear_app(
         nombres = {e.id: e.nombre for e in cfg.empleadas}
         cerrados = [{
             "id": d.id, "cuando": describir_dias(d.desde, d.hasta), "motivo": d.motivo, "feriado": d.feriado,
+            "desde": d.desde, "dia_corto": _DIAS_CHICOS[d.desde.weekday()], "dia_num": d.desde.day,
             "empezo": d.desde < hoy, "de_una": d.empleada_id is not None,
-            "quien": "Todas" if d.empleada_id is None else nombres.get(d.empleada_id, "Empleada borrada"),
+            "quien": "Todo el local" if d.empleada_id is None else nombres.get(d.empleada_id, "Empleada borrada"),
             "fondo": fondos.get(d.empleada_id) if d.empleada_id is not None else None,
         } for d in cfg.dias_cerrados if d.hasta >= hoy]
-        quienes = [{"valor": "local", "nombre": "Todas", "fondo": None}] + [
+        quienes = [{"valor": "local", "nombre": "Todo el local", "fondo": None}] + [
             {"valor": str(e.id), "nombre": e.nombre, "fondo": fondos[e.id]} for e in cfg.empleadas]
         pendientes = sin_mandar(repositorio())
         manana = hoy + timedelta(days=1)
+        momento = ahora()
+        bloqueos_horas = [{
+            "id": b.bloqueo.id, "titulo": b.titulo,
+            "quien": nombres.get(b.bloqueo.empleada_id, "Empleada borrada") if b.bloqueo.empleada_id is not None
+            else "Todo el local",
+            "fondo": fondos.get(b.bloqueo.empleada_id) if b.bloqueo.empleada_id is not None else None,
+            "cuando": describir_horas(b.bloqueo.inicio, b.bloqueo.fin, cfg.zona_horaria),
+            "dia": b.bloqueo.inicio.astimezone(cfg.zona_horaria).date(),
+            "dia_corto": _DIAS_CHICOS[b.bloqueo.inicio.astimezone(cfg.zona_horaria).weekday()],
+            "dia_num": b.bloqueo.inicio.astimezone(cfg.zona_horaria).day,
+            "empezo": b.bloqueo.inicio <= momento, "con_evento": bool(b.bloqueo.evento_google_id),
+        } for b in repositorio().bloqueos_entre(momento, momento + timedelta(days=400))
+            if es_bloqueo_de_horas(b.bloqueo, cfg.zona_horaria)]
+        sin_trabajar = sorted(
+            [dict(c, tipo="dia", orden=(c["desde"], 0)) for c in cerrados]
+            + [dict(h, tipo="horas", orden=(h["dia"], 1)) for h in bloqueos_horas], key=lambda x: x["orden"])
+        if bloqueo_escrito:
+            sin = {"cuanto": "horas", "quien": bloqueo_escrito.get("quien", ""), "desde": bloqueo_escrito.get("fecha", ""),
+                   "hasta": "", "hora_desde": bloqueo_escrito.get("desde", ""), "hora_hasta": bloqueo_escrito.get("hasta", ""),
+                   "motivo": bloqueo_escrito.get("motivo", ""), "tipo": ""}
+            errores_sin = {("desde" if k == "fecha" else k): v for k, v in (errores_bloqueo or {}).items()}
+        else:
+            sin = dict({"cuanto": "dia", "hora_desde": "", "hora_hasta": ""}, **(cerrado_escrito or {}))
+            errores_sin = dict(errores_cerrado or {})
         return render_template("nosotras_avanzados.html", pestana_activa="nosotras", subpestana="avanzados",
                                mensaje=cfg.mensaje_recordatorio if mensaje_escrito is None else mensaje_escrito,
                                mensaje_original=MENSAJE_RECORDATORIO, error_mensaje=error_mensaje,
@@ -1557,7 +1983,8 @@ def crear_app(
                                dias_cerrados=cerrados, hoy=hoy.isoformat(), quienes=quienes,
                                mail_para=mail_del_calendario(cfg), mails_sin_mandar=len(pendientes),
                                error_mail=next((c.ultimo_error for c in reversed(pendientes) if c.ultimo_error), None),
-                               cerrado_escrito=cerrado_escrito or {}, errores_cerrado=errores_cerrado or {})
+                               sin_trabajar=sin_trabajar, sin=sin, errores_sin=errores_sin,
+                               resumen_por_mail=cfg.resumen_por_mail, resumen_con_clave=bool(cfg.clave_resumen))
 
     @app.get("/nosotras")
     def lista_empleadas():  # noqa: ANN202
@@ -1566,6 +1993,212 @@ def crear_app(
     @app.get("/nosotras/avanzados")
     def nosotras_avanzados():  # noqa: ANN202
         return mostrar_avanzados()
+
+    # ================================================================ Resumen (Nosotras → Avanzados, con contraseña)
+    def resumen_abierto(cfg: ConfigSistema) -> bool:
+        """Se abrió con su contraseña hace menos de 20 minutos (y no se cambió la contraseña desde entonces)."""
+        hasta = session.get("resumen_hasta")
+        return (bool(cfg.clave_resumen) and session.get("resumen_clave") == _huella(cfg.clave_resumen)
+                and isinstance(hasta, (int, float)) and ahora().timestamp() < hasta)
+
+    def abrir_resumen(cfg: ConfigSistema) -> None:
+        session["resumen_clave"] = _huella(cfg.clave_resumen)
+        session["resumen_hasta"] = (ahora() + ABIERTO_RESUMEN).timestamp()
+
+    def pantalla_resumen(modo: str, status: int = 200, **datos: Any):  # noqa: ANN202
+        return render_template("nosotras_resumen.html", pestana_activa="nosotras", subpestana="avanzados", modo=modo,
+                               min_clave=MIN_CLAVE_RESUMEN, **datos), status
+
+    def periodo_pedido() -> res.Periodo:
+        tipo = "mes" if request.values.get("ver") == "mes" else "semana"
+        try:
+            fecha = date.fromisoformat(request.values.get("fecha", ""))
+        except ValueError:
+            fecha = ahora().date()
+        return res.periodo(tipo, fecha)
+
+    def primer_dia_con_datos(cfg: ConfigSistema) -> date:
+        fila = conexion().execute("SELECT MIN(inicio) FROM turnos WHERE estado = 'activo'").fetchone()
+        primero = datetime.fromisoformat(fila[0]).astimezone(cfg.zona_horaria).date() if fila and fila[0] else None
+        return min(cfg.fecha_implementacion, primero) if primero else cfg.fecha_implementacion
+
+    def destino_del_resumen(cfg: ConfigSistema) -> str | None:
+        return cfg.mail_resumen or mail_del_calendario(cfg)
+
+    def estado_del_mail_semanal(cfg: ConfigSistema, hoy: date) -> dict[str, str] | None:
+        """Cómo salió el último resumen automático (o por qué no)."""
+        mandado = res.leer_mandado(repositorio())
+        if not mandado or mandado.get("primera_vez"):
+            return None
+        sabado = date.fromisoformat(mandado["sabado"])
+        if mandado.get("error"):
+            return {"tipo": "error", "texto": f"El del sábado {sabado.day}/{sabado.month} no se pudo armar. "
+                                              "Mandalo a mano con el botón de arriba."}
+        if "correo" not in mandado:
+            return None
+        try:
+            c = obtener_correo(repositorio(), int(mandado["correo"]))
+        except (TypeError, ValueError, KeyError):  # se borró de la base: no se muestra nada
+            return None
+        if c.enviado is not None:
+            return {"tipo": "ok", "texto": f"El último salió {res.cuando(c.enviado, hoy)} a {c.para}."}
+        return {"tipo": "error", "texto": f"El del sábado {sabado.day}/{sabado.month} todavía no salió."
+                                          + (f" {c.ultimo_error}" if c.ultimo_error else " Se reintenta solo.")}
+
+    def mostrar_resumen(*, errores_opciones: dict | None = None, escrito: dict | None = None,
+                        errores_clave: dict | None = None):  # noqa: ANN202
+        cfg = config_actual()
+        abrir_resumen(cfg)  # cada vez que se usa, 20 minutos más
+        p = periodo_pedido()
+        momento = ahora()
+        hoy = momento.date()
+        repo = repositorio()
+        colores_disponibles(repo, leer_colores, momento)  # los colores de la agenda, al día
+        r = res.armar_resumen(repo, cfg, p, momento)
+        serie = res.tendencia(repo, cfg, p, momento)
+        anterior, siguiente = p.anterior(), p.siguiente()
+        maximo_empleada = max((e.turnos for e in r.por_empleada), default=0) or 1
+        maximo_serie = max((x.turnos for x in serie), default=0) or 1
+        desde_h = min((f.desde.hour for d in r.dias for f in d.franjas), default=9)
+        hasta_h = max((f.hasta.hour + (1 if f.hasta.minute else 0) for d in r.dias for f in d.franjas), default=19)
+        while hasta_h - desde_h < 6:
+            desde_h, hasta_h = max(0, desde_h - 1), min(24, hasta_h + 1)
+
+        def pos(t) -> float:  # noqa: ANN001 - % del ancho de la franja horaria
+            return round(100 * ((t.hour + t.minute / 60) - desde_h) / (hasta_h - desde_h), 2)
+
+        dias = [{"titulo": f"{res.DIAS_CORTOS[d.fecha.weekday()].capitalize()} {d.fecha.day}/{d.fecha.month}",
+                 "turnos": d.turnos, "franjas": [{
+                     "empleada": f.empleada, "texto": f"{res.hora(f.desde)} a {res.hora(f.hasta)}",
+                     "color": r.color(f.empleada),
+                     "turnos": f.turnos, "izq": pos(f.desde), "ancho": max(pos(f.hasta) - pos(f.desde), 1.5)}
+                     for f in d.franjas]} for d in r.dias]
+        horas_escala = [{"hora": h, "izq": round(100 * (h - desde_h) / (hasta_h - desde_h), 2)}
+                        for h in range(desde_h, hasta_h + 1, 1 if hasta_h - desde_h <= 8 else 2)]
+        opciones = escrito or {"por_mail": cfg.resumen_por_mail, "mail": cfg.mail_resumen}
+        return pantalla_resumen(
+            "ver", 422 if (errores_opciones or errores_clave) else 200, r=r, p=p, serie=serie,
+            anterior=anterior if anterior.hasta >= primer_dia_con_datos(cfg) else None,
+            siguiente=siguiente if siguiente.desde <= hoy else None,
+            hoy_periodo=res.periodo(p.tipo, hoy), maximo_empleada=maximo_empleada, maximo_serie=maximo_serie,
+            dias=dias, horas_escala=horas_escala,
+            destino=destino_del_resumen(cfg), por_mail=cfg.resumen_por_mail, opciones=opciones,
+            mail_calendario=mail_del_calendario(cfg), fecha_cambio=min(p.hasta, hoy).isoformat(),
+            errores_opciones=errores_opciones or {}, errores_clave=errores_clave or {},
+            mail_semanal=estado_del_mail_semanal(cfg, hoy), max_mail=MAX_MAIL_RESUMEN)
+
+    @app.get("/nosotras/resumen")
+    def ver_resumen():  # noqa: ANN202
+        cfg = config_actual()
+        if not cfg.clave_resumen:
+            return pantalla_resumen("crear")
+        if not resumen_abierto(cfg):
+            return pantalla_resumen("entrar")
+        return mostrar_resumen()
+
+    @app.post("/nosotras/resumen/crear")
+    def crear_clave_resumen():  # noqa: ANN202
+        cfg = config_actual()
+        if cfg.clave_resumen:  # ya tiene: se cambia desde adentro, con la de antes
+            return redirect(url_for("ver_resumen"))
+        clave, repetida = request.form.get("clave", ""), request.form.get("repetir", "")
+        error = _problema_de_clave(clave, repetida, cfg)
+        if error:
+            return pantalla_resumen("crear", 422, errores=error)
+        cfg = replace(cfg, clave_resumen=generate_password_hash(clave, method="pbkdf2:sha256"))
+        guardar_config(cfg, ruta_config)
+        abrir_resumen(cfg)
+        flash("Listo: quedó guardada la contraseña del resumen. Pedila cada vez que entres acá.", "exito")
+        return redirect(url_for("ver_resumen"))
+
+    @app.post("/nosotras/resumen/entrar")
+    def entrar_resumen():  # noqa: ANN202
+        cfg = config_actual()
+        if not cfg.clave_resumen:
+            return redirect(url_for("ver_resumen"))
+        if not _clave_correcta(cfg.clave_resumen, request.form.get("clave", "")):
+            return pantalla_resumen("entrar", 401, error="Contraseña incorrecta.")
+        abrir_resumen(cfg)
+        return redirect(url_for("ver_resumen"))
+
+    @app.post("/nosotras/resumen/cerrar")
+    def cerrar_resumen():  # noqa: ANN202
+        session.pop("resumen_hasta", None)
+        session.pop("resumen_clave", None)
+        flash("Listo: el resumen quedó cerrado. Para verlo de nuevo hay que poner la contraseña.", "exito")
+        return redirect(url_for("nosotras_avanzados"))
+
+    def resumen_cerrado():  # noqa: ANN202
+        """Si no está abierto, a poner la contraseña (y None si está abierto)."""
+        cfg = config_actual()
+        if resumen_abierto(cfg):
+            return None
+        if request.method == "POST":
+            flash("Pasaron 20 minutos: volvé a poner la contraseña del resumen.", "aviso")
+        return redirect(url_for("ver_resumen"))
+
+    @app.get("/nosotras/resumen/pdf")
+    def pdf_resumen():  # noqa: ANN202
+        if (cerrado := resumen_cerrado()) is not None:
+            return cerrado
+        cfg, p, momento = config_actual(), periodo_pedido(), ahora()
+        repo = repositorio()
+        colores_disponibles(repo, leer_colores, momento)
+        pdf = armar_pdf(res.armar_resumen(repo, cfg, p, momento), res.tendencia(repo, cfg, p, momento))
+        return send_file(io.BytesIO(pdf), mimetype="application/pdf", download_name=res.nombre_del_pdf(p),
+                         as_attachment=False, max_age=0)
+
+    @app.post("/nosotras/resumen/mandar")
+    def mandar_resumen():  # noqa: ANN202
+        if (cerrado := resumen_cerrado()) is not None:
+            return cerrado
+        cfg, p, momento = config_actual(), periodo_pedido(), ahora()
+        repo = repositorio()
+        colores_disponibles(repo, leer_colores, momento)
+        correo_id = res.encolar_resumen(repo, cfg, p, momento, reservado=RESERVA_CORREO, automatico=False)
+        r = mandar_pendientes(repo, config_vigente(), fabrica_correo, momento, solo=[correo_id])
+        volver = redirect(url_for("ver_resumen", ver=p.tipo, fecha=p.desde.isoformat()))
+        if r.enviados:
+            flash(f"Listo: te mandé el resumen a {r.para}, con el PDF.", "exito")
+        else:
+            flash(f"El mail todavía no salió: {r.error or 'se reintenta solo.'}", "aviso")
+        return volver
+
+    @app.post("/nosotras/resumen/opciones")
+    def opciones_resumen():  # noqa: ANN202
+        if (cerrado := resumen_cerrado()) is not None:
+            return cerrado
+        cfg = config_actual()
+        por_mail = request.form.get("por_mail") == "1"
+        mail = " ".join(request.form.get("mail", "").split())
+        if mail and (len(mail) > MAX_MAIL_RESUMEN or not es_mail(mail)):
+            return mostrar_resumen(errores_opciones={"mail": "Revisá el mail (por ejemplo, alguien@gmail.com)."},
+                                   escrito={"por_mail": por_mail, "mail": mail})
+        if (por_mail, mail) == (cfg.resumen_por_mail, cfg.mail_resumen):
+            flash("Ya estaba así: no cambió nada.", "exito")
+        else:
+            guardar_config(replace(cfg, resumen_por_mail=por_mail, mail_resumen=mail), ruta_config)
+            destino = mail or mail_del_calendario(cfg) or "la cuenta de Google del sistema"
+            flash(f"Listo: cada sábado llega a {destino}." if por_mail
+                  else "Listo: el resumen ya no llega por mail (se sigue viendo acá).", "exito")
+        return redirect(url_for("ver_resumen", _anchor="mail-resumen"))
+
+    @app.post("/nosotras/resumen/clave")
+    def cambiar_clave_resumen():  # noqa: ANN202
+        if (cerrado := resumen_cerrado()) is not None:
+            return cerrado
+        cfg = config_actual()
+        f = request.form
+        if not _clave_correcta(cfg.clave_resumen, f.get("actual", "")):
+            return mostrar_resumen(errores_clave={"actual": "No es la contraseña de ahora."})
+        error = _problema_de_clave(f.get("clave", ""), f.get("repetir", ""), cfg)
+        if error:
+            return mostrar_resumen(errores_clave=error)
+        cfg = replace(cfg, clave_resumen=generate_password_hash(f.get("clave", ""), method="pbkdf2:sha256"))
+        guardar_config(cfg, ruta_config)
+        abrir_resumen(cfg)
+        flash("Listo: cambió la contraseña del resumen.", "exito")
+        return redirect(url_for("ver_resumen"))
 
     @app.post("/nosotras/horario")
     def guardar_horario_local():  # noqa: ANN202
@@ -1677,7 +2310,19 @@ def crear_app(
 
     @app.post("/nosotras/cerrados")
     def agregar_dia_cerrado():  # noqa: ANN202
+        return _cargar_dia_cerrado(request.form)
+
+    @app.post("/nosotras/sin-trabajar")
+    def agregar_sin_trabajar():  # noqa: ANN202
+        """El formulario único de Avanzados: «Todo el día» o «Unas horas» (mismo camino que las dos rutas de antes)."""
         f = request.form
+        if f.get("cuanto") == "horas":
+            return _cargar_bloqueo_horas({"quien": f.get("quien", ""), "fecha": f.get("desde", ""),
+                                          "desde": f.get("hora_desde", ""), "hasta": f.get("hora_hasta", ""),
+                                          "motivo": f.get("motivo", "")})
+        return _cargar_dia_cerrado(f)
+
+    def _cargar_dia_cerrado(f):  # noqa: ANN001, ANN202
         escrito = {k: f.get(k, "") for k in ("desde", "hasta", "motivo", "tipo", "quien")}
         cfg = cargar_config(ruta_config)
         quien = next((e for e in cfg.empleadas if str(e.id) == escrito["quien"]), None)
@@ -1765,10 +2410,170 @@ def crear_app(
         avisar_y_sincronizar(cfg)
         return redirect(volver)
 
+    # ---------------------------------------------------------------- pase al local (Etapa 7)
+    trabajo_pase = TrabajoPase()
+    app.extensions["trabajo_pase"] = trabajo_pase
+
+    def mostrar_pase(*, plan: str | None = None, error_plan: str | None = None, status: int = 200):  # noqa: ANN202
+        cfg = config_actual()
+        repo, momento = repositorio(), ahora()
+        sync = estado_actual(repo, momento)
+        aviso = presentar_aviso_de_sesion(sync, momento)
+        sesion_ok = sync.error != AVISO_SESION and (aviso is None or aviso["tipo"] == "por_vencer")
+        estado = estado_del_pase(
+            repo, cfg, momento, sesion_ok=sesion_ok, clientas=len(listar_clientas(conexion())),
+            pendientes=len(repo.verificaciones()), resumen_pasada=repo.leer_estado(CLAVE_RESUMEN) or None,
+            hoja_creada=estado_de_la_hoja(repo, listar_clientas(conexion())) is not None)
+        hoy = momento.date()
+        return render_template(
+            "nosotras_pase.html", pestana_activa="nosotras", subpestana="pase", estado=estado, plan=plan,
+            error_plan=error_plan, avance=trabajo_pase.avance(), hoy=hoy.isoformat(),
+            hasta=(hoy + timedelta(days=30)).isoformat(),
+            fecha_en_config=cfg.fecha_implementacion.isoformat(),
+            fecha_fijada=estado.fecha_fijada.isoformat() if estado.fecha_fijada else None,
+            puede_escribir_desde_aca=fabrica_cliente_escritura is not None), status
+
+    @app.get("/nosotras/pase")
+    def nosotras_pase():  # noqa: ANN202
+        return mostrar_pase()
+
+    @app.post("/nosotras/pase/plan")
+    def pase_ver_plan():  # noqa: ANN202
+        """Muestra qué haría la migración (solo lee el Calendar)."""
+        cfg = config_actual()
+        try:
+            cliente = cliente_google()
+            if cliente is None:
+                raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
+            with _Google("no se pudo leer el Calendar"):
+                plan = planificar(cliente, cfg, ahora())
+        except NoSePuedeAgendar as exc:
+            return mostrar_pase(error_plan=str(exc), status=502)
+        return mostrar_pase(plan=texto_del_plan(plan, cfg) if (plan.series or plan.sin_empleada)
+                            else "No hay LIBRE repetidos para migrar: solo se van a crear los LIBRE sueltos.")
+
+    @app.post("/nosotras/pase/fecha")
+    def pase_fijar_fecha():  # noqa: ANN202
+        if request.form.get("confirmo") != "1":
+            flash("Marcá que entendés qué se reinicia antes de fijar la fecha.", "error")
+            return redirect(url_for("nosotras_pase", _anchor="paso-fecha"))
+        try:
+            r = fijar_fecha_de_implementacion(repositorio(), ruta_config, ruta, _fecha(request.form.get("fecha")), ahora)
+        except PaseError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("nosotras_pase", _anchor="paso-fecha"))
+        borrados = sum(r.borrados.values())
+        flash(f"Listo: el sistema se usa desde el {r.fecha.day}/{r.fecha.month}. Antes se guardó una copia de la base "
+              f"({r.copia.name}, en la carpeta copias de datos) y se reiniciaron {borrados} registros de lo que había "
+              "anotado mirando el Calendar; las clientas y las empleadas siguen. En unos segundos la sincronización "
+              "lo vuelve a leer.", "exito")
+        return redirect(url_for("nosotras_pase", _anchor="paso-migrar"))
+
+    @app.post("/nosotras/pase/migrar")
+    def pase_migrar():  # noqa: ANN202
+        if fabrica_cliente_escritura is None:
+            flash("Esta pantalla no tiene cómo escribir en Google Calendar.", "error")
+            return redirect(url_for("nosotras_pase"))
+        if request.form.get("confirmo") != "1":
+            flash("Marcá que revisaste el plan antes de migrar.", "error")
+            return redirect(url_for("nosotras_pase", _anchor="paso-migrar"))
+
+        def trabajo(anotar: Callable[[str], None]) -> None:
+            conn = conectar(ruta)  # el hilo usa su propia conexión
+            try:
+                migrar_y_habilitar_escritura(Repositorio(conn, config.zona_horaria), ruta_config,
+                                             fabrica_cliente_escritura, ahora, anotar)
+            finally:
+                conn.close()
+
+        if not trabajo_pase.empezar(trabajo):
+            flash("Ya hay una migración andando.", "aviso")
+        return redirect(url_for("nosotras_pase", _anchor="paso-migrar"))
+
+    # ---------------------------------------------------------------- bloqueos de unas horas
+    def _leer_bloqueo(cfg, quien, *, fecha, desde, hasta, motivo):  # noqa: ANN001, ANN202
+        return leer_bloqueo_horas(fecha=_fecha(fecha), desde=leer_hora(desde), hasta=leer_hora(hasta), motivo=motivo,
+                                  ahora=ahora(), tz=cfg.zona_horaria, empleada=quien, empleadas=cfg.empleadas)
+
+    def _crear_bloqueo(cfg, quien, inicio, fin, motivo) -> tuple[str, str]:  # noqa: ANN001
+        """Lo crea en el Calendar. Devuelve (texto para la pantalla, asunto del mail). Si Google falla, NoSePuedeAgendar."""
+        titulo = titulo_bloqueo_horas(motivo, quien)
+        cliente = cliente_google()
+        if cliente is None:
+            raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
+        with _Google("no se agregó el bloqueo"):
+            cliente.crear_evento(titulo, inicio, fin, color_id=quien.color_id if quien else None)
+        tz = cfg.zona_horaria
+        debajo = [g for g in repositorio().turnos_entre(inicio, fin)
+                  if g.turno.fin > ahora() and (quien is None or g.turno.afecta_a_empleada(quien.id))]
+        de_quien = quien.nombre if quien else "El local"
+        texto = f"Listo: {de_quien} no está {describir_horas(inicio, fin, tz)}. En el Calendar aparece «{titulo}»."
+        if debajo:
+            n = len(debajo)
+            texto += (f" Ojo: en ese horario ya hay {n} turno{'s' if n > 1 else ''}: no se borra{'n' if n > 1 else ''} "
+                      f"y queda{'n' if n > 1 else ''} en Verificación.")
+        entre_parentesis = f" ({motivo})" if motivo else ""
+        return texto, f"Turnos: {de_quien} no está {describir_horas(inicio, fin, tz)}{entre_parentesis}"
+
+    @app.post("/nosotras/bloqueos-horas")
+    def agregar_bloqueo_horas():  # noqa: ANN202
+        return _cargar_bloqueo_horas(request.form)
+
+    def _cargar_bloqueo_horas(f):  # noqa: ANN001, ANN202
+        """«Médico de 15 a 17»: crea en el Calendar «NO DISPONIBLE - motivo - Juli» (o «CERRADO - motivo») con
+        horario. La sincronización lo reconoce y saca los LIBRE de ese rato; los turnos que queden debajo no se
+        borran: van a Verificación."""
+        escrito = {k: f.get(k, "") for k in ("quien", "fecha", "desde", "hasta", "motivo")}
+        cfg = cargar_config(ruta_config)
+        quien = next((e for e in cfg.empleadas if str(e.id) == escrito["quien"]), None)
+        if quien is None and escrito["quien"] not in ("local", ""):
+            return mostrar_avanzados(bloqueo_escrito=escrito, errores_bloqueo={"quien": "Elegí quién no está."}), 422
+        try:
+            inicio, fin, motivo = _leer_bloqueo(cfg, quien, fecha=escrito["fecha"], desde=escrito["desde"],
+                                                hasta=escrito["hasta"], motivo=escrito["motivo"])
+        except DatosLocalInvalidosError as exc:
+            return mostrar_avanzados(bloqueo_escrito=escrito, errores_bloqueo=exc.errores), 422
+        try:
+            texto, asunto = _crear_bloqueo(cfg, quien, inicio, fin, motivo)
+        except NoSePuedeAgendar as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("nosotras_avanzados", _anchor="dias-cerrados"))
+        flash(texto + avisar_por_mail(asunto, _para_el_mail(texto)), "exito")
+        avisar_y_sincronizar(cfg)
+        return redirect(url_for("nosotras_avanzados", _anchor="dias-cerrados"))
+
+    @app.post("/nosotras/bloqueos-horas/<int:bloqueo_id>/quitar")
+    def quitar_bloqueo_horas(bloqueo_id: int):  # noqa: ANN202
+        """Saca un bloqueo de unas horas del Calendar. Si ya empezó no se borra (RNF9)."""
+        volver = url_for("nosotras_avanzados", _anchor="dias-cerrados")
+        cfg = cargar_config(ruta_config)
+        b = repositorio().obtener_bloqueo(bloqueo_id)
+        if b is None or not b.bloqueo.evento_google_id:
+            flash("Ese bloqueo ya no estaba.", "error")
+            return redirect(volver)
+        if b.bloqueo.inicio <= ahora():
+            flash("Ese bloqueo ya empezó, y lo que ya pasó no se borra del Calendar.", "error")
+            return redirect(volver)
+        try:
+            cliente = cliente_google()
+            if cliente is None:
+                raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
+            with _Google("no se quitó el bloqueo"):
+                cliente.borrar_evento(b.bloqueo.evento_google_id)
+        except NoSePuedeAgendar as exc:
+            flash(str(exc), "error")
+            return redirect(volver)
+        cuando = describir_horas(b.bloqueo.inicio, b.bloqueo.fin, cfg.zona_horaria)
+        texto = f"Listo: se sacó «{b.titulo}» ({cuando}). Ese rato vuelve a tener LIBRE."
+        flash(texto + avisar_por_mail(f"Turnos: se sacó un bloqueo ({b.titulo}, {cuando})", _para_el_mail(texto)), "exito")
+        avisar_y_sincronizar(cfg)
+        return redirect(volver)
+
     # ---------------------------------------------------------------- cambiar el horario por fecha
     def _datos_cambiar_horario(empleada: Empleada, hoy: date) -> dict:
         """Lo que trae el formulario al abrirse: uno ya cargado para cambiarlo (?dia= o ?desde=), o uno nuevo."""
         datos = {"modo": "dia", "fecha": "", "ese_dia": "trabaja", "franjas": [("", "")], "hasta": "", "motivo": "",
+                 "bloq_desde": "", "bloq_hasta": "",
                  "tambien": set(), "desde": "", "dias": _dias_del_formulario(empleada.horario_semanal(hoy)),
                  "cambio_fin": "aviso", "cambio_hasta": "", "original_dia": "", "original_desde": ""}
         especial = empleada.dia_especial(_fecha(request.args.get("dia", "")) or date.min)
@@ -1818,7 +2623,8 @@ def crear_app(
                 horarios[d] = pares
         franjas = [(a, b) for a, b in zip_longest(f.getlist("franja_desde"), f.getlist("franja_hasta"), fillvalue="")]
         datos = {"modo": "desde" if f.get("modo") == "desde" else "dia", "fecha": f.get("fecha", ""),
-                 "ese_dia": "no" if f.get("ese_dia") == "no" else "trabaja",
+                 "ese_dia": f.get("ese_dia") if f.get("ese_dia") in ("no", "horas") else "trabaja",
+                 "bloq_desde": f.get("bloq_desde", ""), "bloq_hasta": f.get("bloq_hasta", ""),
                  "franjas": [p for p in franjas if p[0].strip() or p[1].strip()] or [("", "")],
                  "hasta": f.get("hasta", ""), "motivo": f.get("motivo", ""), "tambien": set(f.getlist("tambien")),
                  "desde": f.get("desde", ""), "dias": dias,
@@ -1850,6 +2656,32 @@ def crear_app(
         else:
             elegidas = [empleada] + [e for e in cfg.empleadas if e.id != empleada_id and str(e.id) in datos["tambien"]]
             fecha = _fecha(datos["fecha"])
+            if datos["ese_dia"] == "horas":
+                # «No está unas horas»: un bloqueo con horario en el Calendar, para ella (y las que se marquen).
+                leidos = []
+                for e in elegidas:
+                    try:
+                        leidos.append((e, *_leer_bloqueo(cfg, e, fecha=datos["fecha"], desde=datos["bloq_desde"],
+                                                         hasta=datos["bloq_hasta"], motivo=datos["motivo"])))
+                    except DatosLocalInvalidosError as exc:
+                        quien = "" if e.id == empleada_id else f"{e.nombre}: "
+                        return mostrar_cambiar_horario(cfg, empleada, datos,
+                                                       {k: quien + v for k, v in exc.errores.items()}), 422
+                hechos, fallo = [], None
+                for e, inicio, fin, limpio in leidos:
+                    try:
+                        texto, asunto = _crear_bloqueo(cfg, e, inicio, fin, limpio)
+                    except NoSePuedeAgendar as exc:
+                        fallo = str(exc)
+                        break
+                    hechos.append(e)
+                    flash(texto, "exito")
+                if fallo:
+                    flash(fallo, "error")
+                    if not hechos:
+                        return mostrar_cambiar_horario(cfg, empleada, datos), 503
+                avisar_y_sincronizar(cfg)
+                return redirect(url_for("lista_empleadas", resaltar=empleada_id, _anchor=f"empleada-{empleada_id}"))
             if datos["ese_dia"] == "no":
                 errores: dict[str, str] = {}
                 if fecha is None:

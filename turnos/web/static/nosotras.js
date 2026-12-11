@@ -82,23 +82,71 @@
   });
 })();
 
-// Feriados y días sin trabajar: «Feriado / Cerrado» es solo cuando no trabaja ninguna (cierra el local).
+// Días y horas sin trabajar: «Todo el día» o «Unas horas» muestran sus campos, y abajo se ve cómo va a quedar.
 (function () {
   "use strict";
-  var form = document.getElementById("form-cerrado");
+  var form = document.getElementById("form-sin-trabajar");
   if (!form) return;
-  var tipo = form.querySelector(".tipo-cerrado");
-  function mostrar() {
-    var elegido = form.querySelector('input[name="quien"]:checked');
-    tipo.hidden = !!elegido && elegido.value !== "local";
+  var NOMBRES = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+  var parte = function (clase) { return form.querySelectorAll(clase); };
+  var elegido = function (nombre) { var r = form.querySelector('input[name="' + nombre + '"]:checked'); return r ? r.value : ""; };
+  var valor = function (nombre) { return (form.elements[nombre] && form.elements[nombre].value || "").trim(); };
+
+  function dia(iso) {
+    var p = iso.split("-");
+    var d = new Date(+p[0], +p[1] - 1, +p[2]);
+    return NOMBRES[d.getDay()] + " " + (+p[2]) + "/" + (+p[1]);
   }
-  form.addEventListener("change", function (evento) {
-    if (evento.target.name === "quien") mostrar();
+  function motivoLimpio() {
+    var m = valor("motivo").replace(/[-–—]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+    return m.charAt(0).toUpperCase() + m.slice(1);
+  }
+
+  function actualizar() {
+    var horas = elegido("cuanto") === "horas";
+    var local = elegido("quien") === "local";
+    parte(".solo-dia").forEach(function (e) { e.hidden = horas; });
+    parte(".solo-horas").forEach(function (e) { e.hidden = !horas; });
+    form.querySelector(".tipo-cerrado").hidden = horas || !local;
+
+    var caja = document.getElementById("resumen-previo");
+    var desde = valor("desde");
+    if (!desde) { caja.hidden = true; return; }
+    var etiqueta = form.querySelector('input[name="quien"]:checked');
+    var nombre = etiqueta ? etiqueta.parentNode.querySelector(".nombre-quien").textContent.trim() : "";
+    var motivo = motivoLimpio();
+    var texto, titulo;
+    if (horas) {
+      var d = valor("hora_desde") || "…", h = valor("hora_hasta") || "…";
+      var cuando = "el " + dia(desde) + " de " + d + " a " + h;
+      texto = local ? "El local cierra " + cuando + "." : nombre + " no está " + cuando + ".";
+      titulo = local ? "CERRADO" + (motivo ? " - " + motivo : "") : "NO DISPONIBLE" + (motivo ? " - " + motivo : "") + " - " + nombre;
+    } else {
+      var hasta = valor("hasta");
+      var rango = hasta && hasta !== desde ? "del " + dia(desde) + " al " + dia(hasta) : "el " + dia(desde);
+      var feriado = elegido("tipo") !== "cerrado";
+      texto = local ? "El local no abre " + rango + "." : nombre + " no trabaja " + rango + ".";
+      titulo = local ? (feriado ? "FERIADO" : "CERRADO") + (motivo ? " - " + motivo : "")
+                     : "NO DISPONIBLE" + (motivo ? " - " + motivo : "") + " - " + nombre;
+    }
+    document.getElementById("resumen-texto").textContent = texto;
+    document.getElementById("resumen-calendar").textContent = titulo;
+    caja.hidden = false;
+  }
+
+  form.addEventListener("focusout", function (evento) {
+    var input = evento.target;
+    if (input.classList && input.classList.contains("hora") && input.value.trim()) {
+      input.value = window.ordenarHora(input.value);
+      actualizar();
+    }
   });
-  mostrar();
+  form.addEventListener("change", actualizar);
+  form.addEventListener("input", actualizar);
+  actualizar();
 })();
 
-// Horario del local: «No abre» apaga ese día; las horas se ordenan al salir del campo.
+// Horario del local: «No abre» apaga ese día; las horas se ordenan al salir del campo; el lunes se copia a martes–viernes.
 (function () {
   "use strict";
   var form = document.getElementById("form-horario-local");
@@ -107,18 +155,33 @@
     var input = evento.target;
     if (input.classList && input.classList.contains("hora") && input.value.trim()) input.value = window.ordenarHora(input.value);
   });
-  form.querySelectorAll("tbody tr:not(.fila-error)").forEach(function (fila) {
-    var casilla = fila.querySelector('input[type="checkbox"]');
-    if (!casilla) return;
+  form.querySelectorAll(".tarjeta-dia").forEach(function (tarjeta) {
+    var casilla = tarjeta.querySelector('input[type="checkbox"]');
     casilla.addEventListener("change", function () {
-      fila.classList.toggle("no-abre", casilla.checked);
-      fila.querySelectorAll("input.hora").forEach(function (input) { input.disabled = casilla.checked; });
+      tarjeta.classList.toggle("no-abre", casilla.checked);
+      tarjeta.querySelectorAll("input.hora").forEach(function (input) { input.disabled = casilla.checked; });
       if (!casilla.checked) {
-        var primera = fila.querySelector("input.hora");
+        var primera = tarjeta.querySelector("input.hora");
         if (primera && !primera.value) primera.focus();
       }
     });
   });
+  var copiar = document.getElementById("copiar-lunes");
+  if (copiar) {
+    copiar.addEventListener("click", function () {
+      var tarjetas = form.querySelectorAll(".tarjeta-dia");
+      var lunes = tarjetas[0];
+      var cerrado = lunes.querySelector('input[type="checkbox"]').checked;
+      for (var i = 1; i <= 4 && i < tarjetas.length; i++) {
+        var t = tarjetas[i];
+        var casilla = t.querySelector('input[type="checkbox"]');
+        casilla.checked = cerrado;
+        t.classList.toggle("no-abre", cerrado);
+        var origen = lunes.querySelectorAll("input.hora"), destino = t.querySelectorAll("input.hora");
+        for (var k = 0; k < destino.length; k++) { destino[k].value = origen[k].value; destino[k].disabled = cerrado; }
+      }
+    });
+  }
 })();
 
 // Mensaje de los recordatorios: las marcas se agregan donde está el cursor y la vista previa se arma al escribir
@@ -151,4 +214,49 @@
     actualizar();
   });
   texto.addEventListener("input", actualizar);
+})();
+
+// «Cambiar horario»: cómo va a quedar lo que se está cargando.
+(function () {
+  "use strict";
+  var form = document.getElementById("form-cambiar-horario");
+  var caja = document.getElementById("resumen-previo");
+  if (!form || !caja) return;
+  var NOMBRES = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+  var elegido = function (nombre) { var r = form.querySelector('input[name="' + nombre + '"]:checked'); return r ? r.value : ""; };
+  var valor = function (nombre) { return (form.elements[nombre] && form.elements[nombre].value || "").trim(); };
+  function dia(iso) {
+    var p = iso.split("-");
+    return NOMBRES[new Date(+p[0], +p[1] - 1, +p[2]).getDay()] + " " + (+p[2]) + "/" + (+p[1]);
+  }
+  function juntar(nombres) {
+    return nombres.length < 2 ? nombres.join("") : nombres.slice(0, -1).join(", ") + " y " + nombres[nombres.length - 1];
+  }
+  function actualizar() {
+    var fecha = valor("fecha");
+    if (elegido("modo") !== "dia" || !fecha) { caja.hidden = true; return; }
+    var nombres = [caja.dataset.empleada];
+    form.querySelectorAll('input[name="tambien"]:checked').forEach(function (c) { nombres.push(c.parentNode.textContent.trim()); });
+    var varias = nombres.length > 1, quien = juntar(nombres), que = elegido("ese_dia"), texto;
+    if (que === "no") {
+      var hasta = valor("hasta");
+      var rango = hasta && hasta !== fecha ? "del " + dia(fecha) + " al " + dia(hasta) : "el " + dia(fecha);
+      texto = quien + (varias ? " no trabajan " : " no trabaja ") + rango + ".";
+    } else if (que === "horas") {
+      texto = quien + (varias ? " no están " : " no está ") + "el " + dia(fecha) + " de " + (valor("bloq_desde") || "…") +
+        " a " + (valor("bloq_hasta") || "…") + ". El resto del día " + (varias ? "trabajan" : "trabaja") + " normal.";
+    } else {
+      var d = form.querySelectorAll('input[name="franja_desde"]'), h = form.querySelectorAll('input[name="franja_hasta"]');
+      var franjas = [];
+      for (var i = 0; i < d.length; i++) if (d[i].value.trim() || h[i].value.trim()) franjas.push((d[i].value.trim() || "…") + " a " + (h[i].value.trim() || "…"));
+      texto = quien + (varias ? " trabajan " : " trabaja ") + "el " + dia(fecha) + " de " + (franjas.join(" y ") || "…") + ".";
+      if (caja.dataset.rige) texto += " (Su horario de siempre: " + caja.dataset.rige + ".)";
+    }
+    document.getElementById("resumen-texto").textContent = texto;
+    caja.hidden = false;
+  }
+  form.addEventListener("input", actualizar);
+  form.addEventListener("change", actualizar);
+  form.addEventListener("click", function () { setTimeout(actualizar, 0); });
+  actualizar();
 })();

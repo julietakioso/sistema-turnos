@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block titulo %}Pase al local · Nosotras · AgenditaMia{% endblock %}
+{% block contenido %}
+{% include "_nosotras_pestanas.html" %}
+<p class="texto-suave intro">Para pasar del modo de prueba (el sistema mira el Calendar y no escribe nada) a usarlo en el local. Se hace en tres pasos, en este orden. Lo que ya pasó en el Calendar nunca se toca.</p>
+
+<section class="tarjeta" id="estado-pase">
+  <h2>Cómo estamos</h2>
+  <ul class="lista-cerrados">
+    {% for p in estado.pasos %}
+    <li>
+      <span class="cerrado-texto">
+        <b>{% if p.listo %}✓{% elif p.informativo %}·{% else %}✗{% endif %} {{ p.titulo }}</b>
+        {% if p.detalle %}<span class="texto-suave"> — {{ p.detalle }}</span>{% endif %}
+      </span>
+      {% if p.enlace and not p.listo %}<a class="boton-texto chico" href="{{ p.enlace }}">Ir</a>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% if estado.en_solo_lectura %}
+  <p class="aviso-chico">Modo solo lectura{% if estado.dias_en_solo_lectura %}: día {{ estado.dias_en_solo_lectura }}{% endif %}. El sistema lee el Calendar y anota, pero no escribe nada.</p>
+  {% endif %}
+</section>
+
+{% if avance.estado != 'nada' %}
+<div class="mensaje {{ 'error' if avance.estado == 'error' else ('exito' if avance.estado == 'listo' else 'aviso') }}" role="status">
+    {% if avance.estado == 'corriendo' %}Migrando… no cierres el sistema.{% elif avance.estado == 'listo' %}Terminó.{% else %}No terminó: {{ avance.error }}{% endif %}
+    {% if avance.lineas %}<ul>{% for l in avance.lineas %}<li>{{ l }}</li>{% endfor %}</ul>{% endif %}
+</div>
+{% endif %}
+{% if estado.migrado %}
+<section class="tarjeta">
+  <h2>Listo</h2>
+  <p>El sistema ya escribe en el Calendar y los LIBRE están migrados. No hay nada más para hacer acá.</p>
+</section>
+{% else %}
+
+<section class="tarjeta" id="paso-fecha">
+  <h2>Paso 1 · Dejarlo andando unos días</h2>
+  <p class="texto-suave">Con <code>"modo_solo_lectura": true</code> en config.json, el sistema mira el Calendar real sin escribir nada. Mientras tanto: importá las clientas (Clientas → Importar del Calendar), revisá Verificación y fijate que lo que ve coincida con lo que hay. Conviene dejarlo unos días.</p>
+</section>
+
+<section class="tarjeta">
+  <h2>Paso 2 · Fijar la fecha de implementación</h2>
+  <p class="texto-suave">Elegí desde qué día se usa el sistema de verdad. Antes de seguir se hace una <strong>copia de la base</strong> (carpeta <code>datos/copias</code>) y se <strong>reinicia lo que el sistema fue anotando</strong> mientras miraba: turnos, LIBRE, bloqueos, pendientes de Verificación, recordatorios marcados e invitadas a volver. Las clientas y las empleadas se quedan. La sincronización lo vuelve a leer del Calendar enseguida.</p>
+  {% if estado.fecha_fijada %}<p class="aviso-chico">Ya está fijada desde el {{ estado.fecha_fijada.day }}/{{ estado.fecha_fijada.month }}/{{ estado.fecha_fijada.year }}. Si la volvés a fijar, se reinicia otra vez.</p>{% endif %}
+  {% if estado.puede_fijar_fecha %}
+  <form method="post" action="{{ url_for('pase_fijar_fecha') }}" class="agregar-cerrado">
+    <input type="hidden" name="csrf" value="{{ token_csrf }}">
+    <label>Desde<input type="date" name="fecha" min="{{ hoy }}" max="{{ hasta }}" value="{{ fecha_fijada or hoy }}" required></label>
+    <label class="ancho"><input type="checkbox" name="confirmo" value="1"> Entiendo que se reinicia lo anotado (se guarda una copia antes)</label>
+    <button type="submit" class="boton-secundario">Fijar la fecha</button>
+  </form>
+  {% else %}
+  <p class="texto-suave">Todavía no se puede: falta resolver lo marcado con ✗ arriba (empleadas reales, calendario y sesión de Google), y tiene que estar en modo solo lectura.</p>
+  {% endif %}
+</section>
+
+<section class="tarjeta" id="paso-migrar">
+  <h2>Paso 3 · Migrar los LIBRE y habilitar la escritura</h2>
+  <p class="texto-suave">Pasa los LIBRE que se repiten cada semana a LIBRE sueltos (los turnos ya agendados se copian como eventos sueltos antes de cortar nada), crea los LIBRE del sistema y recién al final saca el modo solo lectura. La sincronización se frena mientras tanto. Si algo falla, queda en solo lectura y se puede volver a correr.</p>
+  {% if error_plan %}<p class="error-campo">{{ error_plan }}</p>{% endif %}
+  {% if plan %}<pre class="plan-migracion">{{ plan }}</pre>{% endif %}
+  {% if estado.puede_migrar and puede_escribir_desde_aca and avance.estado != 'corriendo' %}
+  <form method="post" action="{{ url_for('pase_ver_plan') }}">
+    <input type="hidden" name="csrf" value="{{ token_csrf }}">
+    <button type="submit" class="boton-secundario">Ver el plan (no cambia nada)</button>
+  </form>
+  <form method="post" action="{{ url_for('pase_migrar') }}" class="agregar-cerrado">
+    <input type="hidden" name="csrf" value="{{ token_csrf }}">
+    <label class="ancho"><input type="checkbox" name="confirmo" value="1"> Revisé el plan y quiero migrar y habilitar la escritura</label>
+    <button type="submit" class="boton">Migrar y habilitar la escritura</button>
+  </form>
+  {% elif not estado.puede_migrar %}
+  <p class="texto-suave">Todavía no se puede: primero el paso 2 (y lo marcado con ✗ arriba).</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if avance.estado == 'corriendo' %}<script>setTimeout(function () { location.reload(); }, 3000);</script>{% endif %}
+{% endblock %}

@@ -253,3 +253,55 @@ def titulo_dia_cerrado(feriado: bool, motivo: str, empleada: Empleada | None = N
         return f"NO DISPONIBLE - {motivo} - {empleada.nombre}" if motivo else f"NO DISPONIBLE - {empleada.nombre}"
     prefijo = "FERIADO" if feriado else "CERRADO"
     return f"{prefijo} - {motivo}" if motivo else prefijo
+
+
+# ==================================================================== bloqueos de unas horas
+def leer_bloqueo_horas(*, fecha: date | None, desde: time | None, hasta: time | None, motivo: str | None,
+                       ahora: datetime, tz: ZoneInfo, empleada: Empleada | None = None,
+                       empleadas: tuple[Empleada, ...] = ()) -> tuple[datetime, datetime, str]:
+    """Valida un bloqueo de unas horas (médico de 15 a 17), de una empleada o de todo el local.
+
+    Devuelve (inicio, fin, motivo limpio). Los días enteros se cargan en «Feriados y días sin trabajar».
+    """
+    errores: dict[str, str] = {}
+    limpio = " ".join(re.sub(r"[-–—]", " ", motivo or "").split())[:60]
+    limpio = limpio[:1].upper() + limpio[1:]
+    if fecha is None:
+        errores["fecha"] = "Elegí el día."
+    if desde is None or hasta is None:
+        errores["horario"] = "Escribí desde y hasta qué hora (por ejemplo 15:00 y 17:00)."
+    elif hasta <= desde:
+        errores["horario"] = "La hora de fin tiene que ser después de la de inicio."
+    if empleada is not None and any(clave_de_nombre(limpio) == clave_de_nombre(e.nombre) for e in empleadas):
+        errores["motivo"] = "El motivo no puede ser el nombre de una empleada."
+    inicio = fin = None
+    if fecha is not None and desde is not None and hasta is not None and "horario" not in errores:
+        inicio, fin = datetime.combine(fecha, desde, tzinfo=tz), datetime.combine(fecha, hasta, tzinfo=tz)
+        if fin <= ahora:
+            errores["fecha"] = "Ese horario ya pasó."
+    if errores:
+        raise DatosLocalInvalidosError(errores)
+    assert inicio is not None and fin is not None
+    return inicio, fin, limpio
+
+
+def titulo_bloqueo_horas(motivo: str, empleada: Empleada | None = None) -> str:
+    """Como lo reconoce la sincronización: «NO DISPONIBLE - Médico - Juli» o «CERRADO - Reunión» (todo el local)."""
+    if empleada is not None:
+        return f"NO DISPONIBLE - {motivo} - {empleada.nombre}" if motivo else f"NO DISPONIBLE - {empleada.nombre}"
+    return f"CERRADO - {motivo}" if motivo else "CERRADO"
+
+
+def es_bloqueo_de_horas(b: Bloqueo, tz: ZoneInfo) -> bool:
+    """Un bloqueo con horario (no de día completo: esos son de medianoche a medianoche)."""
+    inicio, fin = b.inicio.astimezone(tz), b.fin.astimezone(tz)
+    return not (inicio.time() == time(0) and fin.time() == time(0))
+
+
+def describir_horas(inicio: datetime, fin: datetime, tz: ZoneInfo) -> str:
+    """«el mié 9/12 de 15:00 a 17:00»."""
+    i, f = inicio.astimezone(tz), fin.astimezone(tz)
+    cuando = describir_dias(i.date(), i.date())
+    if f.date() != i.date():
+        return f"{cuando} {_hora(i.time())} hasta el {_DIAS_CORTOS[f.weekday()]} {f.day}/{f.month} {_hora(f.time())}"
+    return f"{cuando} de {_hora(i.time())} a {_hora(f.time())}"

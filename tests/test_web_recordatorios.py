@@ -156,9 +156,10 @@ def test_muestra_mañana_un_mensaje_por_clienta_con_su_link_de_whatsapp(navegado
     assert "15:00–16:00 con Lara · Kapping" in fila and "16:30–17:30 con Nati" in fila
     dia = f"mañana {['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'][manana.weekday()]}"
     mensaje = f"¡Hola, Ana! Te recordamos tu turno para {dia} {manana.day}/{manana.month} a las 15:00. ¡Te esperamos!"
-    assert f'href="https://wa.me/{ana.telefono}?text={quote(mensaje)}"' in fila
-    assert 'target="whatsapp"' in fila
-    assert "Así le llega a Bea" in texto  # el ejemplo es el de la primera de la lista
+    assert f'href="whatsapp://send?phone={ana.telefono}&amp;text={quote(mensaje)}"' in fila
+    assert 'target=' not in fila  # la app se abre sin dejar una pestaña vacía
+    assert "Los botones abren la <b>app de WhatsApp</b>" in texto
+    assert "Así le llega" not in texto  # el ejemplo del mensaje está en Avanzados: acá ocupaba mucho
     assert "<b class=\"cuantos\">0</b> de 2 enviados" in texto
 
 
@@ -168,7 +169,7 @@ def test_sin_telefono_avisa_y_lleva_a_cargarlo(navegador, repo, bea):
 
     fila = _fila(_texto(navegador.get("/recordatorios")), bea.id)
 
-    assert "wa.me" not in fila
+    assert "whatsapp.com" not in fila
     assert "No tiene teléfono cargado." in fila
     assert f'href="/clientas/{bea.id}/editar?volver=/recordatorios?fecha%3D{manana.isoformat()}">Cargarlo</a>' in fila
     assert "Ya se lo mandé" in fila  # si se le avisó por otro lado
@@ -187,7 +188,7 @@ def test_cargar_el_telefono_desde_recordatorios_vuelve_a_la_lista(navegador, rep
         "csrf": _csrf(navegador), "nombre": "Bea", "apellido": "Gómez", "telefono": "11 5555-6666", "pais": "AR",
         "volver": volver})
     assert respuesta.status_code == 302 and respuesta.headers["Location"] == volver
-    assert "wa.me/5491155556666" in _fila(_texto(navegador.get(volver)), bea.id)
+    assert "phone=5491155556666" in _fila(_texto(navegador.get(volver)), bea.id)
 
 
 def test_volver_solo_a_una_pagina_del_sistema(navegador, repo, bea):
@@ -389,3 +390,24 @@ def test_sin_config_funciona_con_el_mensaje_de_siempre(tmp_path, ruta_config):
     assert quote("¡Hola, Ana! Te recordamos") in texto
     assert "Cambiar el mensaje" not in texto
     repo.conexion.close()
+
+
+def test_en_una_compu_sin_la_app_se_usa_whatsapp_web(navegador, repo, ana):
+    manana = _manana()
+    _turno(repo, manana, "15:00", "16:00", ana)
+    token = _csrf(navegador)
+
+    respuesta = navegador.post("/recordatorios/whatsapp", data={"en": "web", "volver": "/recordatorios", "csrf": token})
+    assert respuesta.status_code == 302 and respuesta.headers["Location"].endswith("/recordatorios")
+    assert "whatsapp=web" in respuesta.headers["Set-Cookie"] and "HttpOnly" in respuesta.headers["Set-Cookie"]
+    texto = _texto(navegador.get("/recordatorios"))
+    fila = _fila(texto, ana.id)
+    assert f'href="https://web.whatsapp.com/send?phone={ana.telefono}&amp;text=' in fila
+    assert 'target="whatsapp"' in fila  # en una pestaña aparte, siempre la misma
+    assert "en esta compu los recordatorios se abren en WhatsApp Web" in texto
+    assert "Usar la app de WhatsApp" in texto
+
+    # Y se vuelve a la app (y un «volver» de afuera no se sigue)
+    respuesta = navegador.post("/recordatorios/whatsapp", data={"en": "app", "volver": "//otro.sitio", "csrf": token})
+    assert respuesta.headers["Location"].endswith("/recordatorios")
+    assert 'href="whatsapp://send?' in _fila(_texto(navegador.get("/recordatorios")), ana.id)

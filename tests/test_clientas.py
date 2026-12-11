@@ -64,11 +64,21 @@ def test_telefono_opcional_y_varias_sin_telefono(conexion) -> None:
     assert a.telefono is None and b.telefono is None
 
 
-def test_faltan_nombre_y_apellido(conexion) -> None:
+def test_falta_el_nombre(conexion) -> None:
     with pytest.raises(DatosClientaInvalidosError) as info:
-        guardar_clienta(conexion, nombre="  ", apellido="", telefono="")
-    assert set(info.value.errores) == {"nombre", "apellido"}
+        guardar_clienta(conexion, nombre="  ", apellido="Ruiz", telefono="")
+    assert set(info.value.errores) == {"nombre"}
     assert listar_clientas(conexion) == []
+
+
+def test_el_apellido_es_opcional(conexion) -> None:
+    mica = guardar_clienta(conexion, nombre="mica", apellido="  ", telefono="")
+    assert (mica.nombre, mica.apellido, mica.nombre_completo) == ("Mica", "", "Mica")
+    ana = guardar_clienta(conexion, nombre="Ana", apellido="Ruiz", telefono=None)
+    sin_apellido = guardar_clienta(conexion, nombre="Ana", apellido="", telefono=None, clienta_id=ana.id)
+    assert sin_apellido.nombre_completo == "Ana"
+    assert [c.nombre_completo for c in listar_clientas(conexion, "mic")] == ["Mica"]
+    assert [c.nombre_completo for c in homonimas(conexion, "ana", "")] == ["Ana"]
 
 
 def test_telefono_invalido(conexion) -> None:

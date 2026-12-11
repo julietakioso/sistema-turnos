@@ -105,6 +105,11 @@ def test_formatear_telefono_visual() -> None:
 
 
 def test_generar_link_whatsapp() -> None:
-    link = generar_link_whatsapp("5491122334455", "Hola Ana, te recordamos tu turno mañana a las 15:00")
-    assert link.startswith("https://wa.me/5491122334455?text=")
+    mensaje = "Hola Ana, te recordamos tu turno mañana a las 15:00"
+    link = generar_link_whatsapp("5491122334455", mensaje)
+    assert link.startswith("whatsapp://send?phone=5491122334455&text=")  # la app de WhatsApp, directo al chat
     assert "15%3A00" in link
+    web = generar_link_whatsapp("5491122334455", mensaje, en="web")
+    assert web == link.replace("whatsapp://send?", "https://web.whatsapp.com/send?")
+    with pytest.raises(ValueError):
+        generar_link_whatsapp("5491122334455", mensaje, en="fax")

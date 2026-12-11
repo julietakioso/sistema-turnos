@@ -266,8 +266,9 @@ def agregar_clienta(repo: Repositorio, cliente: ClienteCalendar | None, config: 
     try:
         limpia = limpiar_observacion(observacion)
         emp = _empleada_clara(repo, config, g)
-        if limpia and emp and limpiar_nombre(nombre) and limpiar_nombre(apellido):
-            titulo_del_turno(config, emp, f"{limpiar_nombre(nombre)} {limpiar_nombre(apellido)}", limpia)
+        if limpia and emp and limpiar_nombre(nombre):
+            completo = " ".join(x for x in (limpiar_nombre(nombre), limpiar_nombre(apellido)) if x)
+            titulo_del_turno(config, emp, completo, limpia)
     except NoSePuedeResolver as exc:
         raise DatosClientaInvalidosError({"observacion": str(exc)}) from exc
     nueva = guardar_clienta(repo.conexion, nombre=nombre, apellido=apellido, telefono=telefono, pais=pais)

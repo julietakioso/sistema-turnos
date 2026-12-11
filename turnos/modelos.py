@@ -254,6 +254,7 @@ class Clienta:
     apellido: str
     telefono: str | None = None
     fecha_alta: date | None = None
+    cumple: str | None = None  # «MM-DD» o, si se sabe el año, «AAAA-MM-DD»
 
     @property
     def nombre_completo(self) -> str:
@@ -395,6 +396,20 @@ class DiaCerrado:
 MENSAJE_RECORDATORIO = "¡Hola, {nombre}! Te recordamos tu turno para {dia} a las {hora}. ¡Te esperamos!"
 MAX_MENSAJE_RECORDATORIO = 500
 
+# Invitar a volver (Clientas): el mensaje por WhatsApp para las que hace más de un mes que no vienen y no tienen
+# turno, con {nombre} de la clienta y el {descuento} («10%» o «$5.000»). Los dos se cambian en esa pantalla.
+MENSAJE_VOLVER = ("¡Hola, {nombre}! Hace un tiempito que no te vemos. Te esperamos con {descuento} de descuento en "
+                  "tu próximo turno. ¿Querés que te agende uno?")
+DESCUENTO_VOLVER = "10%"
+MAX_DESCUENTO = 20
+
+# Cumpleaños (Clientas): el saludo por WhatsApp el día de su cumple, con {nombre} y el {regalo} («15% de descuento»
+# o «un esmaltado de regalo»). Los dos se cambian en Clientas → Cumpleaños.
+MENSAJE_CUMPLE = ("¡Feliz cumpleaños, {nombre}! 🎂 Para festejarlo te regalamos {regalo} en tu próximo turno. "
+                  "¡Te esperamos!")
+REGALO_CUMPLE = "un 15% de descuento"
+MAX_REGALO = 60
+
 
 @dataclass(frozen=True)
 class ConfigSistema:
@@ -416,3 +431,12 @@ class ConfigSistema:
     horario_local: Mapping[int, HorarioLocal | None] | None = None
     dias_cerrados: tuple[DiaCerrado, ...] = ()  # feriados y días sin trabajar
     mensaje_recordatorio: str = MENSAJE_RECORDATORIO
+    descuento_volver: str = DESCUENTO_VOLVER
+    mensaje_volver: str = MENSAJE_VOLVER
+    regalo_cumple: str = REGALO_CUMPLE
+    mensaje_cumple: str = MENSAJE_CUMPLE
+    # Resumen de la semana (Nosotras → Avanzados → Resumen): su contraseña (guardada cifrada; si se borra, se crea
+    # una nueva), si llega por mail cada sábado y a qué mail (vacío: el del calendario).
+    clave_resumen: str = ""
+    resumen_por_mail: bool = True
+    mail_resumen: str = ""

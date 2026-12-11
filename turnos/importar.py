@@ -19,6 +19,7 @@ import quopri
 import re
 import sqlite3
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from difflib import SequenceMatcher
@@ -310,11 +311,12 @@ def buscar_en_calendar(repo: Repositorio, cliente: ClienteCalendar, config: Conf
         else:
             nombre, apellido, dudoso = separar_nombre_apellido(limpiar_nombre(_como_se_escribe(g)))
             c.nombre, c.apellido = nombre, apellido
-            if not apellido:
-                c.elegida, nota = False, "Falta el apellido: escribilo para agregarla."
-            elif (parecida := _parecida(f"{nombre} {apellido}", clientas)) is not None:
+            if (parecida := _parecida(_completo(c), clientas)) is not None:
                 c.elegida, nota = False, f"Se parece a {parecida.nombre_completo}, que ya está en la lista: si es ella, dejala sin tildar."
-            elif dudoso:  # 3 palabras o más: «María José Pérez» puede ser María José / Pérez
+            elif not apellido and (otra := _con_ese_nombre(nombre, clientas)) is not None:  # «Pau» y «Pau Ríos»
+                c.elegida = False
+                nota = f"Puede ser {otra.nombre_completo}, que ya está en la lista: si es ella, dejala sin tildar."
+            elif dudoso and apellido:  # 3 palabras o más: «María José Pérez» puede ser María José / Pérez
                 nota = nota or "Revisá qué va en nombre y qué en apellido."
         if telefono:
             duena = buscar_duplicado_telefono(telefono[0], clientas, excluir_clienta_id=c.clienta_id)
@@ -323,7 +325,7 @@ def buscar_en_calendar(repo: Repositorio, cliente: ClienteCalendar, config: Conf
             elif telefono[0] in usados:
                 c.elegida, nota = False, f"Mismo teléfono que {usados[telefono[0]]}."
             else:
-                usados[telefono[0]] = f"{c.nombre} {c.apellido}".strip()
+                usados[telefono[0]] = _completo(c)
             c.telefono, c.origen = formatear_telefono_visual(telefono[0]) or "", telefono[1]
         elif g.sueltos and g.clienta is None:  # al guardar no se podría leer: queda sin tildar para corregirlo
             c.telefono, c.origen, c.elegida = g.sueltos[-1], "turno", False
@@ -335,16 +337,27 @@ def buscar_en_calendar(repo: Repositorio, cliente: ClienteCalendar, config: Conf
                     len(contactos))
 
 
+def _completo(c: Candidata) -> str:
+    return f"{c.nombre} {c.apellido}".strip()
+
+
 def _parecida(nombre: str, clientas: list[Clienta]) -> Clienta | None:
     clave = normalizar_texto_busqueda(nombre)
     return next((x for x in clientas if _se_parecen(clave, normalizar_texto_busqueda(x.nombre_completo))), None)
 
 
+def _con_ese_nombre(nombre: str, clientas: Sequence[Clienta | Candidata]) -> Clienta | Candidata | None:
+    """Una con ese mismo nombre y además apellido: para «Pau», «Pau Ríos» (puede ser ella escrita corta)."""
+    clave = normalizar_texto_busqueda(nombre)
+    return next((x for x in clientas if x.apellido and normalizar_texto_busqueda(x.nombre) == clave), None)
+
+
 def _marcar_parecidas(candidatas: list[Candidata]) -> None:
     """Dos nuevas con nombres casi iguales: queda tildada una (la que tiene teléfono o, si no, la de más
-    turnos) y la otra, sin tildar para confirmar."""
-    nuevas = [c for c in candidatas if c.clienta_id is None and c.apellido]
-    claves = {id(c): normalizar_texto_busqueda(f"{c.nombre} {c.apellido}") for c in nuevas}
+    turnos) y la otra, sin tildar para confirmar. Una con solo el nombre que puede ser otra de la lista
+    («Pau» y «Pau Ríos»), también sin tildar."""
+    nuevas = [c for c in candidatas if c.clienta_id is None]
+    claves = {id(c): normalizar_texto_busqueda(_completo(c)) for c in nuevas}
     for i, a in enumerate(nuevas):
         for b in nuevas[i + 1:]:
             if not _se_parecen(claves[id(a)], claves[id(b)]):
@@ -352,8 +365,12 @@ def _marcar_parecidas(candidatas: list[Candidata]) -> None:
             queda, duda = (a, b) if (bool(a.telefono), a.turnos) >= (bool(b.telefono), b.turnos) else (b, a)
             if duda.elegida:
                 duda.elegida = False
-                duda.nota = (f"Se parece a {queda.nombre} {queda.apellido}, también de esta lista: si son la misma, "
+                duda.nota = (f"Se parece a {_completo(queda)}, también de esta lista: si son la misma, "
                              "dejá tildada una sola.")
+    for sola in [c for c in nuevas if not c.apellido and c.elegida]:
+        if (otra := _con_ese_nombre(sola.nombre, nuevas)) is not None:
+            sola.elegida = False
+            sola.nota = f"Puede ser {_completo(otra)}, también de esta lista: si es ella, dejala sin tildar."
 
 
 def restar_meses(fecha: date, meses: int) -> date:
@@ -408,8 +425,8 @@ def guardar_importacion(conexion: sqlite3.Connection, filas: dict[int, Fila], pa
     errores: dict[int, str] = {}
     vistos: dict[str, int] = {}
     for i, f in sorted(filas.items()):
-        if f.clienta_id is None and (not limpiar_nombre(f.nombre) or not limpiar_nombre(f.apellido)):
-            errores[i] = "Falta el nombre o el apellido."
+        if f.clienta_id is None and not limpiar_nombre(f.nombre):
+            errores[i] = "Falta el nombre."
             continue
         try:
             telefono = normalizar_telefono(f.telefono, pais)

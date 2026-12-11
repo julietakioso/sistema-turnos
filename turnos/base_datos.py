@@ -107,6 +107,34 @@ CREATE TABLE IF NOT EXISTS recordatorios (
     PRIMARY KEY (clienta_id, fecha)
 );
 
+-- Invitar a volver (Clientas): a quién ya se le mandó el descuento (o se ignoró), para su último turno de ese
+-- momento (sale de la tabla turnos). Si vuelve a venir, su último turno cambia y esto deja de valer: al mes, si no
+-- volvió, aparece de nuevo.
+CREATE TABLE IF NOT EXISTS invitaciones (
+    clienta_id INTEGER PRIMARY KEY REFERENCES clientas(id) ON DELETE CASCADE,
+    ultimo_turno TEXT NOT NULL,    -- AAAA-MM-DD
+    estado TEXT NOT NULL CHECK (estado IN ('enviada', 'ignorada')),
+    cuando TEXT NOT NULL           -- UTC
+);
+
+-- Cada mensaje de «Invitar a volver» que se mandó (uno por clienta y último turno), para el resumen: si después
+-- volvió y con qué descuento. Lo que se desmarca se borra.
+CREATE TABLE IF NOT EXISTS historial_invitaciones (
+    clienta_id INTEGER NOT NULL REFERENCES clientas(id) ON DELETE CASCADE,
+    ultimo_turno TEXT NOT NULL,    -- AAAA-MM-DD
+    enviada TEXT NOT NULL,         -- UTC
+    descuento TEXT,                -- el que decía el mensaje («10%»)
+    PRIMARY KEY (clienta_id, ultimo_turno)
+);
+
+-- Cumpleaños (Clientas): a quién ya se le mandó el saludo, una vez por año.
+CREATE TABLE IF NOT EXISTS saludos_cumple (
+    clienta_id INTEGER NOT NULL REFERENCES clientas(id) ON DELETE CASCADE,
+    anio INTEGER NOT NULL,
+    enviado TEXT NOT NULL,         -- UTC
+    PRIMARY KEY (clienta_id, anio)
+);
+
 -- Mails del sistema (los cambios de Nosotras → Avanzados): se mandan enseguida y, si no se puede, la
 -- sincronización los reintenta.
 CREATE TABLE IF NOT EXISTS correos (
@@ -130,7 +158,18 @@ CREATE TABLE IF NOT EXISTS estado_sync (
 
 
 # Columnas que se agregaron después: a una base que ya existía se le suman sin perder nada.
-COLUMNAS_NUEVAS = (("bloques_libres", "del_sistema", "INTEGER NOT NULL DEFAULT 0"),)
+COLUMNAS_NUEVAS = (
+    ("bloques_libres", "del_sistema", "INTEGER NOT NULL DEFAULT 0"),
+    ("clientas", "cumple", "TEXT"),  # cumpleaños: «MM-DD» o «AAAA-MM-DD» (10/12/2026)
+    # Resumen de la semana (10/12/2026): el PDF adjunto (hasta que sale) y otro mail que no sea el del calendario
+    ("correos", "adjunto_nombre", "TEXT"),
+    ("correos", "adjunto", "BLOB"),
+    ("correos", "destino", "TEXT"),
+)
+# Lo que el sistema ya no usa: si quedó en una base, se borra. «Buscar en el Calendar» de Invitar a volver (10/12/2026)
+# se sacó: el último turno sale solo de lo que anota el sistema.
+TABLAS_RETIRADAS = ("visitas_del_calendar",)
+CLAVES_RETIRADAS = ("visitas_buscadas",)
 
 
 def crear_esquema(conexion: sqlite3.Connection) -> None:
@@ -138,6 +177,9 @@ def crear_esquema(conexion: sqlite3.Connection) -> None:
     for tabla, columna, definicion in COLUMNAS_NUEVAS:
         if columna not in {f[1] for f in conexion.execute(f"PRAGMA table_info({tabla})")}:
             conexion.execute(f"ALTER TABLE {tabla} ADD COLUMN {columna} {definicion}")
+    for tabla in TABLAS_RETIRADAS:
+        conexion.execute(f"DROP TABLE IF EXISTS {tabla}")
+    conexion.executemany("DELETE FROM estado_sync WHERE clave = ?", [(c,) for c in CLAVES_RETIRADAS])
     conexion.commit()
 
 
