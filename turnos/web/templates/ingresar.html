@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% block titulo %}Entrar · MiAgendita{% endblock %}
+{% block titulo %}Entrar · AgenditaMia{% endblock %}
 {% block contenido %}
 <section class="tarjeta ingreso">
   {% with clase="flor flor-grande" %}{% include "_flor.html" %}{% endwith %}
-  <h1 class="logo-grande">MiAgendita</h1>
+  <h1 class="logo-grande">AgenditaMia</h1>
   <p class="bajada-logo">Turnos y recordatorios para tu estética</p>
   <p class="texto-suave">Escribí la contraseña del local para entrar.</p>
   {% if error %}<div class="mensaje error" role="alert">{{ error }}</div>{% endif %}

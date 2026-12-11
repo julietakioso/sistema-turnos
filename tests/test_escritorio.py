@@ -156,7 +156,7 @@ def _lanzar(lanzados):
 
 
 def test_la_ventana_abre_a_pantalla_completa() -> None:
-    f = PantallaFalsa([GMAIL], [GMAIL, Ventana(2, "Entrar · MiAgendita", False)])
+    f = PantallaFalsa([GMAIL], [GMAIL, Ventana(2, "Entrar · AgenditaMia", False)])
     lanzados = []
     abrir_ventana(URL, navegador=Path("chrome.exe"), lanzar=_lanzar(lanzados), pantalla=f.pantalla())
     assert lanzados == [["chrome.exe", "--app=" + URL]]
@@ -167,16 +167,16 @@ def test_la_ventana_abre_a_pantalla_completa() -> None:
 
 
 def test_espera_a_que_cargue_y_no_toca_las_que_ya_estaban() -> None:
-    vieja = Ventana(1, "Agenda · MiAgendita", False)  # otra ventana del sistema que ya estaba abierta
+    vieja = Ventana(1, "Agenda · AgenditaMia", False)  # otra ventana del sistema que ya estaba abierta
     f = PantallaFalsa([vieja], [vieja, Ventana(2, "127.0.0.1:5000/", False)],  # todavía cargando
-                      [vieja, Ventana(2, "Agenda · MiAgendita", False)])
+                      [vieja, Ventana(2, "Agenda · AgenditaMia", False)])
     esperas = []
     assert acomodar_ventana(f.pantalla(), {1}, dormir=esperas.append) is True
     assert f.maximizadas == f.agrupadas == [2] and len(esperas) == 2
 
 
 def test_si_ya_abre_maximizada_no_la_toca() -> None:
-    f = PantallaFalsa([Ventana(7, "Agenda · MiAgendita", True)])  # el navegador ya la recordaba así
+    f = PantallaFalsa([Ventana(7, "Agenda · AgenditaMia", True)])  # el navegador ya la recordaba así
     assert acomodar_ventana(f.pantalla(), set(), dormir=lambda segundos: None) is True
     assert f.maximizadas == [] and f.agrupadas == [7]
 
@@ -196,12 +196,12 @@ def test_si_windows_no_deja_igual_abre_la_ventana(capsys) -> None:
     lanzados = []
     abrir_ventana(URL, navegador=Path("chrome.exe"), lanzar=_lanzar(lanzados),
                   pantalla=PantallaFalsa([], no_deja_verlas=True).pantalla())
-    f = PantallaFalsa([], [Ventana(2, "Agenda · MiAgendita", False)], no_deja_maximizar=True)
+    f = PantallaFalsa([], [Ventana(2, "Agenda · AgenditaMia", False)], no_deja_maximizar=True)
     abrir_ventana(URL, navegador=Path("chrome.exe"), lanzar=_lanzar(lanzados), pantalla=f.pantalla())
     assert len(lanzados) == 2 and f.maximizadas == []
     assert capsys.readouterr().err.count("pantalla completa") == 2
     # Si no la deja juntar con el ícono anclado, igual la maximiza
-    f = PantallaFalsa([], [Ventana(3, "Agenda · MiAgendita", False)], no_deja_agrupar=True)
+    f = PantallaFalsa([], [Ventana(3, "Agenda · AgenditaMia", False)], no_deja_agrupar=True)
     abrir_ventana(URL, navegador=Path("chrome.exe"), lanzar=_lanzar(lanzados), pantalla=f.pantalla())
     assert f.maximizadas == [3] and "barra de tareas" in capsys.readouterr().err
 
@@ -228,7 +228,7 @@ def test_anclada_desde_la_ventana_abre_el_programa(tmp_path) -> None:
     assert resultado.returncode == 0 and "instalar" in resultado.stdout
 
 
-def test_todas_las_paginas_dicen_miagendita_en_el_titulo() -> None:
+def test_todas_las_paginas_dicen_agenditamia_en_el_titulo() -> None:
     """Es como se reconoce la ventana del sistema para ponerla a pantalla completa."""
     titulos = []
     for plantilla in sorted((escritorio.CODIGO / "web" / "templates").glob("*.html")):
@@ -422,7 +422,7 @@ def test_la_ventana_tiene_nombre_e_icono_de_programa(tmp_path) -> None:
     respuesta = navegador.get("/static/manifest.webmanifest")
     assert respuesta.status_code == 200 and respuesta.mimetype == "application/manifest+json"
     manifiesto = json.loads(respuesta.get_data(as_text=True))
-    assert manifiesto["name"] == "MiAgendita" and manifiesto["display"] == "standalone"
+    assert manifiesto["name"] == "AgenditaMia" and manifiesto["display"] == "standalone"
     for icono in manifiesto["icons"]:
         assert navegador.get(f"/static/{icono['src']}").status_code == 200
     assert navegador.get("/static/icono.ico").status_code == 200
@@ -430,18 +430,18 @@ def test_la_ventana_tiene_nombre_e_icono_de_programa(tmp_path) -> None:
     assert 'rel="manifest"' in html and 'rel="apple-touch-icon"' in html
 
 
-def test_la_marca_es_miagendita(tmp_path) -> None:
+def test_la_marca_es_agenditamia(tmp_path) -> None:
     app = crear_app(_config(), tmp_path / "t.db", clave_secreta="x")
     app.config["TESTING"] = True
     navegador = app.test_client()
     html = navegador.get("/ingresar").get_data(as_text=True)
-    assert '<h1 class="logo-grande">MiAgendita</h1>' in html and "<title>Entrar · MiAgendita</title>" in html
+    assert '<h1 class="logo-grande">AgenditaMia</h1>' in html and "<title>Entrar · AgenditaMia</title>" in html
     assert "Sistema de turnos" not in html
     with navegador.session_transaction() as sesion:
         sesion["ingresada"], sesion["csrf"] = True, "x"
     html = navegador.get("/clientas").get_data(as_text=True)
-    assert 'class="logo-app"' in html and "</svg>MiAgendita</span>" in html
-    assert "<title>Clientas · MiAgendita</title>" in html
+    assert 'class="logo-app"' in html and "</svg>AgenditaMia</span>" in html
+    assert "<title>Clientas · AgenditaMia</title>" in html
 
 
 # ---------------------------------------------------------------- accesos directos
@@ -460,15 +460,15 @@ def test_instalar_crea_los_accesos_directos(tmp_path) -> None:
     llamadas = []
     # PowerShell devuelve las rutas escapadas (así las tildes no dependen de la consola)
     salida = ("-Desktop|C%3A%5CUsers%5CJulieta%5CDesktop%5CTurnos.lnk\n"  # el de antes
-              "Desktop|C%3A%5CUsers%5CJulieta%5COneDrive%20-%20Est%C3%A9tica%5CEscritorio%5CMiAgendita.lnk\n"
-              "Programs|C%3A%5CUsers%5CJulieta%5CStart%20Menu%5CPrograms%5CMiAgendita.lnk\n"
-              "Startup|C%3A%5CUsers%5CJulieta%5CStart%20Menu%5CPrograms%5CStartup%5CMiAgendita.lnk\n")
+              "Desktop|C%3A%5CUsers%5CJulieta%5COneDrive%20-%20Est%C3%A9tica%5CEscritorio%5CAgenditaMia.lnk\n"
+              "Programs|C%3A%5CUsers%5CJulieta%5CStart%20Menu%5CPrograms%5CAgenditaMia.lnk\n"
+              "Startup|C%3A%5CUsers%5CJulieta%5CStart%20Menu%5CPrograms%5CStartup%5CAgenditaMia.lnk\n")
     preparados = []
     hecho = instalar(tmp_path, programa=r"C:\Python313\pythonw.exe", correr=_correr_falso(llamadas, salida=salida),
                      preparar=preparados.append)
     assert [lugar for lugar, _ in hecho.creados] == ["Desktop", "Programs", "Startup"]
-    assert hecho.creados[0][1] == "C:\\Users\\Julieta\\OneDrive - Estética\\Escritorio\\MiAgendita.lnk"
-    assert hecho.creados[2][1].endswith("Start Menu\\Programs\\Startup\\MiAgendita.lnk")
+    assert hecho.creados[0][1] == "C:\\Users\\Julieta\\OneDrive - Estética\\Escritorio\\AgenditaMia.lnk"
+    assert hecho.creados[2][1].endswith("Start Menu\\Programs\\Startup\\AgenditaMia.lnk")
     assert hecho.sacados == [("Desktop", "C:\\Users\\Julieta\\Desktop\\Turnos.lnk")]
     # A los nuevos se les pone el AppUserModelID de la ventana: anclado y abierto, un solo botón
     assert preparados == [ruta for _, ruta in hecho.creados] and hecho.sin_preparar == []
@@ -477,8 +477,9 @@ def test_instalar_crea_los_accesos_directos(tmp_path) -> None:
     assert comando[0] == "powershell.exe" and "CreateShortcut" in script and "EscapeDataString" in script
     assert "Remove-Item" in script
     entorno = opciones["env"]
-    assert entorno["TURNOS_LUGARES"] == "Desktop,Programs,Startup" and entorno["TURNOS_NOMBRE"] == "MiAgendita"
-    assert entorno["TURNOS_VIEJOS"] == "Turnos,Anotada" and entorno["TURNOS_TODOS"] == "Desktop,Programs,Startup"
+    assert entorno["TURNOS_LUGARES"] == "Desktop,Programs,Startup" and entorno["TURNOS_NOMBRE"] == "AgenditaMia"
+    assert entorno["TURNOS_VIEJOS"] == "MiAgendita,Turnos,Anotada"
+    assert entorno["TURNOS_TODOS"] == "Desktop,Programs,Startup"
     assert entorno["TURNOS_PROGRAMA"] == r"C:\Python313\pythonw.exe"
     assert entorno["TURNOS_ARGUMENTOS"] == "-m turnos.escritorio" and entorno["TURNOS_CARPETA"] == str(tmp_path)
     assert entorno["TURNOS_ICONO"] == str(tmp_path / "turnos" / "web" / "static" / "icono.ico")
@@ -507,10 +508,10 @@ def test_si_powershell_falla_explica_por_que(tmp_path) -> None:
 
 def test_desinstalar_saca_los_tres(tmp_path) -> None:
     llamadas = []
-    desinstalar(correr=_correr_falso(llamadas, salida="Startup|C:\\x\\MiAgendita.lnk\n"))
+    desinstalar(correr=_correr_falso(llamadas, salida="Startup|C:\\x\\AgenditaMia.lnk\n"))
     [(comando, opciones)] = llamadas
     assert "Remove-Item" in _script(comando) and opciones["env"]["TURNOS_LUGARES"] == "Desktop,Programs,Startup"
-    assert opciones["env"]["TURNOS_NOMBRES"] == "MiAgendita,Turnos,Anotada"  # también los de antes
+    assert opciones["env"]["TURNOS_NOMBRES"] == "AgenditaMia,MiAgendita,Turnos,Anotada"  # también los de antes
 
 
 @pytest.mark.skipif(os.name == "nt", reason="en Windows los crea de verdad")

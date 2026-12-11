@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_editor_semana.html" import editor_semana %}
-{% block titulo %}Cambiar el horario de {{ empleada.nombre }} · MiAgendita{% endblock %}
+{% block titulo %}Cambiar el horario de {{ empleada.nombre }} · AgenditaMia{% endblock %}
 {% block contenido %}
 {% set volver = url_for('lista_empleadas', resaltar=empleada.id, _anchor='empleada-' ~ empleada.id) %}
 <a href="{{ volver }}" class="volver">‹ Volver a Nosotras</a>

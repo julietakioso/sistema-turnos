@@ -190,7 +190,7 @@ class Pagina:
 
 
 class Documento:
-    def __init__(self, titulo: str = "", autor: str = "MiAgendita", creado: datetime | None = None) -> None:
+    def __init__(self, titulo: str = "", autor: str = "AgenditaMia", creado: datetime | None = None) -> None:
         self.titulo = titulo
         self.autor = autor
         self.creado = creado
@@ -236,7 +236,7 @@ class Documento:
             return "<FEFF" + t.encode("utf-16-be").hex().upper() + ">"
 
         partes = [f"/Title {texto_pdf(self.titulo)}", f"/Author {texto_pdf(self.autor)}",
-                  f"/Producer {texto_pdf('MiAgendita')}"]
+                  f"/Producer {texto_pdf('AgenditaMia')}"]
         if self.creado is not None:
             c = self.creado
             desfase = c.utcoffset()

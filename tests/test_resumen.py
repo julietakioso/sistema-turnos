@@ -249,7 +249,7 @@ def test_el_texto_del_mail(repo):
     assert "• 2 clientas atendidas; 1 nueva." in cuerpo and "• Por empleada: Lara 3, Nati 1." in cuerpo
     assert "• Cumpleaños: 1 saludo." in cuerpo and "PDF adjunto" in cuerpo
     assert asunto_del_mail(r) == "Resumen de la semana (7/12 al 12/12)"
-    assert "Lo mandaron a mano desde MiAgendita" in cuerpo_del_mail(r, automatico=False)
+    assert "Lo mandaron a mano desde AgenditaMia" in cuerpo_del_mail(r, automatico=False)
     diciembre = armar_resumen(repo, CONFIG, mes_de(date(2026, 12, 1)), DESPUES)
     assert asunto_del_mail(diciembre) == "Resumen del mes (diciembre 2026)"
     assert "Así va diciembre de 2026:" in cuerpo_del_mail(diciembre)  # todavía no terminó

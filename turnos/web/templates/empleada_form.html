@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_editor_semana.html" import editor_semana %}
-{% block titulo %}{{ 'Editar a ' ~ empleada.nombre if empleada else 'Nueva empleada' }} · MiAgendita{% endblock %}
+{% block titulo %}{{ 'Editar a ' ~ empleada.nombre if empleada else 'Nueva empleada' }} · AgenditaMia{% endblock %}
 {% block contenido %}
 <a href="{{ url_for('lista_empleadas') }}" class="volver">‹ Volver a Nosotras</a>
 <h1>{{ 'Editar a ' ~ empleada.nombre if empleada else 'Nueva empleada' }}</h1>

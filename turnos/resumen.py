@@ -548,12 +548,12 @@ def cuerpo_del_mail(r: Resumen, *, automatico: bool = True) -> str:
     lista = "\n".join(f"• {x}" for x in renglones)
     titulo = p.titulo[0].lower() + p.titulo[1:]
     cual = f"la {titulo}" if p.tipo == "semana" else titulo
-    pie = ("Este mail lo manda MiAgendita cada sábado, 2 horas después del último turno. Se apaga en Nosotras → "
-           "Avanzados → Resumen." if automatico else "Lo mandaron a mano desde MiAgendita (Nosotras → Avanzados → "
+    pie = ("Este mail lo manda AgenditaMia cada sábado, 2 horas después del último turno. Se apaga en Nosotras → "
+           "Avanzados → Resumen." if automatico else "Lo mandaron a mano desde AgenditaMia (Nosotras → Avanzados → "
            "Resumen).")
     verbo = "va" if r.en_curso else "fue"
     return (f"Hola,\n\nAsí {verbo} {cual}:\n\n{lista}\n\nEl detalle (cada día, la franja de cada una y si el "
-            f"descuento sirve) está en el PDF adjunto y en MiAgendita → Nosotras → Avanzados → Resumen.\n\n—\n{pie}\n")
+            f"descuento sirve) está en el PDF adjunto y en AgenditaMia → Nosotras → Avanzados → Resumen.\n\n—\n{pie}\n")
 
 
 def asunto_del_mail(r: Resumen) -> str:

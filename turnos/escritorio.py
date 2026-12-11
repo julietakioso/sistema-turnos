@@ -1,7 +1,7 @@
 """El sistema de turnos como un programa de Windows (RNF4: arranca solo al prender la PC).
 
     py -m turnos.escritorio              abre el sistema en su propia ventana
-    py -m turnos.escritorio instalar     accesos directos «MiAgendita»: Escritorio, menú Inicio y al prender la PC
+    py -m turnos.escritorio instalar     accesos directos «AgenditaMia»: Escritorio, menú Inicio y al prender la PC
     py -m turnos.escritorio desinstalar  saca los accesos directos
     py -m turnos.escritorio apagar       cierra el sistema (espera a que la sincronización termine su pasada)
 
@@ -37,8 +37,8 @@ from pathlib import Path
 CODIGO = Path(__file__).resolve().parent  # turnos/
 CARPETA = CODIGO.parent  # la del proyecto: config.json, credenciales/ y datos/
 PUERTO = 5000
-NOMBRE_ACCESO = "MiAgendita"
-NOMBRES_VIEJOS = ("Turnos", "Anotada")  # los nombres de antes: «instalar» los saca (si no, se abriría dos veces)
+NOMBRE_ACCESO = "AgenditaMia"
+NOMBRES_VIEJOS = ("MiAgendita", "Turnos", "Anotada")  # los de antes: «instalar» los saca (si no, se abriría dos veces)
 ICONO = CODIGO / "web" / "static" / "icono.ico"
 
 ARCHIVO_SERVIDOR = "servidor.json"  # en datos/: lo deja el sistema al arrancar (token para apagarlo y versión)
@@ -237,7 +237,7 @@ def comando_ventana(navegador: Path, url: str) -> list[str]:
 
 
 # ==================================================================== a pantalla completa (Windows)
-TITULO_VENTANA = "MiAgendita"  # está en el título de todas las páginas («Agenda · MiAgendita»): así se la reconoce
+TITULO_VENTANA = "AgenditaMia"  # está en el título de todas las páginas («Agenda · AgenditaMia»): así se la reconoce
 CLASE_NAVEGADOR = "Chrome_WidgetWin_"  # así empieza la clase de las ventanas de Chrome y de Edge
 ESPERA_VENTANA = 90.0  # segundos para que aparezca (recién prendida la PC, el navegador tarda en abrir)
 _MAXIMIZADA = 3  # SW_MAXIMIZE: ocupa toda la pantalla y queda adelante
@@ -291,7 +291,7 @@ def maximizar_ventana(id_ventana: int) -> None:
 # ==================================================================== un solo botón en la barra de tareas (Windows)
 # Windows junta en un botón las ventanas y los íconos anclados que tienen el mismo «AppUserModelID». La ventana es
 # del navegador (tiene el suyo), así que el programa le pone el del sistema, el mismo de los accesos directos.
-APP_ID = "MiAgendita.Turnos"
+APP_ID = "MiAgendita.Turnos"  # interno: no cambia con la marca, así el ícono ya anclado sigue en el mismo botón
 _FMTID_APPUSERMODEL = "9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"  # las propiedades System.AppUserModel.*
 _PID_ID, _PID_RELANZAR, _PID_ICONO, _PID_NOMBRE = 5, 2, 3, 4  # ID, RelaunchCommand, ...IconResource, ...DisplayName
 _IID_IPROPERTYSTORE = "886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"
@@ -425,7 +425,7 @@ def acomodar_ventana(pantalla: Pantalla, antes: set[int], *, espera: float = ESP
                      dormir: Callable[[float], None] = time.sleep,
                      reloj: Callable[[], float] = time.monotonic) -> bool:
     """Espera a que aparezca la ventana nueva del sistema (una que no estaba en ``antes`` y que ya cargó, con
-    «MiAgendita» en el título), la junta con el ícono anclado de la barra de tareas y la maximiza: el navegador la
+    «AgenditaMia» en el título), la junta con el ícono anclado de la barra de tareas y la maximiza: el navegador la
     abre del tamaño que recuerda, que puede ser chica. Las ventanas que ya estaban, del sistema o no, no se
     tocan. ``False`` si no apareció a tiempo."""
     limite = reloj() + espera
@@ -613,7 +613,7 @@ foreach ($lugar in $env:TURNOS_LUGARES.Split(',')) {
   $acceso.Arguments = $env:TURNOS_ARGUMENTOS
   $acceso.WorkingDirectory = $env:TURNOS_CARPETA
   $acceso.IconLocation = $env:TURNOS_ICONO + ',0'
-  $acceso.Description = 'MiAgendita: turnos y recordatorios'
+  $acceso.Description = 'AgenditaMia: turnos y recordatorios'
   $acceso.Save()
   Write-Output ($lugar + '|' + [uri]::EscapeDataString($ruta))
 }
@@ -657,7 +657,7 @@ def _powershell(script: str, variables: Mapping[str, str],
 
 @dataclass
 class Instalacion:
-    creados: list[tuple[str, str]]  # (lugar, ruta) de cada acceso directo «MiAgendita»
+    creados: list[tuple[str, str]]  # (lugar, ruta) de cada acceso directo «AgenditaMia»
     sacados: list[tuple[str, str]]  # los de antes («Turnos», «Anotada»)
     sin_preparar: list[tuple[str, str]]  # (ruta, motivo): sin el AppUserModelID, anclado y abierto van separados
 
@@ -665,7 +665,7 @@ class Instalacion:
 def instalar(carpeta: Path = CARPETA, *, inicio: bool = True, programa: str | None = None,
              correr: Callable[..., subprocess.CompletedProcess] = subprocess.run,
              preparar: Callable[[str], None] | None = None) -> Instalacion:
-    """Accesos directos «MiAgendita» con el ícono de la florcita: en el Escritorio, en el menú Inicio y (si
+    """Accesos directos «AgenditaMia» con el ícono de la florcita: en el Escritorio, en el menú Inicio y (si
     ``inicio``) en la carpeta de Inicio de Windows, para que se abra solo al prender la PC. Saca los de antes
     («Turnos», «Anotada») y a cada uno le pone el AppUserModelID de la ventana (``preparar``; en Windows, de verdad)."""
     lugares = [lugar for lugar in LUGARES if inicio or lugar != "Startup"]

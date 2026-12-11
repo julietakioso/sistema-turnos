@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block titulo %}{{ 'Editar clienta' if clienta else 'Nueva clienta' }} · MiAgendita{% endblock %}
+{% block titulo %}{{ 'Editar clienta' if clienta else 'Nueva clienta' }} · AgenditaMia{% endblock %}
 {% block contenido %}
 {% set a_recordatorios = volver and volver.startswith('/recordatorios') %}
 <a href="{{ volver or url_for('lista_clientas') }}" class="volver">‹ Volver a {{ 'Recordatorios' if a_recordatorios else ('la página anterior' if volver else 'Clientas') }}</a>

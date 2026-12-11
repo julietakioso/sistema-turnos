@@ -159,7 +159,7 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
     - Pruebas: 4 nuevas (763 en total).
   - [x] **Anotada en la barra de tareas** (10/12/2026): el ícono anclado y la ventana abierta eran dos botones en la barra de tareas, porque la ventana es del navegador. Ahora los accesos directos se llaman **Anotada** (`instalar` saca los «Turnos» de antes, así al prender la PC no se abre dos veces) y tienen el mismo AppUserModelID (`Anotada.Turnos`) que el programa le pone a la ventana apenas aparece (`SHGetPropertyStoreForWindow`), con el comando, el ícono y el nombre para anclarla desde ahí. Si Windows no deja, la ventana se abre igual, aparte.
     - Pruebas: 2 nuevas (765 en total).
-  - [x] **Marca MiAgendita** (10/12/2026): reemplaza a «anotada» en todo: arriba a la izquierda y en la pantalla de la contraseña (con la florcita), en los títulos de las ventanas («… · MiAgendita», que es como el programa reconoce la ventana), en el manifiesto, en los accesos directos (`instalar` saca también los «Anotada») y en el AppUserModelID (`MiAgendita.Turnos`). Ojo para venderlo: ya hay un sistema de turnos llamado MiAgendita (México, con recordatorios por WhatsApp).
+  - [x] **Marca AgenditaMia** (10/12/2026): reemplaza a «anotada» y después a «MiAgendita» en todo: arriba a la izquierda y en la pantalla de la contraseña (con la florcita), en los títulos de las ventanas («… · AgenditaMia», que es como el programa reconoce la ventana), en el manifiesto, en el resumen y su PDF, y en los accesos directos (`instalar` saca también los «MiAgendita» y «Anotada»). El AppUserModelID quedó `MiAgendita.Turnos`: es interno y ya no cambia con la marca, así el ícono anclado sigue en el mismo botón que la ventana.
     - Pruebas: las mismas, actualizadas (765 en total).
   - [x] **Invitar a volver** (10/12/2026): `turnos/volver.py` (RF23). El último turno de cada clienta sale solo de la tabla `turnos` (activos que ya empezaron): cuenta desde que se usa el sistema. **Buscar en el Calendar** lo de antes se probó y se sacó el mismo día, para que no traiga problemas (si quedó la tabla `visitas_del_calendar` en una base, se borra sola). Las que pasó un mes desde su último turno y no tienen turno agendado aparecen en `Clientas` → `Invitar a volver`, con el mensaje del descuento por WhatsApp (reusa la pantalla de Recordatorios), **Ignorar** y **Volver a mostrar**. Lo mandado o ignorado se anota en `invitaciones` con el último turno de ese momento: si vuelve a venir, deja de valer. Descuento y mensaje en `config.json`. La ficha de la clienta muestra su último y su próximo turno.
     - Pruebas: 11 nuevas (776 en total). El Paso 2 de Pase al local también reinicia `invitaciones`.
@@ -242,7 +242,7 @@ pytest -v
 
 ## Abrirlo como un programa (Windows)
 
-Para que el sistema funcione como un programa: con un ícono **MiAgendita**, en su propia ventana a pantalla completa (sin pestañas ni barra de direcciones) y que se abra solo al prender la PC (RNF4).
+Para que el sistema funcione como un programa: con un ícono **AgenditaMia**, en su propia ventana a pantalla completa (sin pestañas ni barra de direcciones) y que se abra solo al prender la PC (RNF4).
 
 **Una sola vez**, en la carpeta del sistema (donde está `config.json`):
 
@@ -250,16 +250,16 @@ Para que el sistema funcione como un programa: con un ícono **MiAgendita**, en 
 py -m turnos.escritorio instalar
 ```
 
-Crea el ícono **MiAgendita** (la florcita) en el Escritorio, en el menú Inicio y en el Inicio de Windows, así se abre solo al iniciar sesión. Con `--sin-inicio` no se abre solo (solo Escritorio y menú Inicio). Si se mueve la carpeta del sistema o se cambia de Python, hay que volver a correrlo. Si estaba instalado con un nombre de antes (**Turnos** o **Anotada**), saca esos íconos.
+Crea el ícono **AgenditaMia** (la florcita) en el Escritorio, en el menú Inicio y en el Inicio de Windows, así se abre solo al iniciar sesión. Con `--sin-inicio` no se abre solo (solo Escritorio y menú Inicio). Si se mueve la carpeta del sistema o se cambia de Python, hay que volver a correrlo. Si estaba instalado con un nombre de antes (**MiAgendita**, **Turnos** o **Anotada**), saca esos íconos.
 
-**En la barra de tareas:** en Inicio, buscar «MiAgendita», clic derecho → **Anclar a la barra de tareas**. La ventana abierta va en el mismo botón que el ícono anclado (si se ancla desde la ventana, también abre el programa). Si quedó anclado un ícono viejo (**Turnos** o **Anotada**), hay que desanclarlo: no se junta con la ventana.
+**En la barra de tareas:** en Inicio, buscar «AgenditaMia», clic derecho → **Anclar a la barra de tareas**. La ventana abierta va en el mismo botón que el ícono anclado (si se ancla desde la ventana, también abre el programa). Si quedó anclado un ícono viejo: el de **MiAgendita** se junta igual con la ventana, pero sigue diciendo ese nombre (desanclalo y anclá **AgenditaMia**); los de **Turnos** o **Anotada** no se juntan, hay que desanclarlos.
 
 **Al tocar el ícono:**
 - Si el sistema no estaba andando, lo arranca escondido (sin la ventana negra) y abre la ventana. Lo que antes salía en la ventana negra queda en `datos/servidor.log`; si no arranca, un cartel muestra el error.
 - Si ya estaba andando, solo muestra la ventana.
 - Si se actualizó el código (`git pull`), lo reinicia solo con el código nuevo.
 - La ventana es de Chrome (o de Edge si no está Chrome) en modo aplicación. Los links que abren otra pestaña, como el de Google, van a una ventana común del navegador.
-- La ventana abre **a pantalla completa** (maximizada), también al prender la PC: apenas carga, el programa la agranda aunque el navegador la recuerde más chica. La reconoce porque el título dice «MiAgendita»; las demás ventanas no se tocan.
+- La ventana abre **a pantalla completa** (maximizada), también al prender la PC: apenas carga, el programa la agranda aunque el navegador la recuerde más chica. La reconoce porque el título dice «AgenditaMia»; las demás ventanas no se tocan.
 
 **Cerrar la ventana no apaga el sistema:** sigue sincronizando con el Calendar, y el ícono vuelve a mostrar la ventana al instante. Para apagarlo del todo: `py -m turnos.escritorio apagar` (espera a que la sincronización termine su pasada). Para sacar los íconos: `py -m turnos.escritorio desinstalar`.
 
@@ -487,7 +487,7 @@ Para pasar del modo de prueba a usar el sistema en el local, sin riesgo para el 
 5. En Clientas → **Importar del Calendar** (con la lista de contactos del celular del local, si se consigue) y, si se quiere, **Crear la hoja**.
 6. Dejarlo como programa: `py -m turnos.escritorio instalar` (ver [Abrirlo como un programa](#abrirlo-como-un-programa-windows)), así se abre solo al prender la PC.
 
-**Paso 1 · Dejarlo andando unos días** (con el ícono MiAgendita o `py -m turnos.web`, en solo lectura). El sistema lee el Calendar y anota, pero no escribe nada. La pantalla cuenta los días («día 3»), muestra la última pasada y cuántos pendientes hay en Verificación. Mientras tanto se revisa que lo que ve coincida con lo que hay.
+**Paso 1 · Dejarlo andando unos días** (con el ícono AgenditaMia o `py -m turnos.web`, en solo lectura). El sistema lee el Calendar y anota, pero no escribe nada. La pantalla cuenta los días («día 3»), muestra la última pasada y cuántos pendientes hay en Verificación. Mientras tanto se revisa que lo que ve coincida con lo que hay.
 
 **Paso 2 · Fijar la fecha de implementación.** Elegir desde qué día (hoy hasta dentro de 30 días) y confirmar. El sistema frena la sincronización un momento y: (a) guarda una **copia de la base** en `datos/copias/turnos-AAAAMMDD-HHMMSS.db`, (b) **reinicia lo que anotó mirando** (turnos, `LIBRE`, bloqueos, pendientes de Verificación, recordatorios marcados e invitadas a volver; las clientas, las empleadas y la hoja se quedan) y (c) guarda la fecha en `config.json`. Después la sincronización lee el Calendar de nuevo. Solo en modo solo lectura.
 

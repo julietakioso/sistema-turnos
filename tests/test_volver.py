@@ -222,7 +222,7 @@ def test_la_pantalla_para_invitar_a_volver(web):
     assert 'href="/clientas/volver"' in html
     # La pantalla: WhatsApp con el mensaje y el descuento; sin teléfono, para cargarlo
     html = navegador.get("/clientas/volver").get_data(as_text=True)
-    assert "<title>Invitar a volver · MiAgendita</title>" in html and "Paula" not in html
+    assert "<title>Invitar a volver · AgenditaMia</title>" in html and "Paula" not in html
     mensaje = armar_mensaje(MENSAJE_VOLVER, nombre="Sofía", descuento="10%")
     assert f'href="whatsapp://send?phone=5491140001111&amp;text={quote(mensaje, safe="")}"' in html
     assert "<b>1</b> mes" in html and "<b>3</b> meses" in html and "No tiene teléfono cargado." in html

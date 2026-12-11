@@ -1,4 +1,4 @@
-"""El PDF del resumen (el que llega por mail cada sábado y el de «Bajar PDF»), con los colores de MiAgendita."""
+"""El PDF del resumen (el que llega por mail cada sábado y el de «Bajar PDF»), con los colores de AgenditaMia."""
 
 from __future__ import annotations
 
@@ -96,7 +96,7 @@ def _flor(pag: Pagina, x: float, y: float, r: float = 3.6) -> None:
 def _encabezado(h: Hoja, r: Resumen, titulo: str) -> None:
     p = r.periodo
     _flor(h.p, MARGEN + 7, h.y + 7)
-    h.p.texto(MARGEN + 19, h.y + 11.5, "MiAgendita", tam=12.5, negrita=True, color=ACENTO)
+    h.p.texto(MARGEN + 19, h.y + 11.5, "AgenditaMia", tam=12.5, negrita=True, color=ACENTO)
     g = r.generado
     h.p.texto(MARGEN + ANCHO_UTIL, h.y + 11.5, f"Hecho el {dia_corto(g.date())} a las {g.hour}:{g.minute:02d}",
               tam=8.5, color=SUAVE, alinear="der")
@@ -317,7 +317,7 @@ def _dia_por_dia(h: Hoja, r: Resumen) -> None:
 
 def _pies(doc: Documento, r: Resumen, titulo: str) -> None:
     p = r.periodo
-    texto = f"MiAgendita · {titulo} · {p.corto if p.tipo == 'semana' else p.titulo}"
+    texto = f"AgenditaMia · {titulo} · {p.corto if p.tipo == 'semana' else p.titulo}"
     total = len(doc.paginas)
     for i, pag in enumerate(doc.paginas, start=1):
         pag.linea(MARGEN, ALTO - 40, MARGEN + ANCHO_UTIL, ALTO - 40, color=BORDE, grosor=0.75)
