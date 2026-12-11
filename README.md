@@ -8,7 +8,7 @@ La especificación completa y el modelo de datos están en [Requisitos_Sistema_d
 
 ## Estado actual (guía de continuidad)
 
-Para trabajar en el repo (también con Claude): las reglas y el mapa del código están en `CLAUDE.md`. La **Guía rápida** para el local está en `guia/guia.html`; el PDF se arma con `python guia/armar_pdf.py` (necesita Playwright y un Chrome; el PDF no va a GitHub).
+Para trabajar en el repo (también con Claude): las reglas y el mapa del código están en `CLAUDE.md`. La **Guía rápida** para el local está en `guia/guia.html` y la **Guía de instalación** en la PC del trabajo en `guia/instalacion.html` (comparten `guia/estilos.css`); los PDF se arman con `python guia/armar_pdf.py` (o `python guia/armar_pdf.py instalacion`) (necesita Playwright y un Chrome; los PDF no van a GitHub).
 
 ### Implementado
 - [x] **Etapa 1 — Lógica de dominio pura en Python y pruebas unitarias**

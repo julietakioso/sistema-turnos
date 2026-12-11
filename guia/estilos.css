@@ -1,0 +1,76 @@
+/* Nunito: la misma del sistema (variable, de 200 a 1000). Fredoka: solo para los títulos de la guía. Las dos, OFL. */
+@font-face { font-family: "Nunito"; src: url("../turnos/web/static/fuentes/nunito-latin.woff2") format("woff2"); font-weight: 200 1000; }
+@font-face { font-family: "Fredoka"; src: url("fuentes/fredoka-latin-600-normal.woff2") format("woff2"); font-weight: 600; }
+@font-face { font-family: "Fredoka"; src: url("fuentes/fredoka-latin-700-normal.woff2") format("woff2"); font-weight: 700; }
+@page { size: A4; margin: 10mm 11mm 13mm; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: "Nunito", sans-serif; font-size: 10pt; line-height: 1.38; color: #3E2433;
+       -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+b, strong { font-weight: 800; color: #2E1A26; }
+a { color: #B0356B; font-weight: 700; }
+p { margin: 0 0 4pt; }
+
+/* Portada */
+.hero { position: relative; background: #FFE4EE; border-radius: 20px; padding: 14pt 20pt 13pt; margin-bottom: 10pt; overflow: hidden; }
+.hero .chiquita { position: absolute; }
+.hero h1 { font-family: "Fredoka", sans-serif; font-weight: 700; font-size: 30pt; line-height: 1; color: #C13F77; margin: 0 0 4pt; }
+.hero .sub { font-family: "Fredoka", sans-serif; font-weight: 600; font-size: 13pt; color: #3E2433; margin: 0 0 6pt; }
+.hero .sub .marca { font-family: "Nunito", sans-serif; font-weight: 800; font-size: 15pt; color: #C13F77; letter-spacing: -0.01em; }
+.hero .intro { max-width: 125mm; margin: 0 0 7pt; }
+.hero .firma { display: inline-block; background: #FFFFFF; border-radius: 999px; padding: 2pt 10pt; font-size: 8.5pt; font-weight: 700; color: #9C2C5F; }
+.hero .grande { position: absolute; right: 18pt; top: 10pt; width: 92pt; height: 92pt; }
+
+/* Secciones */
+.sec { margin: 0 0 9pt; }
+h2 { font-family: "Fredoka", sans-serif; font-weight: 600; font-size: 13.5pt; color: #C13F77; margin: 0 0 4pt;
+     display: flex; align-items: center; gap: 7pt; break-after: avoid; break-inside: avoid; }
+h3 { font-family: "Fredoka", sans-serif; font-weight: 600; font-size: 10.5pt; color: #9C2C5F; margin: 6pt 0 2pt; break-after: avoid; }
+.ico { width: 20pt; height: 20pt; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.ico svg { width: 14pt; height: 14pt; }
+.rosa { background: #FFD6E7; } .lila { background: #EADFFF; } .menta { background: #D3F3E6; }
+.manteca { background: #FFF0BF; } .durazno { background: #FFE0D2; }
+
+/* Pasos numerados */
+ol.pasos { list-style: none; counter-reset: paso; margin: 0 0 5pt; padding: 0; }
+ol.pasos > li { counter-increment: paso; position: relative; padding-left: 19pt; margin: 0 0 2.5pt; break-inside: avoid; }
+ol.pasos > li::before { content: counter(paso); position: absolute; left: 0; top: 0.5pt; width: 14pt; height: 14pt; border-radius: 50%;
+     background: #C13F77; color: #FFFFFF; font-weight: 800; font-size: 8pt; line-height: 14pt; text-align: center; }
+
+/* Viñetas con florcita */
+ul.lista { list-style: none; margin: 0 0 5pt; padding: 0; }
+ul.lista > li { position: relative; padding-left: 14pt; margin: 0 0 2.5pt; break-inside: avoid; }
+ul.lista > li::before { content: ""; position: absolute; left: 1pt; top: 3.5pt; width: 8pt; height: 8pt;
+     background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Cg fill='%23F28DB6'%3E%3Cellipse cx='60' cy='31.5' rx='18.5' ry='25'/%3E%3Cellipse cx='60' cy='31.5' rx='18.5' ry='25' transform='rotate(72 60 60)'/%3E%3Cellipse cx='60' cy='31.5' rx='18.5' ry='25' transform='rotate(144 60 60)'/%3E%3Cellipse cx='60' cy='31.5' rx='18.5' ry='25' transform='rotate(216 60 60)'/%3E%3Cellipse cx='60' cy='31.5' rx='18.5' ry='25' transform='rotate(288 60 60)'/%3E%3C/g%3E%3Ccircle cx='60' cy='60' r='15.5' fill='%23C13F77'/%3E%3C/svg%3E") no-repeat center / contain; }
+ul.lista ul { list-style: none; margin: 2pt 0 0; padding: 0; }
+ul.lista ul li { position: relative; padding-left: 11pt; margin: 0 0 2pt; }
+ul.lista ul li::before { content: ""; position: absolute; left: 2pt; top: 5pt; width: 4.5pt; height: 4.5pt; border-radius: 50%; background: #C9A6FF; }
+
+/* Cajitas */
+.tip { background: #FFF4F7; border: 1.5px dashed #F2A7C6; border-radius: 12px; padding: 6pt 10pt; margin: 4pt 0 0; break-inside: avoid; }
+.tip .etiqueta { display: inline-block; background: #C13F77; color: #FFFFFF; font-weight: 800; font-size: 7.5pt; letter-spacing: 0.04em;
+     text-transform: uppercase; border-radius: 999px; padding: 1pt 7pt; margin-right: 5pt; }
+.caja { border-radius: 14px; padding: 7pt 10pt; break-inside: avoid; }
+.caja h3 { margin-top: 0; }
+.caja.rosa { background: #FFF0F6; } .caja.lila { background: #F6F1FF; } .caja.menta { background: #EEFBF5; }
+.caja.manteca { background: #FFF9E3; } .caja.durazno { background: #FFF3EC; }
+.dos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7pt; margin: 0 0 5pt; }
+
+/* Pestañas */
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6pt; margin: 4pt 0 6pt; break-inside: avoid; }
+.tile { border-radius: 12px; padding: 7pt 8pt; }
+.tile b { display: block; font-family: "Fredoka", sans-serif; font-weight: 600; font-size: 10.5pt; color: #9C2C5F; margin-bottom: 2pt; }
+.tile span { font-size: 9pt; line-height: 1.4; display: block; }
+
+.nota { color: #6E5263; }
+
+/* Comandos para copiar y pegar (la guía de instalación) */
+.cmd { font-family: Consolas, "DejaVu Sans Mono", "Courier New", monospace; font-size: 8.6pt; line-height: 1.45; background: #2E1A26; color: #FFE4EE;
+       border-radius: 10px; padding: 5pt 9pt; margin: 3pt 0 5pt; white-space: pre-wrap; word-break: break-all; break-inside: avoid; }
+.cmd .c { color: #F7B3CB; }
+code { font-family: Consolas, "DejaVu Sans Mono", "Courier New", monospace; font-size: 0.92em; background: #FFE4EE; color: #7A1F4B; border-radius: 4px; padding: 0 3pt; }
+table.cosas { border-collapse: collapse; width: 100%; margin: 3pt 0 6pt; break-inside: avoid; }
+table.cosas th { text-align: left; font-family: "Fredoka", sans-serif; font-weight: 600; font-size: 9.5pt; color: #FFFFFF; background: #C13F77; padding: 3pt 7pt; }
+table.cosas th:first-child { border-radius: 10px 0 0 0; } table.cosas th:last-child { border-radius: 0 10px 0 0; }
+table.cosas td { padding: 3.5pt 7pt; border-bottom: 1px solid #F2D4E0; vertical-align: top; }
+table.cosas tr:nth-child(even) td { background: #FFF7FA; }
+.salto { break-before: page; }

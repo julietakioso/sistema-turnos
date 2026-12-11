@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Instalar AgenditaMia en la PC del trabajo</title>
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<svg style="display:none" aria-hidden="true">
+  <symbol id="flor" viewBox="0 0 120 120"><g style="fill: var(--petalo, #F7B3CB)"><ellipse cx="60" cy="31.5" rx="18.5" ry="25"/><ellipse cx="60" cy="31.5" rx="18.5" ry="25" transform="rotate(72 60 60)"/><ellipse cx="60" cy="31.5" rx="18.5" ry="25" transform="rotate(144 60 60)"/><ellipse cx="60" cy="31.5" rx="18.5" ry="25" transform="rotate(216 60 60)"/><ellipse cx="60" cy="31.5" rx="18.5" ry="25" transform="rotate(288 60 60)"/></g><circle cx="60" cy="60" r="15.5" style="fill: var(--centro, #C13F77)"/></symbol>
+</svg>
+
+<header class="hero">
+  <svg class="grande" aria-hidden="true"><use href="#flor"/></svg>
+  <svg class="chiquita" style="right:128pt;top:70pt;width:22pt;height:22pt;--petalo:#FFFFFF;--centro:#F28DB6" aria-hidden="true"><use href="#flor"/></svg>
+  <svg class="chiquita" style="right:10pt;top:104pt;width:16pt;height:16pt;--petalo:#C9A6FF;--centro:#FFFFFF" aria-hidden="true"><use href="#flor"/></svg>
+  <h1>Instalación</h1>
+  <p class="sub"><span class="marca">AgenditaMia</span> · en la PC del trabajo, paso a paso</p>
+  <p class="intro">Se hace una sola vez y lleva más o menos una hora. Al final, el sistema se abre solo cada vez que se prende la PC del local.</p>
+  <span class="firma">Julieta Martinez Kioso</span>
+</header>
+
+<section class="sec">
+  <h2><span class="ico rosa"><svg><use href="#flor"/></svg></span>Antes de empezar</h2>
+  <table class="cosas">
+    <tr><th>Qué bajar e instalar</th><th>Para qué</th></tr>
+    <tr><td><b>Google Chrome</b></td><td>Es la ventana del sistema. Si no está, usa Microsoft Edge.</td></tr>
+    <tr><td><b>Python</b> (3.12 o más nuevo)</td><td>Es el programa que hace andar el sistema.</td></tr>
+    <tr><td><b>Git</b></td><td>Baja el sistema de GitHub y después lo actualiza con un solo comando.</td></tr>
+  </table>
+  <table class="cosas">
+    <tr><th>Qué tener a mano</th><th>Detalle</th></tr>
+    <tr><td>La <b>cuenta de Google del local</b></td><td>La del Google Calendar donde están los turnos: mail y contraseña.</td></tr>
+    <tr><td>El archivo <code>client_secret.json</code></td><td>Está en la carpeta <code>credenciales</code> de tu PC. Pasalo en un pendrive (no por mail ni por WhatsApp). Si no lo encontrás, se vuelve a bajar de Google Cloud (paso 5).</td></tr>
+    <tr><td>Una <b>contraseña</b> para el sistema</td><td>La que van a escribir en el local para entrar.</td></tr>
+    <tr><td>Tu <b>usuario de GitHub</b></td><td>Por si al bajar el sistema pide iniciar sesión (julietakioso).</td></tr>
+    <tr><td>Nombres, colores y horarios de las empleadas</td><td>Para cargarlas en <b>Nosotras</b>.</td></tr>
+  </table>
+  <div class="tip"><span class="etiqueta">Ojo</span>Si al instalar algo Windows pide permisos de administrador y no los tenés, pedíselo a quien administra la PC. Hacelo con la PC prendida y con internet.</div>
+</section>
+
+<section class="sec">
+  <h2><span class="ico lila"><svg style="--petalo:#C9A6FF;--centro:#7A55C7"><use href="#flor"/></svg></span>1 · Instalar los programas</h2>
+  <ol class="pasos">
+    <li><b>Chrome:</b> si no lo tiene, bajalo de <a href="https://www.google.com/chrome/">google.com/chrome</a> e instalalo.</li>
+    <li><b>Python:</b> entrá a <a href="https://www.python.org/downloads/">python.org/downloads</a>, tocá el botón amarillo <b>Download Python</b> y abrí el archivo que se baja. En la primera pantalla del instalador, <b>antes de seguir</b>, tildá <b>«Add python.exe to PATH»</b> y después tocá <b>Install Now</b>. Si no tildás eso, los comandos de esta guía no andan.</li>
+    <li><b>Git:</b> entrá a <a href="https://git-scm.com/download/win">git-scm.com/download/win</a>, bajá <b>Git for Windows</b> (64-bit Setup), abrilo y tocá <b>Next</b> en todas las pantallas hasta <b>Install</b>. No hace falta cambiar nada.</li>
+    <li><b>Reiniciá la PC</b> (así Windows reconoce los programas nuevos).</li>
+  </ol>
+  <h3>Comprobar que quedaron bien</h3>
+  <p>Abrí <b>PowerShell</b>: tocá Inicio, escribí <b>PowerShell</b> y abrí «Windows PowerShell». Escribí estos dos comandos (cada uno, y Enter):</p>
+  <div class="cmd">py --version
+git --version</div>
+  <p>Tiene que aparecer algo como <code>Python 3.12.x</code> (o más nuevo) y <code>git version 2.x</code>. Si dice que no reconoce <code>py</code> o <code>git</code>, reiniciá la PC; si sigue igual, volvé a instalar el programa (en Python, con la casilla del PATH tildada).</p>
+</section>
+
+<section class="sec">
+  <h2><span class="ico menta"><svg style="--petalo:#8EDDC0;--centro:#2E8A63"><use href="#flor"/></svg></span>2 · Bajar el sistema</h2>
+  <p>En la misma ventana de PowerShell, copiá y pegá estas líneas de a una (clic derecho para pegar):</p>
+  <div class="cmd">git clone https://github.com/julietakioso/sistema-turnos C:\AgenditaMia
+cd C:\AgenditaMia
+git switch pase-al-local</div>
+  <ul class="lista">
+    <li>Si abre una ventana para <b>iniciar sesión en GitHub</b>, entrá con tu cuenta y aceptá.</li>
+    <li>El sistema queda en la carpeta <code>C:\AgenditaMia</code>. <b>No la muevas ni la renombres</b> después de instalar (los accesos directos apuntan ahí) y no la pongas dentro de Escritorio ni Documentos.</li>
+  </ul>
+</section>
+
+<section class="sec">
+  <h2><span class="ico manteca"><svg style="--petalo:#FFD76A;--centro:#C79A00"><use href="#flor"/></svg></span>3 · Preparar Python</h2>
+  <p>Esto crea un espacio propio para el sistema y baja lo que necesita (puede tardar unos minutos). Seguí en <code>C:\AgenditaMia</code>:</p>
+  <div class="cmd">py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt</div>
+  <p>Cuando termine, tiene que quedar el cursor libre y sin letras rojas al final. En el resto de la guía todos los comandos empiezan con <code>.\.venv\Scripts\python.exe</code>: se copian tal cual.</p>
+</section>
+
+<section class="sec">
+  <h2><span class="ico rosa"><svg><use href="#flor"/></svg></span>4 · La configuración</h2>
+  <ol class="pasos">
+    <li>Copiá el archivo de ejemplo y abrilo con el Bloc de notas:
+      <div class="cmd">copy config.example.json config.json
+notepad config.json</div></li>
+    <li>Cambiá <code>"password_local"</code> por la contraseña que elegiste (dentro de las comillas).</li>
+    <li>Dejá <code>"modo_solo_lectura": true</code> tal cual. Así el sistema mira el Calendar pero no escribe nada hasta que hagas el <b>Pase al local</b> (paso 8).</li>
+    <li>El resto se completa después desde la pantalla (las empleadas de ejemplo se borran y se cargan las reales). Guardá con <b>Ctrl + S</b> y cerrá.</li>
+    <li>Creá la carpeta de las credenciales y copiá ahí el pendrive:
+      <div class="cmd">mkdir credenciales</div>
+      Pegá el archivo <code>client_secret.json</code> adentro de <code>C:\AgenditaMia\credenciales</code>.</li>
+  </ol>
+  <div class="tip"><span class="etiqueta">Importante</span><code>config.json</code>, la carpeta <code>credenciales</code> y la carpeta <code>datos</code> (donde quedan las clientas y los turnos) tienen datos privados: <b>nunca</b> se suben a GitHub, y el sistema ya está armado para que no se suban.</div>
+</section>
+
+<section class="sec">
+  <h2><span class="ico lila"><svg style="--petalo:#C9A6FF;--centro:#7A55C7"><use href="#flor"/></svg></span>5 · Conectar con Google</h2>
+  <h3>Antes, en Google Cloud (solo si no está hecho)</h3>
+  <p>Entrá a <a href="https://console.cloud.google.com/">console.cloud.google.com</a> con <b>tu cuenta</b> y abrí el proyecto del sistema. Revisá tres cosas:</p>
+  <ul class="lista">
+    <li>En <b>APIs y servicios → Biblioteca</b> están habilitadas <b>Google Calendar API</b>, <b>Gmail API</b> y <b>Google Sheets API</b>.</li>
+    <li>En <b>Google Auth platform → Público → Usuarios de prueba</b> está agregado el <b>mail de la cuenta del local</b> (si no, Google no la deja entrar).</li>
+    <li>En <b>Google Auth platform → Clientes</b> existe el cliente de tipo <b>App de escritorio</b>. Si perdiste el archivo, entrá al cliente y bajá el JSON: ese es el <code>client_secret.json</code>.</li>
+  </ul>
+  <h3>Iniciar sesión desde la PC del local</h3>
+  <ol class="pasos">
+    <li>En PowerShell:
+      <div class="cmd">.\.venv\Scripts\python.exe -m turnos.cli_google login</div></li>
+    <li>Se abre el navegador: elegí la <b>cuenta del local</b>. Va a aparecer un aviso de app no verificada: tocá <b>Avanzado</b> y después <b>Ir a … (no seguro)</b>. Es tu propia app.</li>
+    <li><b>Marcá todos los permisos</b> (Calendar, Gmail y Hojas de cálculo) y seguí. Al final dice que ya podés cerrar la pestaña.</li>
+    <li>Buscá el calendario del local:
+      <div class="cmd">.\.venv\Scripts\python.exe -m turnos.cli_google calendarios</div>
+      Copiá el <b>ID</b> del calendario de los turnos (termina en <code>@group.calendar.google.com</code>, o es el mail de la cuenta si es el principal).</li>
+    <li>Abrí otra vez <code>notepad config.json</code>, pegá ese ID en <code>"calendario_id"</code> y guardá.</li>
+  </ol>
+  <div class="tip"><span class="etiqueta">No hacer</span>No corras el comando <code>prueba</code> en el calendario del local: ese comando crea y borra eventos de prueba y es solo para un calendario de ensayo.</div>
+</section>
+
+<section class="sec salto">
+  <h2><span class="ico menta"><svg style="--petalo:#8EDDC0;--centro:#2E8A63"><use href="#flor"/></svg></span>6 · Abrirlo por primera vez</h2>
+  <ol class="pasos">
+    <li>En PowerShell:
+      <div class="cmd">.\.venv\Scripts\python.exe -m turnos.web</div>
+      Dejá esa ventana abierta (muestra lo que hace el sistema).</li>
+    <li>Abrí Chrome y escribí en la barra de arriba: <code>http://127.0.0.1:5000</code>. Entrá con la contraseña del local.</li>
+    <li>Arriba tiene que decir <b>Calendar al día</b> con una hora. Si dice que hay que iniciar sesión, tocá el botón y repetí los pasos del permiso de Google.</li>
+    <li>Andá a <b>Nosotras → Empleadas</b>: borrá las de ejemplo (EmpleadaUno, EmpleadaDos…) y cargá las reales con su <b>color</b> (elegilo entre los del calendario del local) y sus <b>horarios</b>.</li>
+    <li>En <b>Nosotras → Avanzados → Horario del local</b>: revisá a qué hora abre, el último turno y a qué hora cierra cada día, y tocá <b>Guardar horario</b>.</li>
+    <li>En <b>Clientas → Importar del Calendar</b>: pasá a la lista las clientas que ya tienen turnos (se pueden revisar antes de guardar).</li>
+    <li>Cuando termines, volvé a la ventana de PowerShell y apretá <b>Ctrl + C</b> para frenarlo.</li>
+  </ol>
+</section>
+
+<section class="sec">
+  <h2><span class="ico rosa"><svg><use href="#flor"/></svg></span>7 · Dejarlo como programa</h2>
+  <p>Esto crea el ícono <b>AgenditaMia</b> (la florcita) y hace que se abra solo al prender la PC:</p>
+  <div class="cmd">.\.venv\Scripts\python.exe -m turnos.escritorio instalar</div>
+  <ol class="pasos">
+    <li>Aparece el ícono en el <b>Escritorio</b>, en el menú <b>Inicio</b> y en el inicio de Windows. Tocalo: se abre en su propia ventana, a pantalla completa.</li>
+    <li>Para tenerlo en la barra de tareas: Inicio → buscá <b>AgenditaMia</b> → clic derecho → <b>Anclar a la barra de tareas</b>.</li>
+    <li><b>Probá:</b> reiniciá la PC y fijate que el sistema se abra solo.</li>
+  </ol>
+  <div class="tip"><span class="etiqueta">Tip</span>Cerrar la ventana no apaga el sistema: sigue sincronizando con el Calendar mientras la PC esté prendida. Conviene que la PC no se suspenda sola durante el horario del local. Si algún día cambiás la carpeta o la versión de Python, hay que volver a correr el comando de este paso.</div>
+</section>
+
+<section class="sec">
+  <h2><span class="ico manteca"><svg style="--petalo:#FFD76A;--centro:#C79A00"><use href="#flor"/></svg></span>8 · El Pase al local</h2>
+  <p>Es el paso para pasar de «solo mirar» a usarlo de verdad, sin riesgo para el Calendar. Se hace desde <b>Nosotras → Pase al local</b>, que va mostrando qué falta y deja un botón por cada paso. Lo que ya pasó en el Calendar nunca se toca.</p>
+  <ol class="pasos">
+    <li><b>Dejarlo andando unos días</b> en solo lectura. El sistema lee el Calendar y anota, pero no escribe nada. Mientras tanto, revisá que lo que ves coincida con lo que hay.</li>
+    <li><b>Fijar la fecha de implementación:</b> elegí desde qué día se usa (de hoy hasta dentro de 30 días) y confirmá. El sistema guarda antes una copia de la base y empieza de cero con lo anotado mirando (las clientas y las empleadas se quedan).</li>
+    <li><b>Migrar y habilitar la escritura:</b> primero tocá <b>Ver el plan</b> (no cambia nada), después marcá que lo revisaste y tocá <b>Migrar y habilitar la escritura</b>. Tarda un rato: no cierres la pantalla. Recién al final el sistema pasa a escribir en el Calendar.</li>
+  </ol>
+  <p>Después revisá el panel de <b>Verificación</b> y mandá un recordatorio de prueba a un número real.</p>
+</section>
+
+<section class="sec salto">
+  <h2><span class="ico lila"><svg style="--petalo:#C9A6FF;--centro:#7A55C7"><use href="#flor"/></svg></span>Después de instalar</h2>
+  <div class="dos">
+    <div class="caja rosa">
+      <h3>Actualizar el sistema</h3>
+      <p>Cuando haya una versión nueva: abrí PowerShell y escribí:</p>
+      <div class="cmd">cd C:\AgenditaMia
+git pull</div>
+      <p style="margin:0">Después tocá el ícono <b>AgenditaMia</b>: se reinicia solo con lo nuevo. Si te aviso que hay que bajar algo más, agregá: <code>.\.venv\Scripts\python.exe -m pip install -r requirements.txt</code></p>
+    </div>
+    <div class="caja lila">
+      <h3>Renovar la sesión de Google</h3>
+      <p style="margin:0">La app de Google está en modo prueba: la sesión dura <b>7 días</b>. Dos días antes aparece arriba un aviso con <b>Renovar la sesión</b>: tocalo, elegí la cuenta del local y marcá todos los permisos. Si no se renueva, el sistema deja de sincronizar.</p>
+    </div>
+    <div class="caja manteca">
+      <h3>Copias de seguridad</h3>
+      <p style="margin:0">Las clientas y los turnos están en la carpeta <code>C:\AgenditaMia\datos</code>. Hacé una copia de esa carpeta de vez en cuando en un pendrive. El sistema también guarda solo una copia de la base antes del Pase al local (<code>datos\copias</code>).</p>
+    </div>
+  </div>
+  <div class="caja menta">
+      <h3>Apagarlo o sacar los íconos</h3>
+      <div class="cmd">.\.venv\Scripts\python.exe -m turnos.escritorio apagar
+.\.venv\Scripts\python.exe -m turnos.escritorio desinstalar</div>
+      <p style="margin:0"><code>apagar</code> lo frena del todo; <code>desinstalar</code> saca los íconos.</p>
+    </div>
+</section>
+
+<section class="sec">
+  <h2><span class="ico durazno"><svg style="--petalo:#FFB596;--centro:#D2623B"><use href="#flor"/></svg></span>Si algo no anda</h2>
+  <table class="cosas">
+    <tr><th>Qué pasa</th><th>Qué hacer</th></tr>
+    <tr><td>«py» o «git» no se reconoce como comando</td><td>Reiniciá la PC. Si sigue, reinstalá el programa (Python: con «Add python.exe to PATH» tildado).</td></tr>
+    <tr><td>El ícono no abre el sistema</td><td>Sale un cartel con el error: sacale una captura. El detalle está en <code>C:\AgenditaMia\datos\servidor.log</code>.</td></tr>
+    <tr><td>Dice «ya hay otro programa abierto» o la página no carga</td><td>Cerrá todo y probá de nuevo; si sigue, corré <code>…python.exe -m turnos.escritorio apagar</code> y abrí el ícono.</td></tr>
+    <tr><td>Google dice «acceso bloqueado» o «no tiene permiso»</td><td>Falta agregar el mail de la cuenta del local en <b>Usuarios de prueba</b> (paso 5).</td></tr>
+    <tr><td>Arriba dice «Calendar sin sincronizar» o hay que iniciar sesión</td><td>Tocá <b>Iniciar sesión con Google</b> (o <b>Renovar la sesión</b>) y marcá todos los permisos.</td></tr>
+    <tr><td>No me acuerdo de la contraseña del sistema</td><td>Está en <code>config.json</code> (<code>notepad config.json</code>, campo <code>password_local</code>).</td></tr>
+  </table>
+  <p class="nota">Si algo de la guía no coincide con lo que ves en pantalla, sacale una captura y mandásela a Julieta Martinez Kioso.</p>
+</section>
+</body>
+</html>
