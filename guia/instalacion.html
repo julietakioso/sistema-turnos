@@ -31,7 +31,7 @@
   <table class="cosas">
     <tr><th>Qué tener a mano</th><th>Detalle</th></tr>
     <tr><td>La <b>cuenta de Google del local</b></td><td>La del Google Calendar donde están los turnos: mail y contraseña.</td></tr>
-    <tr><td>El archivo <code>client_secret.json</code></td><td>Está en la carpeta <code>credenciales</code> de tu PC. Pasalo en un pendrive (no por mail ni por WhatsApp). Si no lo encontrás, se vuelve a bajar de Google Cloud (paso 5).</td></tr>
+    <tr><td>Tu <b>cuenta de Google personal</b></td><td>La de tu proyecto en Google Cloud. De ahí se baja el archivo <code>client_secret.json</code> (paso 5), así que no hace falta llevarlo en un pendrive.</td></tr>
     <tr><td>Una <b>contraseña</b> para el sistema</td><td>La que van a escribir en el local para entrar.</td></tr>
     <tr><td>Tu <b>usuario de GitHub</b></td><td>Por si al bajar el sistema pide iniciar sesión (julietakioso).</td></tr>
     <tr><td>Nombres, colores y horarios de las empleadas</td><td>Para cargarlas en <b>Nosotras</b>.</td></tr>
@@ -83,23 +83,29 @@ notepad config.json</div></li>
     <li>Cambiá <code>"password_local"</code> por la contraseña que elegiste (dentro de las comillas).</li>
     <li>Dejá <code>"modo_solo_lectura": true</code> tal cual. Así el sistema mira el Calendar pero no escribe nada hasta que hagas el <b>Pase al local</b> (paso 8).</li>
     <li>El resto se completa después desde la pantalla (las empleadas de ejemplo se borran y se cargan las reales). Guardá con <b>Ctrl + S</b> y cerrá.</li>
-    <li>Creá la carpeta de las credenciales y copiá ahí el pendrive:
-      <div class="cmd">mkdir credenciales</div>
-      Pegá el archivo <code>client_secret.json</code> adentro de <code>C:\AgenditaMia\credenciales</code>.</li>
+    <li>Creá la carpeta donde va a ir el archivo de Google (queda vacía por ahora, se llena en el paso 5):
+      <div class="cmd">mkdir credenciales</div></li>
   </ol>
   <div class="tip"><span class="etiqueta">Importante</span><code>config.json</code>, la carpeta <code>credenciales</code> y la carpeta <code>datos</code> (donde quedan las clientas y los turnos) tienen datos privados: <b>nunca</b> se suben a GitHub, y el sistema ya está armado para que no se suban.</div>
 </section>
 
 <section class="sec">
   <h2><span class="ico lila"><svg style="--petalo:#C9A6FF;--centro:#7A55C7"><use href="#flor"/></svg></span>5 · Conectar con Google</h2>
-  <h3>Antes, en Google Cloud (solo si no está hecho)</h3>
-  <p>Entrá a <a href="https://console.cloud.google.com/">console.cloud.google.com</a> con <b>tu cuenta</b> y abrí el proyecto del sistema. Revisá tres cosas:</p>
+  <h3>Primero, en Google Cloud (con tu cuenta personal)</h3>
+  <p>Abrí Chrome, entrá a <a href="https://console.cloud.google.com/">console.cloud.google.com</a> con <b>tu cuenta</b> (no la del local) y abrí el proyecto del sistema. Revisá dos cosas:</p>
   <ul class="lista">
     <li>En <b>APIs y servicios → Biblioteca</b> están habilitadas <b>Google Calendar API</b>, <b>Gmail API</b> y <b>Google Sheets API</b>.</li>
     <li>En <b>Google Auth platform → Público → Usuarios de prueba</b> está agregado el <b>mail de la cuenta del local</b> (si no, Google no la deja entrar).</li>
-    <li>En <b>Google Auth platform → Clientes</b> existe el cliente de tipo <b>App de escritorio</b>. Si perdiste el archivo, entrá al cliente y bajá el JSON: ese es el <code>client_secret.json</code>.</li>
   </ul>
-  <h3>Iniciar sesión desde la PC del local</h3>
+  <h3>Bajar el archivo client_secret.json</h3>
+  <ol class="pasos">
+    <li>Andá a <b>Google Auth platform → Clientes</b> y abrí el cliente de tipo <b>App de escritorio</b>. Si no existe, tocá <b>Crear cliente</b>, elegí <b>App de escritorio</b>, ponele un nombre y guardá.</li>
+    <li>Tocá <b>Descargar JSON</b> (el ícono de la flecha hacia abajo). El archivo queda en la carpeta <b>Descargas</b> con un nombre largo que empieza con <code>client_secret_</code>.</li>
+    <li>Abrí el <b>Explorador de archivos</b>, entrá a <b>Descargas</b> y <b>arrastrá</b> ese archivo a la carpeta <code>C:\AgenditaMia\credenciales</code>.</li>
+    <li>Clic derecho sobre el archivo → <b>Cambiar nombre</b> y ponele exactamente <code>client_secret.json</code>.</li>
+    <li>Cerrá la sesión de tu cuenta en Google Cloud (así no queda abierta en la PC del local).</li>
+  </ol>
+  <h3>Después, iniciar sesión con la cuenta del local</h3>
   <ol class="pasos">
     <li>En PowerShell:
       <div class="cmd">.\.venv\Scripts\python.exe -m turnos.cli_google login</div></li>
@@ -167,7 +173,7 @@ git pull</div>
     </div>
     <div class="caja manteca">
       <h3>Copias de seguridad</h3>
-      <p style="margin:0">Las clientas y los turnos están en la carpeta <code>C:\AgenditaMia\datos</code>. Hacé una copia de esa carpeta de vez en cuando en un pendrive. El sistema también guarda solo una copia de la base antes del Pase al local (<code>datos\copias</code>).</p>
+      <p style="margin:0">Las clientas y los turnos están en la carpeta <code>C:\AgenditaMia\datos</code>. Hacé una copia de esa carpeta de vez en cuando en un pendrive o disco externo (no en Drive: tiene datos de clientas). El sistema también guarda solo una copia de la base antes del Pase al local (<code>datos\copias</code>).</p>
     </div>
   </div>
   <div class="caja menta">
