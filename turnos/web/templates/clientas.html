@@ -55,16 +55,35 @@
 {% if clientas %}
 <ul class="lista-clientas" id="lista-clientas">
   {% for c in clientas %}
+  {% set t = turnos_de.get(c.id) or {} %}
   <li id="clienta-{{ c.id }}" class="fila{% if c.id == resaltar %} resaltada{% endif %}" data-busqueda="{{ normalizar(c.nombre ~ ' ' ~ c.apellido) }}" data-telefono="{{ c.telefono or '' }}">
-    <a href="{{ url_for('editar_clienta', clienta_id=c.id) }}" class="fila-enlace">
-      <span class="nombre">{{ c.nombre }} {{ c.apellido }}</span>
-      {% if c.telefono %}
-        <span class="telefono">{{ telefono_visual(c.telefono) }}</span>
-      {% else %}
-        <span class="telefono sin-telefono">Sin teléfono</span>
-      {% endif %}
-      <span class="editar" aria-hidden="true">Editar ›</span>
-    </a>
+    <details class="clienta-detalle">
+      <summary class="fila-enlace">
+        <span class="nombre">{{ c.nombre }} {{ c.apellido }}</span>
+        {% if c.telefono %}
+          <span class="telefono">{{ telefono_visual(c.telefono) }}</span>
+        {% else %}
+          <span class="telefono sin-telefono">Sin teléfono</span>
+        {% endif %}
+        {% if t.proximo %}<span class="chip-turno">Con turno</span>{% endif %}
+        <span class="flecha" aria-hidden="true"></span>
+      </summary>
+      <div class="clienta-turnos">
+        <dl>
+          <div><dt>Próximo turno</dt><dd{% if not t.proximo %} class="texto-suave"{% endif %}>{{ t.proximo or 'No tiene turno agendado' }}</dd></div>
+          <div><dt>Último turno</dt><dd{% if not t.ultimo %} class="texto-suave"{% endif %}>{{ t.ultimo or 'Todavía no tiene turnos anotados' }}</dd></div>
+        </dl>
+        <div class="acciones">
+          {% if t.proximo %}
+          <a class="boton-secundario chico" href="{{ url_for('agenda', fecha=t.dia_proximo) }}">Ver ese día</a>
+          <a class="boton-texto chico" href="{{ url_for('agenda', clienta_id=c.id, clienta_nombre=c.nombre ~ ' ' ~ c.apellido) }}">Agendar otro</a>
+          {% else %}
+          <a class="boton" href="{{ url_for('agenda', clienta_id=c.id, clienta_nombre=c.nombre ~ ' ' ~ c.apellido) }}">Agendar turno</a>
+          {% endif %}
+          <a class="boton-texto chico" href="{{ url_for('editar_clienta', clienta_id=c.id) }}">Ver ficha</a>
+        </div>
+      </div>
+    </details>
   </li>
   {% endfor %}
 </ul>

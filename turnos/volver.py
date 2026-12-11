@@ -61,6 +61,15 @@ def con_turno_agendado(repo: Repositorio, ahora: datetime) -> set[int]:
     )}
 
 
+def proximos_turnos(repo: Repositorio, ahora: datetime) -> dict[int, datetime]:
+    """El inicio del próximo turno de cada clienta (el activo más cercano que todavía no empezó)."""
+    return {f["clienta_id"]: de_texto(f["inicio"], repo.tz) for f in repo.conexion.execute(
+        """SELECT clienta_id, MIN(inicio) AS inicio FROM turnos
+           WHERE clienta_id IS NOT NULL AND estado = ? AND inicio > ? GROUP BY clienta_id""",
+        (EstadoTurno.ACTIVO.value, a_texto(ahora)),
+    )}
+
+
 def turnos_de_la_clienta(repo: Repositorio, clienta_id: int, ahora: datetime) -> tuple[date | None, datetime | None]:
     """(día de su último turno, inicio de su próximo turno), para la ficha de la clienta."""
     proximo = repo.conexion.execute(

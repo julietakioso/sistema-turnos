@@ -35,3 +35,15 @@
   const resaltada = document.querySelector(".fila.resaltada");
   if (resaltada) resaltada.scrollIntoView({ block: "center" });
 })();
+
+// Al tocar una clienta se abre su panel de turnos; se mantiene uno solo abierto para que la lista no se alargue.
+(function () {
+  "use strict";
+  const paneles = Array.from(document.querySelectorAll("#lista-clientas .clienta-detalle"));
+  paneles.forEach((panel) => {
+    panel.addEventListener("toggle", () => {
+      if (!panel.open) return;
+      paneles.forEach((otro) => { if (otro !== panel) otro.open = false; });
+    });
+  });
+})();

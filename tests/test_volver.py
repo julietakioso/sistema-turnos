@@ -25,6 +25,7 @@ from turnos.volver import (
     leer_mensaje_volver,
     para_volver,
     pendientes,
+    proximos_turnos,
     turnos_de_la_clienta,
 )
 from turnos.web import crear_app
@@ -294,3 +295,46 @@ def test_la_ficha_muestra_el_ultimo_y_el_proximo_turno(web):
     html = navegador.get(f"/clientas/{ana.id}/editar").get_data(as_text=True)
     assert "Último turno: <b>" in html and "Próximo: <b>mañana, " in html and "a las 10:30</b>" in html
     assert "Último turno" not in navegador.get("/clientas/nueva").get_data(as_text=True)
+
+
+def test_proximos_turnos_toma_el_mas_cercano_de_los_activos(repo):
+    ana = _clienta(repo, "Ana", "Ruiz")
+    _turno(repo, ana, date(2026, 12, 20))
+    _turno(repo, ana, date(2026, 12, 14), hora="10:30")
+    _turno(repo, ana, date(2026, 12, 12), estado=EstadoTurno.CANCELADO)  # cancelado: no cuenta
+    _turno(repo, ana, date(2026, 12, 1))  # ya pasó
+    bea = _clienta(repo, "Bea")
+    _turno(repo, bea, date(2026, 12, 1))
+    assert proximos_turnos(repo, AHORA) == {ana.id: datetime(2026, 12, 14, 10, 30, tzinfo=TZ)}
+
+
+def test_la_lista_de_clientas_muestra_sus_turnos_y_el_boton_para_agendar(web):
+    navegador, repo, ruta, _ = web
+    ana = _clienta(repo, "Ana", "Ruiz")
+    _turno(repo, ana, _hoy() - timedelta(days=3))
+    _turno(repo, ana, _hoy() + timedelta(days=1), hora="10:30")
+    bea = _clienta(repo, "Bea", "Paz")
+    html = navegador.get("/clientas").get_data(as_text=True)
+    panel_ana = html[html.index(f'id="clienta-{ana.id}"'):html.index(f'id="clienta-{bea.id}"')]
+    panel_bea = html[html.index(f'id="clienta-{bea.id}"'):]
+    # Con turno: cuándo es y cuándo fue, y ver ese día
+    assert "Con turno" in panel_ana and "a las 10:30" in panel_ana and "Ver ese día" in panel_ana
+    assert "Todavía no tiene turnos anotados" not in panel_ana and "No tiene turno agendado" not in panel_ana
+    assert f'href="/agenda?fecha={(_hoy() + timedelta(days=1)).isoformat()}"' in panel_ana
+    # Sin turno: lo dice y ofrece agendar con la clienta ya elegida
+    assert "Con turno" not in panel_bea and "No tiene turno agendado" in panel_bea
+    assert "Todavía no tiene turnos anotados" in panel_bea
+    assert f'href="/agenda?clienta_id={bea.id}&amp;clienta_nombre=Bea+Paz"' in panel_bea
+    assert ">Agendar turno<" in panel_bea
+    # Y el enlace lleva a la agenda con ella cargada
+    agenda = navegador.get(f"/agenda?clienta_id={bea.id}&clienta_nombre=Bea+Paz").get_data(as_text=True)
+    assert 'value="Bea Paz"' in agenda
+
+
+def test_la_ficha_ofrece_agendar_solo_si_no_tiene_turno(web):
+    navegador, repo, ruta, _ = web
+    ana = _clienta(repo, "Ana", "Ruiz")
+    assert f'href="/agenda?clienta_id={ana.id}&amp;clienta_nombre=Ana+Ruiz"' in navegador.get(
+        f"/clientas/{ana.id}/editar").get_data(as_text=True)
+    _turno(repo, ana, _hoy() + timedelta(days=2))
+    assert ">Agendar turno<" not in navegador.get(f"/clientas/{ana.id}/editar").get_data(as_text=True)

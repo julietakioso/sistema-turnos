@@ -208,6 +208,21 @@ form[data-esperando] .boton:disabled::before, .ingreso.enviando .boton:disabled:
   text-decoration: none;
 }
 .fila-enlace:hover { background: var(--fondo); }
+/* Clientas: al tocar una se abre su panel con el próximo y el último turno, y el botón para agendar. */
+.clienta-detalle summary { list-style: none; cursor: pointer; min-height: 52px; grid-template-columns: 1fr auto auto auto; transition: background-color var(--t-rapido) var(--suave); }
+.clienta-detalle summary::-webkit-details-marker { display: none; }
+.clienta-detalle .flecha { width: 10px; height: 10px; margin: 0 4px; border-right: 2px solid var(--acento-oscuro); border-bottom: 2px solid var(--acento-oscuro); transform: rotate(-45deg); transition: transform var(--t-medio) var(--suave); }
+.clienta-detalle[open] .flecha { transform: rotate(45deg); }
+.clienta-detalle[open] > summary { background: var(--fondo); }
+.chip-turno { font-size: 0.78rem; font-weight: 700; color: var(--exito); background: var(--exito-suave); border-radius: 999px; padding: 0.15rem 0.6rem; white-space: nowrap; }
+.clienta-turnos { padding: 0.25rem 1.1rem 1rem; background: var(--fondo); display: grid; gap: 0.75rem; animation: ingreso-sube var(--t-medio) var(--suave) both; }
+.clienta-turnos dl { margin: 0; display: grid; gap: 0.5rem; }
+.clienta-turnos dl > div { display: grid; gap: 0.1rem; }
+.clienta-turnos dt { font-size: 0.75rem; font-weight: 800; letter-spacing: 0.03em; text-transform: uppercase; color: var(--acento-oscuro); }
+.clienta-turnos dd { margin: 0; font-weight: 600; }
+.clienta-turnos dd.texto-suave { font-weight: 400; }
+.clienta-turnos .acciones { align-items: center; gap: 0.5rem; }
+.clienta-turnos .acciones .chico { min-height: 44px; }
 .fila.resaltada { animation: resaltar 2.5s ease-out; }
 @keyframes resaltar { from { background: var(--acento-suave); } to { background: transparent; } }
 .nombre { font-weight: 600; }
@@ -703,9 +718,13 @@ form[data-esperando] .boton[disabled], .ingreso.enviando .boton[disabled] { back
   .fila-campos, .telefono-grupo { grid-template-columns: 1fr; }
   .cumple-grupo { grid-template-columns: 5rem minmax(0, 1fr) 7.5rem; }
   .cuando-cumple { min-width: 0; flex-basis: 100%; }
-  .globo-tortita { right: -60px; }
+  .tortita { top: 10px; right: 12px; width: 52px; height: 52px; }
   .fila-enlace { grid-template-columns: 1fr auto; }
   .fila-enlace .editar { display: none; }
+  .clienta-detalle summary { grid-template-columns: 1fr auto auto; row-gap: 0.15rem; }
+  .clienta-detalle summary .telefono, .clienta-detalle summary .nombre { grid-column: 1; }
+  .clienta-detalle summary .chip-turno { grid-column: 2; grid-row: 1; }
+  .clienta-detalle summary .flecha { grid-column: 3; grid-row: 1 / span 2; }
   .tarjeta { padding: 1.1rem; }
   .empleada { grid-template-columns: auto 1fr; }
   .empleada-acciones { grid-column: 2; }
@@ -883,11 +902,26 @@ form[data-esperando] .boton[disabled], .ingreso.enviando .boton[disabled] { back
 
 /* Clientas: la hoja de Google (RF20) */
 /* Cumpleaños: la tortita de arriba (con la lista al pasar el mouse) y la pantalla */
-.tortita { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 999px; text-decoration: none; flex: none; color: var(--texto); }
-.tortita:hover, .tortita:focus-visible { background: var(--acento-suave); }
-.tortita .tortita-svg { width: 19px; height: 19px; }
-.punto-tortita { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--acento); box-shadow: 0 0 0 2px var(--superficie); }
-.globo-tortita { display: none; position: absolute; top: calc(100% + 6px); right: -6px; z-index: 30; min-width: 190px; max-width: 270px; padding: 10px 12px; background: var(--superficie); border: 1px solid var(--borde); border-radius: 12px; box-shadow: var(--sombra); font-size: 0.85rem; line-height: 1.35; text-align: left; white-space: normal; }
+.ancla-tortita { position: relative; height: 0; z-index: 6; }  /* justo debajo de la barra, sea cual sea su alto */
+.tortita {
+  /* Flota arriba a la derecha, sobre el fondo rosa (no en la barra): se ve bien pero no tapa nada y se va con el scroll. */
+  position: absolute; top: 12px; right: 20px;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 56px; height: 56px; border-radius: 50%;
+  background: var(--superficie); border: 1.5px solid var(--rosa-pastel); box-shadow: var(--sombra-media);
+  text-decoration: none; color: var(--texto);
+  animation: tortita-entra 700ms var(--rebote) 350ms backwards;
+  transition: transform var(--t-medio) var(--rebote), box-shadow var(--t-medio) var(--suave);
+}
+.tortita:hover, .tortita:focus-visible { transform: translateY(-2px) rotate(-5deg); box-shadow: 0 4px 8px rgba(156, 44, 95, 0.1), 0 14px 32px rgba(156, 44, 95, 0.18); }
+.tortita:active { transform: scale(0.95); }
+.tortita .tortita-svg { width: 34px; height: 34px; }
+@keyframes tortita-entra { from { opacity: 0; transform: scale(0.4) rotate(-14deg); } to { opacity: 1; transform: none; } }
+/* Donde no sobra lugar al costado del contenido, se baja un poco el contenido para que no lo tape. */
+@media (max-width: 1019px) { body:has(.tortita) .contenido { padding-top: 5rem; } }
+@media (max-width: 1379px) { body:has(.tortita) .contenido.ancho { padding-top: 5rem; } }
+.punto-tortita { position: absolute; top: 1px; right: 1px; width: 14px; height: 14px; border-radius: 50%; background: var(--acento); box-shadow: 0 0 0 3px var(--superficie); }
+.globo-tortita { display: none; position: absolute; top: calc(100% + 8px); right: 0; z-index: 30; min-width: 190px; max-width: 270px; padding: 10px 12px; background: var(--superficie); border: 1px solid var(--borde); border-radius: 12px; box-shadow: var(--sombra); font-size: 0.85rem; line-height: 1.35; text-align: left; white-space: normal; }
 .globo-tortita b { display: block; margin-bottom: 4px; color: var(--acento-oscuro); }
 .lista-tortita { display: grid; gap: 3px; }
 .lista-tortita .saludada { color: var(--exito); font-size: 0.78rem; font-weight: 600; white-space: nowrap; }

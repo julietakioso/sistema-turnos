@@ -153,6 +153,7 @@ def test_la_tortita_avisa_arriba_con_la_lista(web):
     html = navegador.get("/agenda").get_data(as_text=True)
     assert 'aria-label="Hoy cumple Martina López"' in html and "Martina López (32)" in html
     assert 'class="punto-tortita"' in html and 'href="/clientas/cumples"' in html
+    assert html.index('class="tortita"') > html.index("</header>")  # flota sobre el fondo, no en la barra
     marcar_saludo(repo, clienta_id=mar.id, anio=hoy.year, ahora=datetime.now(TZ))
     html = navegador.get("/recordatorios").get_data(as_text=True)  # en todas las pantallas
     assert "✓ saludada" in html and 'class="punto-tortita"' not in html
