@@ -228,3 +228,18 @@ def test_lo_que_ya_empezo_no_se_cambia_ni_se_cancela(e):
     assert o.empezado and not (o.elegir or o.cancelar)
     with pytest.raises(NoSePuedeAgendar, match="ya empezó"):
         e.elegir(v, 2, ahora=h("16:10"))
+
+
+def test_elegir_la_empleada_conserva_el_texto_de_quien_lo_pidio(e):
+    """Turno que pidió Ana para su hija («viole Ana Ruiz»): resolver de quién es no le saca «viole» al título."""
+    g = agendar_turno(e.repo, e.cliente, CONFIG, clienta_id=e.ana.id, empleada_id=1, inicio=h("16:00"),
+                      duracion_min=60, ahora=AHORA, texto_previo="viole")
+    e.sync()
+    evento = e.evento(g.turno.evento_google_id)
+    evento["colorId"] = NATI  # alguien le cambió el color en el Calendar: ¿es de Lara o de Nati?
+    e.servicio._sellar(evento)
+    e.sync(AHORA + timedelta(seconds=15))
+    assert [v.motivo for v in e.repo.verificaciones()] == [M.CONFLICTO_EMPLEADA]  # no pregunta por la clienta
+    e.elegir(e.pendiente(M.CONFLICTO_EMPLEADA), 2, confirmado=True)
+    assert e.evento(g.turno.evento_google_id)["summary"] == "viole Ana Ruiz - Nati"
+    assert e.repo.obtener_turno(g.turno.id).turno.clienta_id == e.ana.id

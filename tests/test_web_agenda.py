@@ -425,7 +425,8 @@ def test_tocar_un_turno_lleva_a_cambiarlo_con_lo_que_tiene(entorno):
     datos = _datos_de_la_pagina(texto)
     assert datos["editando"] == g.turno.id
     assert datos["seleccion"] == {"clienta_id": str(entorno["ana"].id), "clienta_nombre": "Ana Ruiz", "servicio": "manos",
-                                  "empleada": "1", "dur": "60", "inicio": "10:00", "manual": "", "modo": "uno"}
+                                  "texto_previo": "", "empleada": "1", "dur": "60", "inicio": "10:00",
+                                  "manual": "", "modo": "uno"}
 
 
 def test_guardar_los_cambios_del_turno(entorno):
@@ -474,7 +475,7 @@ def test_un_turno_que_ya_paso_no_se_cambia(entorno):
                                              evento_google_id="viejo"), "Ana Ruiz - Lara", "4", "sistema")
     entorno["repo"].commit()
     texto = _texto(entorno["navegador"].get(f"/agenda?editar={g.turno.id}"))
-    assert "Ese turno ya empezó: no se cambia desde el sistema." in texto and "Cambiando el turno" not in texto
+    assert "Ese turno ya pasó: no se cambia desde el sistema." in texto and "Cambiando el turno" not in texto
     respuesta = entorno["navegador"].post(f"/agenda/turno/{g.turno.id}/editar", data={
         "fecha": FECHA.isoformat(), "clienta_id": str(entorno["ana"].id), "empleada": "1", "dur": "60", "inicio": "10:00",
         "csrf": _csrf(entorno["navegador"])})
@@ -642,3 +643,71 @@ def test_los_libre_van_siempre_hasta_dentro_de_dos_meses(entorno):
                                               "abre_6": "9", "cierra_6": "13", "ultimo_6": "12"})
     guardado = json.loads(entorno["ruta"].read_text(encoding="utf-8"))
     assert "semanas_libre_adelante" not in guardado and "semanas_de_libre" not in guardado
+
+
+def test_agendar_un_turno_que_pidio_otra_persona(entorno):
+    texto = _texto(entorno["navegador"].get(f"/agenda?fecha={FECHA.isoformat()}"))
+    assert 'name="texto_previo"' in texto and "Lo pidió otra persona" in texto
+    respuesta = _agendar(entorno, texto_previo="viole")
+    assert respuesta.status_code == 302
+    [evento] = entorno["servicio"].eventos_activos()
+    assert evento["summary"] == "viole Ana Ruiz - Lara"
+    [g] = entorno["repo"].turnos_con_evento().values()
+    assert g.turno.clienta_id == entorno["ana"].id
+    assert "Turno agendado: viole Ana Ruiz con Lara" in _texto(entorno["navegador"].get(respuesta.headers["Location"]))
+    # Al tocar «Editar» se precarga el texto, y se puede sacar
+    texto = _texto(entorno["navegador"].get(f"/agenda?fecha={FECHA.isoformat()}&editar={g.turno.id}"))
+    assert 'value="viole"' in texto and "<details class=\"otra-persona\" open>" in texto
+
+
+def test_para_otra_persona_sin_clienta_de_la_lista_no_agenda(entorno):
+    respuesta = _agendar(entorno, texto_previo="viole", clienta_id="", clienta_nombre="Vero Rossi")
+    assert respuesta.status_code == 422
+    assert "elegí de la lista a quien lo pidió" in _texto(respuesta)
+    assert entorno["servicio"].eventos_activos() == []
+
+
+def test_se_cancela_a_mano_un_turno_que_ya_paso_solo_confirmando(entorno):
+    from turnos.modelos import Turno
+    ayer = datetime.now(TZ).replace(microsecond=0) - timedelta(days=1)
+    entorno["repo"].sincronizar_empleadas(cargar_config(entorno["ruta"]).empleadas)
+    entorno["servicio"].agregar_evento(id="viejo", summary="Ana Ruiz - Lara", colorId="4",
+                                       start={"dateTime": ayer.isoformat()},
+                                       end={"dateTime": (ayer + timedelta(hours=1)).isoformat()})
+    turno = Turno(ayer, ayer + timedelta(hours=1), clienta_id=entorno["ana"].id, empleada_id=1,
+                  evento_google_id="viejo")
+    g = entorno["repo"].insertar_turno(turno, "Ana Ruiz - Lara", "4", "sistema")
+    entorno["repo"].commit()
+    navegador, fecha = entorno["navegador"], ayer.date().isoformat()
+    texto = _texto(navegador.get(f"/agenda?fecha={fecha}"))
+    assert '"cancelable": true' in texto and '"terminado": true' in texto and '"pasado": true' in texto
+    # Sin confirmar no pasa nada
+    r = navegador.post(f"/agenda/turno/{g.turno.id}/cancelar", data={"fecha": fecha, "csrf": _csrf(navegador)})
+    assert r.status_code == 302 and entorno["repo"].obtener_turno(g.turno.id).turno.estado.value == "activo"
+    assert "Ese turno ya empezó: confirmá que querés cancelarlo." in _texto(navegador.get(r.headers["Location"]))
+    # Confirmando, se borra del Calendar
+    datos = {"fecha": fecha, "pasado": "1", "csrf": _csrf(navegador)}
+    r = navegador.post(f"/agenda/turno/{g.turno.id}/cancelar", data=datos)
+    assert r.status_code == 302 and entorno["repo"].obtener_turno(g.turno.id).turno.estado.value == "cancelado"
+    assert entorno["servicio"].eventos["viejo"]["status"] == "cancelled"
+
+
+def test_un_turno_que_ya_empezo_se_edita_desde_la_pantalla(entorno):
+    """La clienta se queda más: con la misma hora de inicio se le alarga el turno."""
+    from turnos.modelos import Turno
+    inicio = datetime.now(TZ).replace(second=0, microsecond=0) - timedelta(minutes=10)
+    entorno["repo"].sincronizar_empleadas(cargar_config(entorno["ruta"]).empleadas)
+    entorno["servicio"].agregar_evento(id="encurso", summary="Ana Ruiz - Lara", colorId="4",
+                                       start={"dateTime": inicio.isoformat()},
+                                       end={"dateTime": (inicio + timedelta(hours=1)).isoformat()})
+    turno = Turno(inicio, inicio + timedelta(hours=1), clienta_id=entorno["ana"].id, empleada_id=1,
+                  evento_google_id="encurso")
+    g = entorno["repo"].insertar_turno(turno, "Ana Ruiz - Lara", "4", "sistema")
+    entorno["repo"].commit()
+    navegador = entorno["navegador"]
+    assert "Cambiando el turno «Ana Ruiz - Lara»" in _texto(navegador.get(f"/agenda?editar={g.turno.id}"))
+    r = navegador.post(f"/agenda/turno/{g.turno.id}/editar", data={
+        "fecha": inicio.date().isoformat(), "clienta_id": str(entorno["ana"].id), "empleada": "1", "dur": "90",
+        "inicio": f"{inicio:%H:%M}", "manual": "1", "confirmar": "1", "csrf": _csrf(navegador)})
+    assert r.status_code == 302
+    assert entorno["repo"].obtener_turno(g.turno.id).turno.fin == inicio + timedelta(minutes=90)

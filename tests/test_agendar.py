@@ -434,3 +434,52 @@ def test_sin_sesion_de_google_avisa_en_vez_de_fallar():
     assert cliente_de(None) is None
     with pytest.raises(NoSePuedeAgendar, match="volver a iniciar sesión con Google"):
         cliente_de(sin_sesion)
+
+
+# --- Turno que pidió otra persona -----------------------------------------------------------
+
+
+def test_agendar_para_otra_persona_lleva_el_texto_y_queda_ligado_a_quien_lo_pidio(entorno):
+    g = _agendar(entorno, h("15:00"), texto_previo="viole")
+    [evento] = entorno["servicio"].eventos_activos()
+    assert evento["summary"] == "viole Ana Ruiz - Lara"
+    assert g.turno.clienta_id == entorno["ana"].id  # el recordatorio va a su teléfono
+    repo, cliente, config = entorno["repo"], entorno["cliente"], entorno["config"]
+    r = Sincronizador(repo, cliente, config).sincronizar(AHORA + timedelta(seconds=15))
+    assert r.turnos_nuevos == 0 and repo.verificaciones() == []  # la sincronización lo lee igual
+
+
+def test_para_otra_persona_exige_clienta_de_la_lista_y_texto_sin_guiones(entorno):
+    with pytest.raises(NoSePuedeAgendar, match="elegí de la lista a quien lo pidió"):
+        _agendar(entorno, h("15:00"), clienta_id=None, nombre_clienta="Vero Rossi", texto_previo="viole")
+    with pytest.raises(NoSePuedeAgendar, match="sin guiones"):
+        _agendar(entorno, h("15:00"), texto_previo="vio-le")
+    with pytest.raises(NoSePuedeAgendar, match="sin números"):
+        _agendar(entorno, h("15:00"), texto_previo="viole 2")
+    assert entorno["servicio"].eventos_activos() == []
+
+
+def test_titulo_con_texto_antes_cargado_a_mano_va_a_verificacion_con_la_clienta_sugerida(entorno):
+    entorno["servicio"].agregar_evento(
+        summary="debe mil Ana Ruiz", colorId=LARA,
+        start={"dateTime": h("15:00").isoformat()}, end={"dateTime": h("16:00").isoformat()})
+    repo = entorno["repo"]
+    Sincronizador(repo, entorno["cliente"], entorno["config"]).sincronizar(AHORA)
+    [v] = repo.verificaciones()
+    assert v.motivo == MotivoVerificacion.NOMBRE_COMPUESTO and v.clienta_sugerida_id == entorno["ana"].id
+
+
+def test_se_cancela_un_turno_que_ya_empezo_solo_confirmando_y_el_rato_vuelve_a_quedar_libre(entorno):
+    repo, cliente, config = entorno["repo"], entorno["cliente"], entorno["config"]
+    g = _agendar(entorno, h("15:00"))
+    with pytest.raises(NoSePuedeAgendar, match="confirmá"):
+        cancelar_turno(repo, cliente, turno_id=g.turno.id, ahora=h("15:10"))
+    assert repo.obtener_turno(g.turno.id).turno.estado.value == "activo"
+    cancelar_turno(repo, cliente, turno_id=g.turno.id, ahora=h("15:10"), confirmado_pasado=True)
+    assert repo.obtener_turno(g.turno.id).turno.estado.value == "cancelado"
+    assert entorno["servicio"].eventos_activos() == []
+    Sincronizador(repo, cliente, config).sincronizar(h("15:10") + timedelta(seconds=15))
+    activos = entorno["servicio"].eventos_activos()
+    libres = [(e["start"]["dateTime"][11:16], e["end"]["dateTime"][11:16])
+              for e in activos if e.get("summary") == "LIBRE" and e.get("colorId") == LARA]
+    assert ("15:00", "16:30") in libres  # el bloque en curso vuelve a estar libre

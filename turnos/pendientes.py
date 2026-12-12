@@ -146,10 +146,13 @@ def elegir_empleada(repo: Repositorio, cliente: ClienteCalendar | None, config: 
         raise NoSePuedeAgendar("Ese pendiente no se resuelve eligiendo la empleada.")
     p = turno_para_editar(repo, config, v.turno_ids[0], ahora)
     g = p.guardado
+    if g.turno.inicio < ahora:
+        raise NoSePuedeAgendar("Ese turno ya empezó: no se cambia desde acá.")
     return editar_turno(
         repo, cliente, config, turno_id=g.turno.id, empleada_id=empleada_id, inicio=g.turno.inicio,
         duracion_min=p.duracion_min, ahora=ahora, clienta_id=p.clienta_id,
         nombre_clienta=None if p.clienta_id else p.clienta_nombre, observacion=p.observacion, confirmado=confirmado,
+        texto_previo=p.texto_previo,
     )
 
 

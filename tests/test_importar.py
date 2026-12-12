@@ -242,3 +242,17 @@ def test_si_hay_algo_para_corregir_no_agrega_ninguna(e):
 ])
 def test_un_mes_atras(fecha, meses, esperada):
     assert restar_meses(fecha, meses) == esperada
+
+
+def test_un_turno_que_pidio_una_clienta_para_otra_persona_no_propone_una_clienta_nueva(tmp_path, servicio_falso):
+    """«viole Ana Ruiz» o «debe mil Ana Ruiz»: Ana ya está; «viole Ana Ruiz» no es una clienta para agregar."""
+    conexion = conectar(tmp_path / "t.db")
+    repo = Repositorio(conexion, TZ)
+    guardar_clienta(conexion, nombre="Ana", apellido="Ruiz", telefono=None)
+    for titulo, hora in (("viole Ana Ruiz", 15), ("debe mil Ana Ruiz", 16), ("Bea Sosa", 17)):
+        servicio_falso.agregar_evento(summary=titulo, colorId=LARA,
+                                      start={"dateTime": datetime(2026, 12, 2, hora, tzinfo=TZ).isoformat()},
+                                      end={"dateTime": datetime(2026, 12, 2, hora + 1, tzinfo=TZ).isoformat()})
+    b = buscar_en_calendar(repo, ClienteCalendar(servicio_falso, "cal-prueba", TZ), CONFIG, ahora=AHORA)
+    assert [(c.nombre, c.apellido) for c in b.candidatas] == [("Bea", "Sosa")]
+    conexion.close()

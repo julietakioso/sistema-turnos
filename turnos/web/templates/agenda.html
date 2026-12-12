@@ -44,6 +44,11 @@
       </div>
       <ul class="sugerencias" id="sugerencias" role="listbox" hidden></ul>
       <p class="clienta-libre" id="clienta-libre" hidden><span id="clienta-libre-texto"></span> <button type="button" class="boton-texto chico" id="cargar-ahora">Cargarla ahora</button></p>
+      <details class="otra-persona" {% if seleccion.texto_previo %}open{% endif %}>
+        <summary>Lo pidió otra persona</summary>
+        <input id="texto_previo" name="texto_previo" placeholder="Antes de su nombre, ej. «viole» o «suegra»" aria-label="Lo que va antes del nombre de quien pidió el turno" maxlength="40" autocomplete="off" value="{{ seleccion.texto_previo or '' }}">
+        <p class="ayuda-chica">Elegí arriba a quien lo pidió: el recordatorio va a su teléfono. En el Calendar queda el texto y después su nombre, ej. «viole Vero Rossi».</p>
+      </details>
       <input id="servicio" name="servicio" class="servicio" placeholder="Observación (opcional), ej. «manos»" aria-label="Observación del turno (opcional)" maxlength="60" value="{{ seleccion.servicio or '' }}">
       <div class="nueva-clienta" id="nueva-clienta" hidden>
         <div class="nueva-fila">
@@ -183,7 +188,8 @@
           <input type="hidden" name="csrf" value="{{ token_csrf }}">
           <input type="hidden" name="fecha" value="{{ fecha.isoformat() }}">
           <input type="hidden" name="grupo" id="dt-con-grupo" value="">
-          <p>Se borra del Calendar y vuelve a quedar libre. ¿Seguro?</p>
+          <input type="hidden" name="pasado" id="dt-pasado" value="">
+          <p id="dt-pregunta">Se borra del Calendar y vuelve a quedar libre. ¿Seguro?</p>
           <div class="acciones-detalle">
             <button type="submit" class="boton chico boton-peligro" id="dt-si">Sí, cancelar</button>
             <button type="submit" class="boton chico boton-peligro" id="dt-si-grupo" hidden>Cancelar los dos</button>

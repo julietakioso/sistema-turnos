@@ -42,6 +42,7 @@ class ResultadoInterpretacion:
     motivo_bloqueo: str | None = None
     nombre_sugerido: str | None = None
     apellido_sugerido: str | None = None
+    texto_previo: str | None = None  # «viole», «suegra» antes del nombre de una clienta cargada (sugerida)
 
     @property
     def requiere_verificacion(self) -> bool:
@@ -54,6 +55,33 @@ def normalizar_texto_busqueda(texto: str) -> str:
         c for c in unicodedata.normalize("NFD", texto) if unicodedata.category(c) != "Mn"
     )
     return " ".join(sin_tildes.lower().split())
+
+
+def separar_texto_previo(nombre: str, clientas: Sequence[Clienta]) -> tuple[str, Clienta] | None:
+    """«viole vero Rossi» -> («viole», Vero Rossi): el título termina con el nombre completo de una clienta de la
+    lista y antes trae un texto libre (un nombre, «suegra», «hermana de»). Puede ser un turno que pidió ella para
+    otra persona. Sin texto antes, o con dos clientas que se llaman igual, no hay nada."""
+    palabras = nombre.split()
+    claves = [normalizar_texto_busqueda(p) for p in palabras]
+    mejor: tuple[int, Clienta] | None = None
+    repetida = False
+    for clienta in clientas:
+        completo = normalizar_texto_busqueda(clienta.nombre_completo).split()
+        n = len(completo)
+        if n < 2 or n >= len(palabras) or claves[-n:] != completo:
+            continue
+        if mejor is not None and n == mejor[0] and clienta.id != mejor[1].id:
+            repetida = True
+        elif mejor is None or n > mejor[0]:
+            mejor, repetida = (n, clienta), False
+    if mejor is None or repetida:
+        return None
+    return " ".join(palabras[: len(palabras) - mejor[0]]), mejor[1]
+
+
+def clienta_que_lo_pidio(interp: ResultadoInterpretacion) -> Clienta | None:
+    """«viole Vero Rossi»: la clienta del final, que pidió el turno para otra persona (si el título la trae así)."""
+    return interp.clientas_sugeridas[0] if interp.texto_previo and interp.clientas_sugeridas else None
 
 
 def es_titulo_libre(
@@ -498,10 +526,18 @@ def interpretar_evento_calendar(
     nombre_sugerido: str | None = None
     apellido_sugerido: str | None = None
 
+    texto_previo: str | None = None
     if nombre_clienta:
         clienta_exacta, clientas_sugeridas = buscar_clientas_parecidas(
             nombre_clienta, clientas
         )
+        if clienta_exacta is None:
+            pedida = separar_texto_previo(nombre_clienta, clientas)
+            if pedida is not None:
+                # Solo se sugiere: a mano en el Calendar puede ser otra cosa («debe mil Susana Fleytas»), así que
+                # pasa por Verificación. Los que agenda el sistema con «Lo pidió otra persona» ya vienen ligados.
+                texto_previo, sugerida = pedida
+                clientas_sugeridas = (sugerida,)
         if clienta_exacta is None:
             nom, ape, es_ambiguo = separar_nombre_apellido(nombre_clienta)
             nombre_sugerido = nom or None
@@ -571,4 +607,5 @@ def interpretar_evento_calendar(
         motivos_verificacion=tuple(motivos),
         nombre_sugerido=nombre_sugerido,
         apellido_sugerido=apellido_sugerido,
+        texto_previo=texto_previo,
     )
