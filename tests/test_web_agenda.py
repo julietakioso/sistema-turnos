@@ -475,7 +475,7 @@ def test_un_turno_que_ya_paso_no_se_cambia(entorno):
                                              evento_google_id="viejo"), "Ana Ruiz - Lara", "4", "sistema")
     entorno["repo"].commit()
     texto = _texto(entorno["navegador"].get(f"/agenda?editar={g.turno.id}"))
-    assert "Ese turno ya empezó: no se cambia desde el sistema." in texto and "Cambiando el turno" not in texto
+    assert "Ese turno ya pasó: no se cambia desde el sistema." in texto and "Cambiando el turno" not in texto
     respuesta = entorno["navegador"].post(f"/agenda/turno/{g.turno.id}/editar", data={
         "fecha": FECHA.isoformat(), "clienta_id": str(entorno["ana"].id), "empleada": "1", "dur": "60", "inicio": "10:00",
         "csrf": _csrf(entorno["navegador"])})

@@ -4,7 +4,8 @@ Se toca el turno y «Editar»: el formulario de arriba se llena con lo que tiene
 Al guardar, primero se cambia el evento en Google Calendar, si sigue como lo conoce el sistema (RF12), y
 después la base, como al agendar. Los avisos para confirmar son los de agendar (RF5, RF6) para el lugar
 nuevo, sin contar el turno mismo; si el horario no cambia, solo se mira que la clienta no tenga otro turno a
-la vez. Lo que ya empezó no se cambia (RF12, RNF9). Los LIBRE de los dos días los acomoda la sincronización.
+la vez. Lo que ya pasó no se cambia (RF12, RNF9); uno que ya empezó y no terminó sí (la clienta llega más
+tarde). Los LIBRE de los dos días los acomoda la sincronización.
 
 En un turno seguido (Dos juntos) se cambia solo el que se tocó: el otro queda como está.
 """
@@ -86,8 +87,8 @@ def turno_editable(repo: Repositorio, turno_id: int, ahora: datetime) -> TurnoGu
         raise NoSePuedeAgendar("Ese turno ya no existe.") from exc
     if g.turno.estado != EstadoTurno.ACTIVO:
         raise NoSePuedeAgendar("Ese turno ya no está activo (se canceló o se ignoró).")
-    if g.turno.inicio < ahora:
-        raise NoSePuedeAgendar("Ese turno ya empezó: no se cambia desde el sistema.")
+    if g.turno.fin <= ahora:
+        raise NoSePuedeAgendar("Ese turno ya pasó: no se cambia desde el sistema.")
     if not g.turno.evento_google_id:
         raise NoSePuedeAgendar("Ese turno ya no está en el Calendar.")
     return g
@@ -294,6 +295,9 @@ def editar_turno(
     repo.commit()
     if para.clienta is None:
         _pedir_que_se_cargue(repo, config, guardado, ahora)
+    if cambio_lugar and t.empleada_id is not None and t.inicio < ahora:
+        repo.registrar_liberado(t.empleada_id, t.inicio, t.fin)  # lo movieron sobre la hora: ese rato queda libre
+        repo.commit()
     pedir_sincronizacion(repo, ahora)  # acomoda los LIBRE del día de antes y del nuevo (RF9)
     return TurnoEditado(g, repo.obtener_turno(t.id), para.nombre, cambio_lugar,
                         falta_cargar=para.clienta is None, telefono_guardado=telefono_guardado,

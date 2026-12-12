@@ -453,6 +453,8 @@ class Sincronizador:
                 clienta_id=interp.clienta_exacta.id if interp.clienta_exacta else None,
                 servicio=interp.servicio,
             )
+        if cambio_horario and t.empleada_id is not None and t.inicio < self._ahora < t.fin:
+            self.repo.registrar_liberado(t.empleada_id, t.inicio, t.fin)  # lo movieron sobre la hora
         guardado = self.repo.actualizar_turno(nuevo, ev.titulo, ev.color, ORIGEN_CALENDAR)
         self._turnos[ev.id] = guardado
         self._r.turnos_modificados += 1
@@ -771,9 +773,9 @@ class Sincronizador:
                     self._borrar_libre(por_id[b.id], puede)
                 for intervalo in diff.crear:
                     self._crear_libre(emp.id, intervalo, puede)
-                for t in sobrantes:
-                    if t.empleada_id == emp.id and t.inicio.astimezone(self.tz).date() == fecha:
-                        self._liberar_lo_que_queda(emp, t, turnos_dia, bloqueos_dia, guardados, puede)
+                for empleada_id, rato in sobrantes:
+                    if empleada_id == emp.id and rato.inicio.astimezone(self.tz).date() == fecha:
+                        self._liberar_lo_que_queda(emp, rato, turnos_dia, bloqueos_dia, guardados, puede)
                 for b in diff.conservar:
                     g = por_id[b.id]
                     if not g.del_sistema:  # está en su horario: desde ahora lo mantiene el sistema
@@ -789,19 +791,21 @@ class Sincronizador:
                     if g.bloque.inicio >= self._ahora:
                         self._borrar_libre(g, puede)
 
-    def _turnos_cancelados_en_curso(self) -> list[Turno]:
-        """Turnos cancelados que ya empezaron y todavía no terminaron (cancelaron sobre la hora)."""
+    def _turnos_cancelados_en_curso(self) -> list[tuple[int, Intervalo]]:
+        """Ratos de turnos que ya empezaron y todavía no terminaron y quedaron libres: se cancelaron o se
+        movieron (cancelaron o cambiaron de hora sobre la hora)."""
         cancelados = self.repo.turnos_entre(self._ahora, self._ahora + timedelta(seconds=1),
                                             estados=(EstadoTurno.CANCELADO,))
-        return [g.turno for g in cancelados
-                if g.turno.empleada_id is not None and g.turno.inicio < self._ahora
-                and g.turno.fin - self._ahora >= RESTO_MINIMO_LIBRE]
+        ratos = [(g.turno.empleada_id, Intervalo(g.turno.inicio, g.turno.fin)) for g in cancelados
+                 if g.turno.empleada_id is not None and g.turno.inicio < self._ahora]
+        ratos += [(e, Intervalo(i, f)) for e, i, f in self.repo.liberados_en_curso(self._ahora)]
+        return [(e, r) for e, r in ratos if r.fin - self._ahora >= RESTO_MINIMO_LIBRE]
 
-    def _liberar_lo_que_queda(self, emp: Empleada, t: Turno, turnos_dia: list[Turno], bloqueos_dia: list[Bloqueo],
+    def _liberar_lo_que_queda(self, emp: Empleada, t: Intervalo, turnos_dia: list[Turno], bloqueos_dia: list[Bloqueo],
                               guardados: list[LibreGuardado], puede: bool) -> None:
-        """Si cancelaron un turno que ya empezó, su rato vuelve a quedar libre (el bloque entero, que ya está en
-        curso: el resto del día lo acomoda el cálculo de siempre, que no crea bloques ya empezados). Solo en su
-        horario, y si nada más ocupa ese rato."""
+        """Si cancelaron o movieron un turno que ya empezó, su rato vuelve a quedar libre (el bloque entero, que ya
+        está en curso: el resto del día lo acomoda el cálculo de siempre, que no crea bloques ya empezados). Solo
+        en su horario, y si nada más ocupa ese rato."""
         if verificar_fuera_de_franja(emp, t.inicio, t.fin, self.tz):
             return
         if any(o.inicio < t.fin and t.inicio < o.fin and o.afecta_a_empleada(emp.id) for o in turnos_dia):
@@ -810,7 +814,7 @@ class Sincronizador:
             return
         if any(g.bloque.inicio < t.fin and t.inicio < g.bloque.fin for g in guardados):
             return  # ya hay un LIBRE en ese rato
-        self._crear_libre(emp.id, Intervalo(t.inicio, t.fin), puede)
+        self._crear_libre(emp.id, t, puede)
 
     def _libre_del_sistema(self, g: LibreGuardado) -> bool:
         """Un LIBRE de los que arma el sistema en su horario: si cambió el horario y quedó afuera, se borra."""

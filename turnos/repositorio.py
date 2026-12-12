@@ -7,6 +7,7 @@ Calendar: si coinciden, el evento no cambió (y así se ignoran los cambios prop
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -82,6 +83,8 @@ class VerificacionGuardada:
     firma: str | None
     creada: datetime
 
+
+CLAVE_LIBERADOS = "liberados_en_curso"  # ratos de turnos ya empezados que se movieron (LIBRE al instante)
 
 class Repositorio:
     """Acceso a la base local. No hace commit: lo decide quien la usa (una sincronización entera
@@ -381,6 +384,28 @@ class Repositorio:
             "INSERT INTO estado_sync (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor",
             (clave, valor),
         )
+
+    def registrar_liberado(self, empleada_id: int, inicio: datetime, fin: datetime) -> None:
+        """Un turno ya empezado se movió: su rato queda libre. Lo anota para que la sincronización lo vuelva a
+        poner como LIBRE (los bloques que ya empezaron no los arma el cálculo de siempre)."""
+        lista = self._liberados()
+        lista.append([empleada_id, a_texto(inicio), a_texto(fin)])
+        self.guardar_estado(CLAVE_LIBERADOS, json.dumps(lista))
+
+    def _liberados(self) -> list[list]:
+        try:
+            lista = json.loads(self.leer_estado(CLAVE_LIBERADOS) or "[]")
+        except ValueError:
+            return []
+        return lista if isinstance(lista, list) else []
+
+    def liberados_en_curso(self, ahora: datetime) -> list[tuple[int, datetime, datetime]]:
+        """Los ratos anotados con ``registrar_liberado`` que todavía no terminaron (los vencidos se descartan)."""
+        vigentes = [(int(e), de_texto(i, self.tz), de_texto(f, self.tz)) for e, i, f in self._liberados()
+                    if de_texto(f, self.tz) > ahora]
+        if len(vigentes) != len(self._liberados()):
+            self.guardar_estado(CLAVE_LIBERADOS, json.dumps([[e, a_texto(i), a_texto(f)] for e, i, f in vigentes]))
+        return vigentes
 
     def leer_estado(self, clave: str) -> str | None:
         fila = self.conexion.execute("SELECT valor FROM estado_sync WHERE clave = ?", (clave,)).fetchone()

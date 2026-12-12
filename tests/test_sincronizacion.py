@@ -650,3 +650,12 @@ def test_el_sistema_nunca_borra_turnos_que_ya_pasaron(entorno):
         assert r.turnos_cancelados == 0
     [t] = entorno.turnos()
     assert t.turno.estado == EstadoTurno.ACTIVO and entorno.servicio.eventos[turno]["status"] != "cancelled"
+
+
+def test_si_mueven_en_el_calendar_un_turno_que_ya_empezo_su_rato_vuelve_a_quedar_libre(entorno):
+    turno = _turno_de_las_1630(entorno)
+    entorno.editar(turno, start={"dateTime": h("19:00").isoformat()}, end={"dateTime": h("20:30").isoformat()})
+    entorno.sync(h("16:40"))
+    assert ("LIBRE", "16:30", "18:00", LARA) in entorno.activos("LIBRE")
+    [t] = entorno.turnos()
+    assert t.turno.inicio == h("19:00")

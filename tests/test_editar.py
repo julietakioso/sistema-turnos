@@ -150,12 +150,12 @@ def test_avisa_si_se_pisa_con_otro_turno(e):
     assert avisos.value.avisos == ["Se pisa con «Bea Sosa - Lara» de Lara (17:00–18:00): se pisan 30 min, de 17:00 a 17:30."]
 
 
-def test_lo_que_ya_empezo_o_se_cancelo_no_se_cambia(e):
-    g = e.agendar(h("15:00"))
-    with pytest.raises(NoSePuedeAgendar, match="ya empezó"):
-        e.editar(g.turno.id, h("16:00"), ahora=h("15:05"))
-    with pytest.raises(NoSePuedeAgendar, match="ya empezó"):
-        turno_para_editar(e.repo, CONFIG, g.turno.id, h("15:05"))
+def test_lo_que_ya_paso_o_se_cancelo_no_se_cambia(e):
+    g = e.agendar(h("15:00"), dur=60)
+    with pytest.raises(NoSePuedeAgendar, match="ya pasó: no se cambia"):
+        e.editar(g.turno.id, h("17:00"), ahora=h("16:05"))
+    with pytest.raises(NoSePuedeAgendar, match="ya pasó: no se cambia"):
+        turno_para_editar(e.repo, CONFIG, g.turno.id, h("16:05"))
     with pytest.raises(NoSePuedeAgendar, match="Ese horario ya pasó"):
         e.editar(g.turno.id, h("15:00", date(2026, 12, 1)))
     e.repo.cancelar_turno(g.turno.id)
@@ -307,3 +307,19 @@ def test_se_puede_agregar_y_sacar_el_texto_de_quien_lo_pidio(e):
     assert turno_para_editar(e.repo, CONFIG, g.turno.id, AHORA).texto_previo == "viole"
     e.editar(g.turno.id, h("15:00"))
     assert e.evento(g.turno.evento_google_id)["summary"] == "Ana Ruiz - Lara"
+
+
+def test_uno_que_ya_empezo_se_pasa_a_mas_tarde_y_su_rato_vuelve_a_quedar_libre(e):
+    """La clienta avisa que llega en media hora o más tarde: se mueve aunque ya haya empezado."""
+    g = e.agendar(h("15:00"), dur=60)
+    ahora = h("15:10")
+    assert turno_para_editar(e.repo, CONFIG, g.turno.id, ahora).guardado.turno.id == g.turno.id
+    r = e.editar(g.turno.id, h("17:30"), ahora=ahora)
+    assert r.cambio_lugar and e.evento(g.turno.evento_google_id)["start"]["dateTime"][11:16] == "17:30"
+    e.sync(ahora + timedelta(seconds=15))
+    libres = [e_["start"]["dateTime"][11:16] for e_ in e.servicio.eventos_activos() if e_.get("summary") == "LIBRE"]
+    assert "15:00" in libres  # el rato que dejó, que ya estaba en curso, vuelve a quedar libre
+    # Y solo cambiarle la observación a uno que empezó también se puede.
+    g2 = e.agendar(h("16:30", date(2026, 12, 2)), dur=60)
+    e.editar(g2.turno.id, h("16:30"), ahora=h("16:40"), observacion="manos")
+    assert e.evento(g2.turno.evento_google_id)["summary"] == "Ana Ruiz - manos - Lara"
