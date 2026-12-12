@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Pasar AgenditaMia a la cuenta del local</title>
+<link rel="stylesheet" href="estilos.css"></head><body>
+<svg style="display:none" aria-hidden="true">
+  <symbol id="flor" viewBox="0 0 120 120"><g style="fill: var(--petalo, #F7B3CB)"><ellipse cx="60" cy="31.5" rx="18.5" ry="25"/><ellipse cx="60" cy="31.5" rx="18.5" ry="25" transform="rotate(72 60 60)"/><ellipse cx="60" cy="31.5" rx="18.5" ry="25" transform="rotate(144 60 60)"/><ellipse cx="60" cy="31.5" rx="18.5" ry="25" transform="rotate(216 60 60)"/><ellipse cx="60" cy="31.5" rx="18.5" ry="25" transform="rotate(288 60 60)"/></g><circle cx="60" cy="60" r="15.5" style="fill: var(--centro, #C13F77)"/></symbol>
+</svg>
+<header class="hero">
+  <svg class="grande" aria-hidden="true"><use href="#flor"/></svg>
+  <svg class="chiquita" style="right:128pt;top:70pt;width:22pt;height:22pt;--petalo:#FFFFFF;--centro:#F28DB6" aria-hidden="true"><use href="#flor"/></svg>
+  <h1>Cuenta del local</h1>
+  <p class="sub"><span class="marca">AgenditaMia</span> · cómo cambiar de tu cuenta de prueba a la del local</p>
+  <p class="intro">Se hace en la PC del local y lleva unos 20 minutos. No se pierde nada: cambia el permiso de entrada a Google, no tus datos.</p>
+  <span class="firma">Julieta Martinez Kioso</span>
+</header>
+
+<section class="sec">
+  <h2><span class="ico rosa"><svg style="--petalo:#F7B3CB;--centro:#C13F77"><use href="#flor"/></svg></span>Antes de empezar</h2>
+  <table class="cosas">
+    <tr><th>Tené a mano</th><th>Para qué</th></tr>
+    <tr><td>El <b>mail y la contraseña</b> de la cuenta del local</td><td>Es la dueña del Calendar real de los turnos. Si tiene verificación en dos pasos, el celular que recibe el código.</td></tr>
+    <tr><td>Tu <b>cuenta personal</b> de Google</td><td>Es la dueña del proyecto en Google Cloud: ahí se agrega la cuenta del local.</td></tr>
+    <tr><td>El <b>ID del calendario</b> que usás hoy</td><td>Anotalo (está en <code>config.json</code>, <code>calendario_id</code>): si querés volver atrás, es lo único que hay que restaurar.</td></tr>
+  </table>
+  <div class="tip"><span class="etiqueta">Ojo</span>No hace falta tocar nada hasta que decidan pasar al calendario real. Para la demo, el sistema puede quedar con tu cuenta de prueba.</div>
+</section>
+
+<section class="sec">
+  <h2><span class="ico lila"><svg style="--petalo:#C9A6FF;--centro:#7A55C7"><use href="#flor"/></svg></span>1 · Agregar la cuenta del local en Google Cloud</h2>
+  <p>Mientras la app esté en modo prueba, Google solo deja entrar a las cuentas de una lista. Hay que agregar la del local <b>antes</b> de iniciar sesión.</p>
+  <ol class="pasos">
+    <li>Entrá con <b>tu cuenta personal</b> a <a href="https://console.cloud.google.com/">console.cloud.google.com</a> y elegí el proyecto del sistema (arriba, al lado del logo).</li>
+    <li>Abrí <a href="https://console.cloud.google.com/auth/audience">Google Auth platform → Público</a>. Si el link no abre esa pantalla, usá el menú de la izquierda: <b>Google Auth platform → Público</b>.</li>
+    <li>En <b>Usuarios de prueba</b> tocá <b>Add users</b> («Agregar usuarios»), escribí el <b>mail de la cuenta del local</b> y guardá. Tiene que aparecer en la lista.</li>
+    <li>Revisá que sigan habilitadas las tres APIs en <a href="https://console.cloud.google.com/apis/library">APIs y servicios → Biblioteca</a>: <b>Google Calendar API</b>, <b>Gmail API</b> y <b>Google Sheets API</b> (si dicen «Administrar», están activas).</li>
+    <li>Cerrá la sesión de Google Cloud.</li>
+  </ol>
+</section>
+
+<section class="sec">
+  <h2><span class="ico menta"><svg style="--petalo:#8EDDC0;--centro:#2E8A63"><use href="#flor"/></svg></span>2 · Cerrar la sesión de tu cuenta</h2>
+  <p>En la PC del local, cerrá el sistema (si está abierto) y abrí PowerShell:</p>
+  <div class="cmd">cd C:\AgenditaMia
+.\.venv\Scripts\python.exe -m turnos.escritorio apagar
+.\.venv\Scripts\python.exe -m turnos.cli_google logout</div>
+  <p>Eso apaga el sistema, borra el permiso guardado (<code>credenciales\token.json</code>) y le avisa a Google. Tus turnos y clientas no se tocan.</p>
+</section>
+
+<section class="sec">
+  <h2><span class="ico manteca"><svg style="--petalo:#FFD76A;--centro:#C79A00"><use href="#flor"/></svg></span>3 · Iniciar sesión con la cuenta del local</h2>
+  <div class="cmd">.\.venv\Scripts\python.exe -m turnos.cli_google login</div>
+  <ol class="pasos">
+    <li>Se abre el navegador. Elegí la <b>cuenta del local</b>. Si el navegador tiene otras cuentas abiertas, tocá <b>Usar otra cuenta</b> y fijate bien el mail antes de seguir.</li>
+    <li>Aparece «Google no verificó esta aplicación»: tocá <b>Avanzado</b> y después <b>Ir a … (no seguro)</b>. Es tu propia app.</li>
+    <li><b>Tildá todos los permisos</b> de la lista y seguí. Tienen que ser <b>cuatro</b>:</li>
+  </ol>
+  <table class="cosas">
+    <tr><th>Permiso (el texto de Google puede variar un poco)</th><th>Para qué lo usa el sistema</th></tr>
+    <tr><td>Ver y editar eventos en todos tus calendarios</td><td>Leer y crear los turnos, los LIBRE y los bloqueos.</td></tr>
+    <tr><td>Ver tus calendarios</td><td>Buscar el calendario del local y sus colores.</td></tr>
+    <tr><td>Enviar correos en tu nombre</td><td>Los avisos de Avanzados y el Resumen de la semana.</td></tr>
+    <tr><td>Ver, editar, crear y borrar archivos de Drive que uses con esta app</td><td>La Hoja de Google (opcional), solo la que crea el sistema.</td></tr>
+  </table>
+  <p>Al terminar, la página dice que ya podés cerrar la pestaña. Si alguno quedó sin tildar, el sistema te lo va a pedir de nuevo: repetí el comando y marcalos todos.</p>
+  <div class="tip"><span class="etiqueta">Ver permisos</span>Desde la cuenta del local podés ver y quitar lo que le diste a la app en <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</div>
+</section>
+
+<section class="sec">
+  <h2><span class="ico rosa"><svg style="--petalo:#F7B3CB;--centro:#C13F77"><use href="#flor"/></svg></span>4 · Elegir el calendario del local</h2>
+  <div class="cmd">.\.venv\Scripts\python.exe -m turnos.cli_google calendarios</div>
+  <ol class="pasos">
+    <li>Aparece la lista de calendarios de la cuenta con su <b>ID</b>. Copiá el del calendario de los turnos (termina en <code>@group.calendar.google.com</code>, o es el mail de la cuenta si es el principal).</li>
+    <li>Abrí <code>notepad config.json</code>, pegá el ID en <code>"calendario_id"</code> (entre las comillas) y guardá con <b>Ctrl + S</b>.</li>
+    <li>Dejá <code>"modo_solo_lectura": true</code>: el sistema mira el Calendar real y no escribe nada hasta el Pase al local.</li>
+    <li>Si el calendario del local no aparece: es de otra cuenta y no lo compartieron con esta, o iniciaste sesión con otro mail. Repetí el paso 3.</li>
+  </ol>
+</section>
+
+<section class="sec">
+  <h2><span class="ico lila"><svg style="--petalo:#C9A6FF;--centro:#7A55C7"><use href="#flor"/></svg></span>5 · Colores, empleadas y horarios reales</h2>
+  <p>Los colores de Google tienen códigos distintos en cada calendario, así que hay que volver a elegirlos con el del local:</p>
+  <ol class="pasos">
+    <li>Abrí el sistema (ícono <b>AgenditaMia</b>, o <code>.\.venv\Scripts\python.exe -m turnos.web</code> y <code>http://127.0.0.1:5000</code>).</li>
+    <li><b>Nosotras → Empleadas:</b> en cada una, <b>Editar</b> y elegí el color que usa en el Calendar real (el que tienen sus LIBRE y turnos). Si aparece un aviso de «sus turnos tienen el color …», elegí ese.</li>
+    <li>Cargá los <b>horarios reales</b> de cada una, por día. Si no coinciden con los LIBRE del Calendar, aparecen avisos de «Turno libre fuera de horario».</li>
+    <li><b>Nosotras → Avanzados → Horario del local:</b> abre, último turno y cierra de cada día.</li>
+  </ol>
+</section>
+
+<section class="sec">
+  <h2><span class="ico menta"><svg style="--petalo:#8EDDC0;--centro:#2E8A63"><use href="#flor"/></svg></span>6 · Los datos de prueba</h2>
+  <p>Los turnos y avisos que el sistema anotó mirando tu calendario de prueba no sirven para el real. Para dejar todo limpio sin perder lo importante:</p>
+  <ol class="pasos">
+    <li>Antes de cambiar nada, copiá la carpeta <code>C:\AgenditaMia\datos</code> a un pendrive o disco externo (no a Drive).</li>
+    <li>Dejalo unos días en solo lectura mirando el calendario real y revisá <b>Verificación</b>.</li>
+    <li>En <b>Nosotras → Pase al local → Paso 2</b>, fijá la fecha de implementación: el sistema guarda una copia de la base en <code>datos\copias</code> y <b>reinicia lo que anotó mirando</b>. Las clientas y las empleadas se quedan.</li>
+    <li>Las clientas de prueba, si las hay, se borran desde <b>Clientas</b>; las reales se traen con <b>Importar del Calendar</b>.</li>
+  </ol>
+</section>
+
+<section class="sec">
+  <h2><span class="ico manteca"><svg style="--petalo:#FFD76A;--centro:#C79A00"><use href="#flor"/></svg></span>7 · Comprobar que quedó bien</h2>
+  <ul class="lista">
+    <li>Arriba dice <b>Calendar al día</b> con una hora de hoy.</li>
+    <li>La <b>Agenda</b> muestra los turnos reales de esta semana.</li>
+    <li>Dice <b>modo solo lectura</b>: es lo correcto hasta que hagan el Pase al local.</li>
+    <li>La lista de pendientes de Verificación no crece sola. Si tiene muchos, casi siempre son horarios mal cargados (paso 5).</li>
+    <li>La sesión de Google dura <b>7 días</b> (app en modo prueba): cuando aparezca el aviso, tocá <b>Renovar la sesión</b> con la cuenta del local y tildá los cuatro permisos.</li>
+  </ul>
+</section>
+
+<section class="sec">
+  <h2><span class="ico durazno"><svg style="--petalo:#FFB596;--centro:#D2623B"><use href="#flor"/></svg></span>Si algo no anda</h2>
+  <table class="cosas">
+    <tr><th>Qué pasa</th><th>Qué hacer</th></tr>
+    <tr><td>Google dice «acceso bloqueado» o «no completó la verificación»</td><td>Falta agregar el mail de la cuenta del local en <b>Usuarios de prueba</b> (paso 1).</td></tr>
+    <tr><td>El sistema pide iniciar sesión otra vez</td><td>Quedó algún permiso sin tildar. Repetí el login y marcá los cuatro.</td></tr>
+    <tr><td>No aparece el calendario del local</td><td>Entraste con otra cuenta, o el calendario no está compartido con esta cuenta. Repetí el paso 3.</td></tr>
+    <tr><td>Muchos «Turno libre fuera de horario»</td><td>Los horarios de las empleadas no coinciden con los LIBRE reales (paso 5). No toques los botones hasta corregirlos.</td></tr>
+    <tr><td>Quiero volver a mi cuenta de prueba</td><td>Corré <code>logout</code>, después <code>login</code> con tu cuenta y restaurá el <code>calendario_id</code> que anotaste al empezar.</td></tr>
+  </table>
+  <p class="nota">Si algo no coincide con lo que ves en pantalla, sacale una captura y mandásela a Julieta Martinez Kioso.</p>
+</section>
+</body></html>
