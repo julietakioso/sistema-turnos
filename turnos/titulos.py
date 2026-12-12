@@ -42,7 +42,7 @@ class ResultadoInterpretacion:
     motivo_bloqueo: str | None = None
     nombre_sugerido: str | None = None
     apellido_sugerido: str | None = None
-    texto_previo: str | None = None  # «viole», «suegra»: lo que va antes del nombre de quien pidió el turno
+    texto_previo: str | None = None  # «viole», «suegra» antes del nombre de una clienta cargada (sugerida)
 
     @property
     def requiere_verificacion(self) -> bool:
@@ -59,8 +59,8 @@ def normalizar_texto_busqueda(texto: str) -> str:
 
 def separar_texto_previo(nombre: str, clientas: Sequence[Clienta]) -> tuple[str, Clienta] | None:
     """«viole vero Rossi» -> («viole», Vero Rossi): el título termina con el nombre completo de una clienta de la
-    lista y antes trae un texto libre (un nombre, «suegra», «hermana de»). Es el turno que pidió ella para otra
-    persona: el recordatorio va a su teléfono. Sin texto antes, o con dos clientas que se llaman igual, no hay nada."""
+    lista y antes trae un texto libre (un nombre, «suegra», «hermana de»). Puede ser un turno que pidió ella para
+    otra persona. Sin texto antes, o con dos clientas que se llaman igual, no hay nada."""
     palabras = nombre.split()
     claves = [normalizar_texto_busqueda(p) for p in palabras]
     mejor: tuple[int, Clienta] | None = None
@@ -529,8 +529,10 @@ def interpretar_evento_calendar(
         if clienta_exacta is None:
             pedida = separar_texto_previo(nombre_clienta, clientas)
             if pedida is not None:
-                texto_previo, clienta_exacta = pedida
-                clientas_sugeridas = (clienta_exacta,)
+                # Solo se sugiere: a mano en el Calendar puede ser otra cosa («debe mil Susana Fleytas»), así que
+                # pasa por Verificación. Los que agenda el sistema con «Lo pidió otra persona» ya vienen ligados.
+                texto_previo, sugerida = pedida
+                clientas_sugeridas = (sugerida,)
         if clienta_exacta is None:
             nom, ape, es_ambiguo = separar_nombre_apellido(nombre_clienta)
             nombre_sugerido = nom or None
@@ -574,8 +576,6 @@ def interpretar_evento_calendar(
         nombre_para_titulo = (
             clienta_exacta.nombre_completo if clienta_exacta is not None else nombre_clienta
         )
-        if texto_previo:
-            nombre_para_titulo = f"{texto_previo} {nombre_para_titulo}"
         titulo_normalizado = formatear_titulo_estandar(
             nombre_para_titulo, empleada_final.nombre, servicio=servicio
         )

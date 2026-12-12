@@ -343,7 +343,7 @@ def test_separar_un_numero_que_no_es_un_telefono_valido() -> None:
     assert separar_numero("Ana 2 turnos") == ("Ana 2 turnos", "")  # pocas cifras: no es un teléfono
 
 
-# --- Turno que pidió otra persona: «viole Lucía Gómez» (texto libre + nombre de quien lo pidió) -------------
+# --- Texto antes del nombre de una clienta («viole Lucía Gómez»): se sugiere, y se confirma en Verificación ---
 
 
 @pytest.mark.parametrize(
@@ -352,18 +352,19 @@ def test_separar_un_numero_que_no_es_un_telefono_valido() -> None:
         ("viole Lucía Gómez - Elena", "viole"),
         ("Suegra Lucia Gomez - Elena", "Suegra"),
         ("hermana de Lucía Gómez - Elena", "hermana de"),
+        ("debe mil Lucía Gómez - Elena", "debe mil"),
     ],
 )
-def test_texto_antes_del_nombre_de_una_clienta_es_un_turno_que_pidio_ella(titulo: str, previo: str) -> None:
+def test_texto_antes_del_nombre_de_una_clienta_va_a_verificacion_con_ella_sugerida(titulo: str, previo: str) -> None:
     r = interpretar_evento_calendar(titulo, "1", _empleadas(), _clientas())
-    assert r.motivos_verificacion == ()
-    assert r.clienta_exacta is not None and r.clienta_exacta.id == 11 and r.texto_previo == previo
-    assert r.titulo_normalizado == f"{previo} Lucía Gómez - Elena"
+    assert r.motivos_verificacion == (MotivoVerificacion.NOMBRE_COMPUESTO,)  # a mano puede ser otra cosa
+    assert r.clienta_exacta is None and r.texto_previo == previo
+    assert [c.id for c in r.clientas_sugeridas] == [11] and r.titulo_normalizado is None
 
 
-def test_sin_texto_antes_o_sin_clienta_cargada_no_es_un_pedido_de_otra() -> None:
+def test_sin_texto_antes_o_sin_clienta_cargada_no_hay_texto_previo() -> None:
     sola = interpretar_evento_calendar("Lucía Gómez - Elena", "1", _empleadas(), _clientas())
-    assert sola.texto_previo is None and sola.clienta_exacta is not None
+    assert sola.texto_previo is None and sola.clienta_exacta is not None and sola.motivos_verificacion == ()
     otra = interpretar_evento_calendar("viole Ana Rossi - Elena", "1", _empleadas(), _clientas())
     assert otra.texto_previo is None and otra.clienta_exacta is None
     assert MotivoVerificacion.NOMBRE_COMPUESTO in otra.motivos_verificacion

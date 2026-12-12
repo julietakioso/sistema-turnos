@@ -133,7 +133,7 @@ def _del_titulo(repo: Repositorio, config: ConfigSistema, g: TurnoGuardado) -> _
         except ClientaNoEncontradaError:
             clienta = None
     if clienta is not None:
-        previo = interp.texto_previo if interp.clienta_exacta and interp.clienta_exacta.id == clienta.id else None
+        previo = interp.texto_previo if clienta in interp.clientas_sugeridas else None
         return _DelTitulo(clienta, clienta.nombre_completo, observacion, interp.telefono_extraido, original,
                           texto_previo=previo or "")
     nombre, numero = (original, "") if interp.telefono_extraido else separar_numero(original)

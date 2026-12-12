@@ -459,12 +459,11 @@ def test_para_otra_persona_exige_clienta_de_la_lista_y_texto_sin_guiones(entorno
     assert entorno["servicio"].eventos_activos() == []
 
 
-def test_turno_cargado_a_mano_en_el_calendar_se_liga_a_quien_lo_pidio(entorno):
+def test_titulo_con_texto_antes_cargado_a_mano_va_a_verificacion_con_la_clienta_sugerida(entorno):
     entorno["servicio"].agregar_evento(
-        summary="suegra Ana Ruiz", colorId=LARA,
+        summary="debe mil Ana Ruiz", colorId=LARA,
         start={"dateTime": h("15:00").isoformat()}, end={"dateTime": h("16:00").isoformat()})
     repo = entorno["repo"]
-    r = Sincronizador(repo, entorno["cliente"], entorno["config"]).sincronizar(AHORA)
-    assert r.turnos_nuevos == 1 and repo.verificaciones() == []
-    [t] = repo.turnos_con_evento().values()
-    assert t.turno.clienta_id == entorno["ana"].id
+    Sincronizador(repo, entorno["cliente"], entorno["config"]).sincronizar(AHORA)
+    [v] = repo.verificaciones()
+    assert v.motivo == MotivoVerificacion.NOMBRE_COMPUESTO and v.clienta_sugerida_id == entorno["ana"].id
