@@ -27,6 +27,7 @@ from turnos.recordatorios import (
     texto_del_dia,
 )
 from turnos.repositorio import ORIGEN_CALENDAR, Repositorio
+from turnos.telefonos import generar_link_whatsapp
 
 TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 HOY = date(2026, 12, 7)  # lunes
@@ -216,8 +217,8 @@ def test_leer_mensaje() -> None:
         "Hola {nombre}\nTe esperamos {DIA} a las {hora}.")
     with pytest.raises(MensajeInvalidoError, match="Escribí el mensaje"):
         leer_mensaje("   \n ")
-    with pytest.raises(MensajeInvalidoError, match="hasta 500 letras"):
-        leer_mensaje("a" * 501)
+    with pytest.raises(MensajeInvalidoError, match="hasta 1000 letras"):
+        leer_mensaje("a" * 1001)
     with pytest.raises(MensajeInvalidoError, match=r"No sé qué poner en \{apellido\}: se puede usar"):
         leer_mensaje("Hola {nombre} {apellido}")
     with pytest.raises(MensajeInvalidoError, match=r"\{apellido\} ni \{local\}"):
@@ -263,7 +264,28 @@ def test_el_mensaje_se_guarda_en_la_config_solo_si_se_cambio(tmp_path) -> None:
     assert cargar_config(ruta).mensaje_recordatorio == "Hola {nombre}, te esperamos {dia}"
 
 
-@pytest.mark.parametrize("valor", ["", "   ", 3, "a" * 501])
+@pytest.mark.parametrize("valor", ["", "   ", 3, "a" * 1001])
 def test_un_mensaje_que_no_sirve_en_la_config_es_un_error(valor) -> None:
     with pytest.raises(ConfigError, match="mensaje_recordatorio"):
         cargar_config_desde_dict({**_config_base(), "mensaje_recordatorio": valor})
+
+
+
+def test_un_mensaje_largo_entra_si_whatsapp_lo_puede_abrir() -> None:
+    """Hasta 1000 letras, pero el link a WhatsApp no puede pasar de 2048 caracteres (Chrome y Edge en Windows no lo
+    abren): las tildes, los emojis, los espacios y los renglones ocupan más en el link."""
+    relleno = "Por favor avisanos con tiempo si no podés venir, así le damos el turno a otra clienta. "
+    largo = ("¡Hola {nombre}! Te recordamos tu turno para {dia} a las {hora}.\n" + relleno * 12)[:1000]
+    assert len(largo) == 1000 and leer_mensaje(largo) == largo.rstrip()  # 1000 letras de un mensaje común: entra
+    con_emojis = ("¡Hola {nombre}! 💅✨ Te esperamos {dia} a las {hora}. ¿Venís? 🌸\n" * 14)[:900]
+    with pytest.raises(MensajeInvalidoError, match="muy largo para que WhatsApp lo abra"):
+        leer_mensaje(con_emojis)
+    for texto in (largo, "¡Hola {nombre}! 💅 Te esperamos {dia} a las {hora}."):
+        try:
+            leer_mensaje(texto)
+        except MensajeInvalidoError:
+            continue
+        link = generar_link_whatsapp("5491122334455", armar_mensaje(texto, nombre="María José Fernández",
+                                                                     fecha=date(2026, 12, 30), hora="10:30",
+                                                                     hoy=date(2026, 12, 29)))
+        assert len(link) + 2 <= 2048  # lo que mide Chrome: el link entre comillas
