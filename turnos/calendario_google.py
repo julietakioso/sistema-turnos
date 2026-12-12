@@ -27,7 +27,7 @@ import json
 import re
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -39,7 +39,7 @@ from google.auth.exceptions import RefreshError, TransportError
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
-from turnos.modelos import ConfigSistema, Empleada
+from turnos.modelos import ConfigSistema, Empleada, empleada_por_nombre
 from turnos.sesion_google import (
     ErrorGoogle,
     ErrorTemporalGoogleError,
@@ -324,6 +324,16 @@ def crear_servicio(credenciales: Any, timeout_segundos: int = TIMEOUT_SEGUNDOS) 
     return build("calendar", "v3", http=http, cache_discovery=False, static_discovery=True)
 
 
+def _color_sin_asignar_de(config: ConfigSistema) -> tuple[str, datetime] | None:
+    """El color de la empleada a la que se le atribuyen los turnos sin color (config.json), con su fecha límite."""
+    if not config.sin_color_de or config.sin_color_hasta is None:
+        return None
+    emp = empleada_por_nombre(config.sin_color_de, config.empleadas)
+    if emp is None:
+        return None
+    return emp.color_id, datetime.combine(config.sin_color_hasta, time(0), tzinfo=config.zona_horaria)
+
+
 class ClienteCalendar:
     """Operaciones sobre un calendario de Google, en la zona horaria del sistema."""
 
@@ -335,7 +345,11 @@ class ClienteCalendar:
         *,
         solo_lectura: bool = True,
         reintentos: int = REINTENTOS_POR_DEFECTO,
+        color_sin_asignar: tuple[str, datetime] | None = None,
     ) -> None:
+        # (color de una empleada, fecha límite): los eventos sin color que empiezan antes de esa fecha se leen con
+        # ese color. Es para el pasaje: el color «predeterminado» del calendario se ve como el de una de las chicas.
+        self._color_sin_asignar = color_sin_asignar
         self._servicio = servicio
         self.calendario_id = calendario_id.strip()
         self.zona_horaria = zona_horaria
@@ -351,7 +365,17 @@ class ClienteCalendar:
             config.calendario_id,
             config.zona_horaria,
             solo_lectura=config.modo_solo_lectura,
+            color_sin_asignar=_color_sin_asignar_de(config),
         )
+
+    def _leer(self, item: Mapping[str, Any]) -> EventoCalendar:
+        """El evento de la API; con el color sin asignar del pasaje (si hay) en los que no tienen color."""
+        ev = evento_desde_api(item, self.zona_horaria)
+        if self._color_sin_asignar and ev.color is None and not ev.todo_el_dia:
+            color, limite = self._color_sin_asignar
+            if ev.inicio < limite:
+                return replace(ev, color_id=color)
+        return ev
 
     # --- Infraestructura -------------------------------------------------------------
 
@@ -507,7 +531,7 @@ class ClienteCalendar:
             for item in respuesta.get("items", []):
                 if item.get("status") == "cancelled":
                     continue
-                eventos.append(evento_desde_api(item, tz))
+                eventos.append(self._leer(item))
             token_pagina = respuesta.get("nextPageToken")
             if not token_pagina:
                 return eventos
@@ -525,7 +549,7 @@ class ClienteCalendar:
             raise EventoNoEncontradoError(
                 f"El evento {evento_id} no existe o fue borrado de Google Calendar."
             )
-        return evento_desde_api(item, self.zona_horaria)
+        return self._leer(item)
 
     # --- Escrituras --------------------------------------------------------------------
 
@@ -609,7 +633,7 @@ class ClienteCalendar:
                 raise ErrorGoogle(
                     f"El ID {eid} ya lo usó un evento que después se borró. Usá un ID nuevo."
                 ) from exc
-        return evento_desde_api(item, self.zona_horaria)
+        return self._leer(item)
 
     def actualizar_evento(
         self,
@@ -674,7 +698,7 @@ class ClienteCalendar:
                 # El cambio ya estaba aplicado (ej. reintento tras una respuesta perdida).
                 return actual
             raise EventoCambiadoError(MENSAJE_EVENTO_CAMBIADO, evento_actual=actual) from None
-        return evento_desde_api(item, self.zona_horaria)
+        return self._leer(item)
 
     def cambiar_dias(self, evento_id: str, desde: date, hasta: date) -> EventoCalendar:
         """Cambia los días de un evento de todo el día (``hasta`` incluido), por ejemplo para acortarlo."""
@@ -687,7 +711,7 @@ class ClienteCalendar:
             "cambiar los días del evento",
             evento_id=evento_id,
         )
-        return evento_desde_api(item, self.zona_horaria)
+        return self._leer(item)
 
     def obtener_serie(self, evento_id: str) -> SerieCalendar:
         """Lee una serie repetida (por ejemplo un LIBRE semanal) con sus reglas (RF8)."""
@@ -700,7 +724,7 @@ class ClienteCalendar:
         )
         if item.get("status") == "cancelled":
             raise EventoNoEncontradoError(f"La serie {evento_id} no existe o fue borrada de Google Calendar.")
-        return SerieCalendar(evento_desde_api(item, self.zona_horaria), tuple(item.get("recurrence") or ()))
+        return SerieCalendar(self._leer(item), tuple(item.get("recurrence") or ()))
 
     def cambiar_recurrencia(
         self, evento_id: str, reglas: Sequence[str], *, etag_esperado: str | None = None
@@ -713,7 +737,7 @@ class ClienteCalendar:
         if etag_esperado:
             solicitud.headers["If-Match"] = etag_esperado
         item = self._ejecutar(solicitud, "cambiar la repetición del evento", evento_id=evento_id)
-        return SerieCalendar(evento_desde_api(item, self.zona_horaria), tuple(item.get("recurrence") or ()))
+        return SerieCalendar(self._leer(item), tuple(item.get("recurrence") or ()))
 
     def borrar_evento(self, evento_id: str, *, etag_esperado: str | None = None) -> None:
         """Borra el evento. Si ya no existía, no hace nada (el resultado buscado ya se cumple).

@@ -31,6 +31,7 @@ from turnos.modelos import (
     FranjaHoraria,
     HorarioLocal,
     clave_de_nombre,
+    empleada_por_nombre,
 )
 
 DIAS_SEMANA: dict[str, int] = {
@@ -57,7 +58,7 @@ CLAVES_RETIRADAS = frozenset({"semanas_libre_adelante"})
 # Claves del sistema que se escriben solo si no tienen el valor de siempre: si no están, se borran del archivo.
 CLAVES_OPCIONALES = frozenset({"semanas_de_libre", "mensaje_recordatorio", "descuento_volver", "mensaje_volver",
                                "regalo_cumple", "mensaje_cumple", "clave_resumen", "resumen_por_mail",
-                               "mail_resumen"})
+                               "mail_resumen", "sin_color_de", "sin_color_hasta"})
 
 
 class ConfigError(ValueError):
@@ -386,6 +387,8 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
         for e in empleadas
     ]
 
+    sin_color_de, sin_color_hasta = _parsear_sin_color(data, empleadas)
+
     return ConfigSistema(
         zona_horaria=tz,
         fecha_implementacion=fecha_impl,
@@ -408,7 +411,26 @@ def cargar_config_desde_dict(data: dict[str, Any]) -> ConfigSistema:
         clave_resumen=clave_resumen,
         resumen_por_mail=resumen_por_mail,
         mail_resumen=mail_resumen.strip(),
+        sin_color_de=sin_color_de,
+        sin_color_hasta=sin_color_hasta,
     )
+
+
+def _parsear_sin_color(data: dict[str, Any], empleadas: list[Empleada]) -> tuple[str, date | None]:
+    """«sin_color_de» (nombre de una empleada) y «sin_color_hasta» (AAAA-MM-DD): van juntos o no va ninguno."""
+    nombre = data.get("sin_color_de") or ""
+    hasta = data.get("sin_color_hasta") or ""
+    if not nombre and not hasta:
+        return "", None
+    if not isinstance(nombre, str) or not isinstance(hasta, str) or not nombre.strip() or not hasta.strip():
+        raise ConfigError("sin_color_de (nombre de una empleada) y sin_color_hasta (AAAA-MM-DD) van juntos.")
+    if empleada_por_nombre(nombre, empleadas) is None:
+        raise ConfigError(f"sin_color_de: no hay una empleada que se llame {nombre!r}.")
+    try:
+        fecha = date.fromisoformat(hasta.strip())
+    except ValueError as exc:
+        raise ConfigError(f"sin_color_hasta inválida: {hasta!r} (usar AAAA-MM-DD).") from exc
+    return nombre.strip(), fecha
 
 
 def es_mail(texto: str) -> bool:
@@ -434,6 +456,8 @@ def config_a_dict(config: ConfigSistema) -> dict[str, Any]:
         **({"mensaje_volver": config.mensaje_volver} if config.mensaje_volver != MENSAJE_VOLVER else {}),
         **({"regalo_cumple": config.regalo_cumple} if config.regalo_cumple != REGALO_CUMPLE else {}),
         **({"mensaje_cumple": config.mensaje_cumple} if config.mensaje_cumple != MENSAJE_CUMPLE else {}),
+        **({"sin_color_de": config.sin_color_de, "sin_color_hasta": config.sin_color_hasta.isoformat()}
+           if config.sin_color_de and config.sin_color_hasta else {}),
         **({"clave_resumen": config.clave_resumen} if config.clave_resumen else {}),
         **({"resumen_por_mail": False} if not config.resumen_por_mail else {}),
         **({"mail_resumen": config.mail_resumen} if config.mail_resumen else {}),

@@ -29,7 +29,15 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from turnos.config import ConfigError, cargar_config, guardar_config
-from turnos.modelos import ConfigSistema, Empleada, EstadoTurno, FranjaHoraria, MotivoVerificacion, clave_de_nombre
+from turnos.modelos import (
+    ConfigSistema,
+    Empleada,
+    EstadoTurno,
+    FranjaHoraria,
+    MotivoVerificacion,
+    clave_de_nombre,
+    empleada_por_nombre,
+)
 from turnos.repositorio import Repositorio, TurnoGuardado, a_texto, de_texto
 from turnos.sincronizacion import firma_baja
 from turnos.titulos import normalizar_texto_busqueda
@@ -328,8 +336,17 @@ def guardar_empleada(
     ]
     if existente is None:
         empleadas.append(nueva)
-    _guardar(replace(config, empleadas=tuple(empleadas)), ruta_config, repo)
+    actualizada = replace(config, empleadas=tuple(empleadas))
+    if existente is not None and _es_la_de_sin_color(config, existente.id):
+        actualizada = replace(actualizada, sin_color_de=nueva.nombre)  # si le cambian el nombre, sigue siendo ella
+    _guardar(actualizada, ruta_config, repo)
     return nueva
+
+
+def _es_la_de_sin_color(config: ConfigSistema, empleada_id: int) -> bool:
+    """Es la empleada de «sin_color_de» (los turnos sin color se leen como de ella)."""
+    emp = empleada_por_nombre(config.sin_color_de, config.empleadas) if config.sin_color_de else None
+    return emp is not None and emp.id == empleada_id
 
 
 def turnos_desde(repo: Repositorio, config: ConfigSistema, empleada_id: int, ahora: datetime) -> list[TurnoGuardado]:
@@ -350,7 +367,10 @@ def borrar_empleada(ruta_config: str | Path, repo: Repositorio, empleada_id: int
         raise KeyError(f"No existe la empleada {empleada_id}.")
     if len(config.empleadas) == 1:
         raise BajaNoPermitidaError("Tiene que quedar al menos una empleada.")
-    _guardar(replace(config, empleadas=tuple(e for e in config.empleadas if e.id != empleada_id)), ruta_config, repo)
+    sin_ella = replace(config, empleadas=tuple(e for e in config.empleadas if e.id != empleada_id))
+    if _es_la_de_sin_color(config, empleada_id):
+        sin_ella = replace(sin_ella, sin_color_de="", sin_color_hasta=None)  # el pasaje era de ella: no queda
+    _guardar(sin_ella, ruta_config, repo)
     turnos = turnos_desde(repo, config, empleada_id, ahora)
     for g in turnos:
         if g.turno.estado == EstadoTurno.ACTIVO and not repo.existe_firma(firma_baja(g.turno)):

@@ -1,6 +1,6 @@
 """Arma los PDF de la carpeta, A4 y con el pie de cada página: «Guia rapida - AgenditaMia.pdf» (desde guia.html) e
 «Instalacion - AgenditaMia.pdf» (desde instalacion.html). Quedan en esta carpeta y no van a GitHub (se mandan por otro
-lado). Con un nombre de guía como argumento (``guia`` o ``instalacion``) arma solo esa.
+lado). Con un nombre de guía como argumento (``guia``, ``instalacion`` o ``cuenta``) arma solo esa.
 
 Necesita Playwright y un Chrome (no hace falta para usar el sistema, solo para armar la guía):
     pip install playwright
@@ -20,6 +20,7 @@ CARPETA = Path(__file__).resolve().parent
 GUIAS = {  # nombre → (HTML, PDF, texto del pie)
     "guia": ("guia.html", "Guia rapida - AgenditaMia.pdf", "Guía rápida"),
     "instalacion": ("instalacion.html", "Instalacion - AgenditaMia.pdf", "Instalación en la PC del trabajo"),
+    "cuenta": ("cambio_cuenta.html", "Cuenta del local - AgenditaMia.pdf", "Pasar a la cuenta del local"),
 }
 
 

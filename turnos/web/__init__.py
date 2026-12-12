@@ -291,8 +291,8 @@ def _problema_de_clave(clave: str, repetida: str, config: ConfigSistema) -> dict
         return {"repetir": "No coinciden: escribila igual las dos veces."}
     return None
 # Lo elegido en el formulario de la Agenda: se conserva al cambiar de día (y al volver de un pendiente).
-CLAVES_SELECCION = ("clienta_id", "clienta_nombre", "servicio", "modo", "empleada", "dur", "inicio", "manual",
-                    "a", "da", "b", "db", "inicio_a")
+CLAVES_SELECCION = ("clienta_id", "clienta_nombre", "texto_previo", "servicio", "modo", "empleada", "dur", "inicio",
+                    "manual", "a", "da", "b", "db", "inicio_a")
 
 
 def _clave_de_sesion(carpeta: Path) -> str:
@@ -980,7 +980,10 @@ def crear_app(
                 "horario": f"{_cuando(b.inicio, b.fin)}" + (f" · {nombres[b.empleada_id]}" if b.empleada_id in nombres else ""),
                 "grupo": " y ".join(f"{nombres.get(o.turno.empleada_id, 'otra empleada')} {texto_hora(o.turno.inicio.time())}–"
                                     f"{texto_hora(o.turno.fin.time())}" for o in otros) or None,
-                "cancelable": b.inicio >= ahora(),
+                "cancelable": True,
+                "pasado": b.inicio < ahora(),
+                "terminado": b.fin <= ahora(),
+                "grupo_pasado": any(o.turno.inicio < ahora() for o in otros),  # Dos juntos: el otro ya empezó
                 "editar": url_for("agenda", fecha=fecha.isoformat(), editar=b.turno_id),
             }
         clientas = [{"id": c.id, "nombre": c.nombre_completo,
@@ -1052,6 +1055,7 @@ def crear_app(
     def _seleccion_del_turno(e: TurnoParaEditar) -> dict[str, str]:
         """Lo que va arriba al empezar a cambiar un turno: lo que tiene ahora."""
         return {"clienta_id": str(e.clienta_id or ""), "clienta_nombre": e.clienta_nombre, "servicio": e.observacion,
+                "texto_previo": e.texto_previo,
                 "empleada": str(e.empleada_id or ""), "dur": str(e.duracion_min), "inicio": e.inicio,
                 "manual": "1" if e.manual else "", "modo": "uno"}
 
@@ -1087,8 +1091,8 @@ def crear_app(
     def agenda_editar(turno_id: int):  # noqa: ANN202
         f = request.form
         fecha = fecha_pedida(f.get("fecha"))
-        seleccion = {k: f.get(k, "") for k in ("clienta_id", "clienta_nombre", "empleada", "dur", "inicio", "manual",
-                                                "servicio")}
+        seleccion = {k: f.get(k, "") for k in ("clienta_id", "clienta_nombre", "texto_previo", "empleada", "dur",
+                                                "inicio", "manual", "servicio")}
         seleccion["modo"] = "uno"
         cfg, repo = config_vigente(), repositorio()
         try:
@@ -1150,7 +1154,8 @@ def crear_app(
         fecha = fecha_pedida(request.form.get("fecha"))
         try:
             cancelados = cancelar_turno(repositorio(), cliente_google(), turno_id=turno_id,
-                                        ahora=ahora(), con_grupo=request.form.get("grupo") == "1")
+                                        ahora=ahora(), con_grupo=request.form.get("grupo") == "1",
+                                        confirmado_pasado=request.form.get("pasado") == "1")
         except NoSePuedeAgendar as exc:
             flash(str(exc), "error")
             return redirect(url_for("agenda", fecha=fecha.isoformat(), _anchor="vista-dia"))
@@ -1164,13 +1169,16 @@ def crear_app(
     def _clienta_del_formulario(f) -> dict:  # noqa: ANN001
         """La clienta elegida de la lista o, si no está, el nombre escrito (RF1)."""
         texto = f.get("clienta_id") or ""
-        return {"clienta_id": int(texto) if texto.isdigit() else None, "nombre_clienta": f.get("clienta_nombre", "")}
+        return {"clienta_id": int(texto) if texto.isdigit() else None, "nombre_clienta": f.get("clienta_nombre", ""),
+                "texto_previo": f.get("texto_previo", "")}
 
     def _quien(t, f) -> tuple[str, str]:  # noqa: ANN001
         """Nombre para el mensaje y, si no está en Clientas, qué quedó para después."""
         if t.clienta_id is not None:
             try:
-                return obtener_clienta(conexion(), t.clienta_id).nombre_completo, ""
+                nombre = obtener_clienta(conexion(), t.clienta_id).nombre_completo
+                previo = " ".join((f.get("texto_previo") or "").split())
+                return (f"{previo} {nombre}" if previo else nombre), ""
             except ClientaNoEncontradaError:
                 return f.get("clienta_nombre") or "", ""
         nombre = limpiar_nombre(f.get("clienta_nombre"))
@@ -1194,8 +1202,9 @@ def crear_app(
     def agenda_turno():  # noqa: ANN202
         f = request.form
         fecha = fecha_pedida(f.get("fecha"))
-        seleccion = {k: f.get(k, "") for k in ("clienta_id", "clienta_nombre", "empleada", "dur", "inicio", "manual",
-                                                "servicio", "modo", "a", "da", "b", "db", "inicio_a")}
+        seleccion = {k: f.get(k, "") for k in ("clienta_id", "clienta_nombre", "texto_previo", "empleada", "dur",
+                                                "inicio", "manual", "servicio", "modo", "a", "da", "b", "db",
+                                                "inicio_a")}
         if f.get("modo") == "dos":
             try:
                 primero, segundo = _agendar_dos(f, fecha)

@@ -4,7 +4,8 @@ Se toca el turno y «Editar»: el formulario de arriba se llena con lo que tiene
 Al guardar, primero se cambia el evento en Google Calendar, si sigue como lo conoce el sistema (RF12), y
 después la base, como al agendar. Los avisos para confirmar son los de agendar (RF5, RF6) para el lugar
 nuevo, sin contar el turno mismo; si el horario no cambia, solo se mira que la clienta no tenga otro turno a
-la vez. Lo que ya empezó no se cambia (RF12, RNF9). Los LIBRE de los dos días los acomoda la sincronización.
+la vez. Lo que ya pasó no se cambia (RF12, RNF9); uno que ya empezó y no terminó sí (la clienta llega más
+tarde). Los LIBRE de los dos días los acomoda la sincronización.
 
 En un turno seguido (Dos juntos) se cambia solo el que se tocó: el otro queda como está.
 """
@@ -56,6 +57,7 @@ class TurnoParaEditar:
     manual: bool  # su hora no está entre las que se ofrecen (sobreturno, fuera de su horario, encima de otro…)
     duracion_rara: bool  # no es de 15 min a 2 h (cargado a mano en el Calendar): se puede dejar así
     seguido: str | None  # Dos juntos: «Nico 11:00–12:00», que no se mueve
+    texto_previo: str = ""  # «viole»: el turno lo pidió la clienta para otra persona
 
     @property
     def fecha(self) -> date:
@@ -85,8 +87,8 @@ def turno_editable(repo: Repositorio, turno_id: int, ahora: datetime) -> TurnoGu
         raise NoSePuedeAgendar("Ese turno ya no existe.") from exc
     if g.turno.estado != EstadoTurno.ACTIVO:
         raise NoSePuedeAgendar("Ese turno ya no está activo (se canceló o se ignoró).")
-    if g.turno.inicio < ahora:
-        raise NoSePuedeAgendar("Ese turno ya empezó: no se cambia desde el sistema.")
+    if g.turno.fin <= ahora:
+        raise NoSePuedeAgendar("Ese turno ya pasó: no se cambia desde el sistema.")
     if not g.turno.evento_google_id:
         raise NoSePuedeAgendar("Ese turno ya no está en el Calendar.")
     return g
@@ -112,6 +114,7 @@ class _DelTitulo:
     telefono: str | None  # el que trae el título, si trae
     nombre_original: str  # el nombre tal como está en el título (con la observación pegada, si la hay)
     numero: str = ""  # un número que no se pudo leer como teléfono («15 4445 5676»): no va en el campo Clienta
+    texto_previo: str = ""  # «viole»: el turno lo pidió la clienta para otra persona
 
 
 def _del_titulo(repo: Repositorio, config: ConfigSistema, g: TurnoGuardado) -> _DelTitulo:
@@ -131,7 +134,9 @@ def _del_titulo(repo: Repositorio, config: ConfigSistema, g: TurnoGuardado) -> _
         except ClientaNoEncontradaError:
             clienta = None
     if clienta is not None:
-        return _DelTitulo(clienta, clienta.nombre_completo, observacion, interp.telefono_extraido, original)
+        previo = interp.texto_previo if clienta in interp.clientas_sugeridas else None
+        return _DelTitulo(clienta, clienta.nombre_completo, observacion, interp.telefono_extraido, original,
+                          texto_previo=previo or "")
     nombre, numero = (original, "") if interp.telefono_extraido else separar_numero(original)
     if not observacion:
         nombre, observacion, _ = separar_observacion(nombre)
@@ -180,7 +185,7 @@ def turno_para_editar(repo: Repositorio, config: ConfigSistema, turno_id: int, a
         guardado=g, clienta_id=del_titulo.clienta.id if del_titulo.clienta else None,
         clienta_nombre=del_titulo.nombre, observacion=del_titulo.observacion,
         empleada_id=emp.id if emp else None, duracion_min=minutos, manual=manual, duracion_rara=rara,
-        seguido=_seguido(repo, config, g),
+        seguido=_seguido(repo, config, g), texto_previo=del_titulo.texto_previo,
     )
 
 
@@ -198,6 +203,7 @@ def editar_turno(
     nombre_clienta: str | None = None,
     observacion: str | None = None,
     confirmado: bool = False,
+    texto_previo: str | None = None,
 ) -> TurnoEditado:
     """Cambia el turno: en el Calendar (título, color, día y horario) y en la base.
 
@@ -208,12 +214,16 @@ def editar_turno(
     if duracion_min != _minutos(g) and not _duracion_valida(duracion_min):
         raise NoSePuedeAgendar("Elegí una duración de 15 min a 2 h.")
     emp = _empleada(config, empleada_id)
-    para = para_quien(repo, clienta_id, nombre_clienta)
+    para = para_quien(repo, clienta_id, nombre_clienta, texto_previo)
     servicio = limpiar_observacion(observacion)
     fin = inicio + timedelta(minutes=duracion_min)
     cambio_lugar = (inicio, fin, emp.id) != (t.inicio, t.fin, t.empleada_id)
-    if cambio_lugar and inicio < ahora - timedelta(minutes=5):
+    # Uno que ya empezó puede quedar a la misma hora de inicio (cambiarle la duración o la empleada); moverlo, solo
+    # a un horario que no haya pasado.
+    if cambio_lugar and inicio != t.inicio and inicio < ahora - timedelta(minutes=5):
         raise NoSePuedeAgendar("Ese horario ya pasó.")
+    if fin <= ahora and t.inicio < ahora:
+        raise NoSePuedeAgendar("Así terminaría antes de ahora: elegí una duración más larga.")
 
     antes = _del_titulo(repo, config, g)
     if t.clienta_id is not None:
@@ -289,6 +299,9 @@ def editar_turno(
     repo.commit()
     if para.clienta is None:
         _pedir_que_se_cargue(repo, config, guardado, ahora)
+    if cambio_lugar and t.empleada_id is not None and t.inicio < ahora:
+        repo.registrar_liberado(t.empleada_id, t.inicio, t.fin)  # lo movieron sobre la hora: ese rato queda libre
+        repo.commit()
     pedir_sincronizacion(repo, ahora)  # acomoda los LIBRE del día de antes y del nuevo (RF9)
     return TurnoEditado(g, repo.obtener_turno(t.id), para.nombre, cambio_lugar,
                         falta_cargar=para.clienta is None, telefono_guardado=telefono_guardado,

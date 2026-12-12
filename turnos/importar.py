@@ -272,6 +272,8 @@ def buscar_en_calendar(repo: Repositorio, cliente: ClienteCalendar, config: Conf
         if interp.tipo != TipoEventoCalendar.TURNO or not interp.nombre_clienta_detectado:
             continue
         leidos += 1
+        if interp.texto_previo:
+            continue  # «viole Vero Rossi»: es de una clienta que ya está (lo pidió para otra persona)
         nombre, suelto = interp.nombre_clienta_detectado, ""
         if not interp.telefono_extraido:
             nombre, suelto = separar_numero(nombre)
