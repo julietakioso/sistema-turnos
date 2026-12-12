@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import heapq
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from enum import Enum
+from functools import lru_cache
 
 from turnos.modelos import Clienta, Empleada, MotivoVerificacion
 from turnos.telefonos import buscar_duplicado_telefono, extraer_telefono_de_texto
@@ -49,6 +52,7 @@ class ResultadoInterpretacion:
         return len(self.motivos_verificacion) > 0
 
 
+@lru_cache(maxsize=65536)  # cada pasada compara los títulos con todas las clientas: los nombres se repiten
 def normalizar_texto_busqueda(texto: str) -> str:
     """Quita tildes, pasa a minúsculas y colapsa espacios para comparar nombres."""
     sin_tildes = "".join(
@@ -190,6 +194,29 @@ def separar_numero(texto: str) -> tuple[str, str]:
     return texto, ""
 
 
+def _puntaje(ratio: float, solapamiento: float | None) -> float:
+    """Cuánto se parecen dos nombres: las letras (``ratio`` de difflib) y las palabras en común."""
+    return ratio if solapamiento is None else max(ratio, 0.55 * ratio + 0.45 * solapamiento)
+
+
+def _cota_por_largo(a: str, b: str) -> float:
+    """``SequenceMatcher.real_quick_ratio`` sin armar el comparador: el ``ratio`` no puede pasar de esto."""
+    return 2.0 * min(len(a), len(b)) / (len(a) + len(b)) if a or b else 1.0
+
+
+@lru_cache(maxsize=65536)
+def _letras(texto: str) -> Counter[str]:
+    return Counter(texto)
+
+
+def _cota_por_letras(a: str, b: str) -> float:
+    """``SequenceMatcher.quick_ratio`` (las letras en común, sin importar el orden), contando las letras de cada
+    nombre una sola vez: tampoco baja del ``ratio``."""
+    letras_b = _letras(b)
+    iguales = sum(min(n, letras_b[letra]) for letra, n in _letras(a).items())
+    return 2.0 * iguales / (len(a) + len(b)) if a or b else 1.0
+
+
 def buscar_clientas_parecidas(
     nombre_buscado: str,
     clientas: Sequence[Clienta],
@@ -205,33 +232,35 @@ def buscar_clientas_parecidas(
     if not objetivo:
         return None, ()
 
-    exactas: list[Clienta] = []
-    puntuadas: list[tuple[float, Clienta]] = []
-    tokens_objetivo = set(objetivo.split())
-
-    for clienta in clientas:
-        candidato = normalizar_texto_busqueda(clienta.nombre_completo)
-        if candidato == objetivo:
-            exactas.append(clienta)
-            continue
-
-        ratio = SequenceMatcher(None, objetivo, candidato).ratio()
-        tokens_cand = set(candidato.split())
-        if tokens_objetivo and tokens_cand:
-            solapamiento = len(tokens_objetivo & tokens_cand) / max(
-                len(tokens_objetivo), len(tokens_cand)
-            )
-            puntaje = max(ratio, 0.55 * ratio + 0.45 * solapamiento)
-        else:
-            puntaje = ratio
-
-        if puntaje >= umbral_minimo:
-            puntuadas.append((puntaje, clienta))
-
+    # Con una exacta no hacen falta las parecidas (comparar con todas es lo que más tarda: la sincronización lo
+    # hace con cada turno en cada pasada).
+    exactas = [c for c in clientas if normalizar_texto_busqueda(c.nombre_completo) == objetivo]
     if len(exactas) == 1:
         return exactas[0], (exactas[0],)
     if len(exactas) > 1:
         return None, tuple(exactas[:limite])
+
+    puntuadas: list[tuple[float, Clienta]] = []
+    mejores: list[float] = []  # los `limite` mejores puntajes hasta ahora: lo que no llega a ellos no entra
+    tokens_objetivo = set(objetivo.split())
+    for clienta in clientas:
+        candidato = normalizar_texto_busqueda(clienta.nombre_completo)
+        tokens_cand = set(candidato.split())
+        solapamiento = (len(tokens_objetivo & tokens_cand) / max(len(tokens_objetivo), len(tokens_cand))
+                        if tokens_objetivo and tokens_cand else None)
+        piso = max(umbral_minimo, mejores[0]) if 0 < limite <= len(mejores) else umbral_minimo
+        # Primero las cotas de difflib (que no bajan del parecido real): si ni así llega, no se calcula.
+        if _puntaje(_cota_por_largo(objetivo, candidato), solapamiento) < piso:
+            continue
+        if _puntaje(_cota_por_letras(objetivo, candidato), solapamiento) < piso:
+            continue
+        puntaje = _puntaje(SequenceMatcher(None, objetivo, candidato).ratio(), solapamiento)
+        if puntaje >= umbral_minimo:
+            puntuadas.append((puntaje, clienta))
+            if len(mejores) < limite:
+                heapq.heappush(mejores, puntaje)
+            elif limite > 0 and puntaje > mejores[0]:
+                heapq.heapreplace(mejores, puntaje)
 
     puntuadas.sort(key=lambda item: (-item[0], normalizar_texto_busqueda(item[1].nombre_completo)))
     return None, tuple(c for _, c in puntuadas[:limite])

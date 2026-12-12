@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -619,6 +619,58 @@ def test_importar_clientas_del_calendar(entorno):
     assert {c.nombre_completo for c in entorno["repo"].clientas()} == {"Ana Ruiz", "Bea Sosa", "Cami Díaz"}
     assert entorno["repo"].leer_estado(CLAVE_PEDIDO)  # la sincronización vincula sus turnos enseguida
     assert "se agregaron 2 clientas" in _texto(navegador.get("/clientas"))
+
+
+def test_importar_contactos_sin_turnos(entorno):
+    """Los contactos de la lista que no están en los turnos van aparte, sin tildar, y se agregan los elegidos."""
+    import io
+    navegador = entorno["navegador"]
+    desde = datetime.combine(datetime.now(TZ).date() - timedelta(days=3), time(12), tzinfo=TZ)
+    entorno["servicio"].agregar_evento(summary="Bea Sosa - Lara", colorId="4", start={"dateTime": desde.isoformat()},
+                                       end={"dateTime": (desde + timedelta(hours=1)).isoformat()})
+    vcf = ("BEGIN:VCARD\nVERSION:3.0\nFN:Zoe Paz 💅\nitem1.TEL;type=pref:11 6666 5555\nEND:VCARD\n"
+           "BEGIN:VCARD\nVERSION:3.0\nFN:Ana Ruiz\nTEL:11 2233 4455\nEND:VCARD\n")  # Ana ya está en la lista
+    texto = _texto(navegador.post("/clientas/importar", data={
+        "meses": "1", "futuras": "1", "csrf": _csrf(navegador),
+        "contactos": (io.BytesIO(vcf.encode("utf-8")), "iCloud vCards.vcf")}, content_type="multipart/form-data"))
+    assert 'name="f0-nombre" value="Bea"' in texto and 'name="f0-elegida" value="1" checked' in texto
+    assert "De la lista de contactos" in texto and "(1)" in texto and "van abajo, sin tildar" in texto
+    assert 'name="f1-contacto" value="1"' in texto and 'name="f1-nombre" value="Zoe"' in texto
+    assert 'name="f1-elegida" value="1" checked' not in texto and "En contactos: «Zoe Paz 💅»" in texto
+    assert 'id="buscar-contactos"' in texto and 'name="total" value="2"' in texto
+    assert "Ana Ruiz" not in texto.split("De la lista de contactos")[1]
+
+    filas = {"total": "2", "resumen": "Leí 1 turno", "csrf": _csrf(navegador),
+             "f0-nombre": "Bea", "f0-apellido": "Sosa", "f0-telefono": "",
+             "f1-contacto": "1", "f1-elegida": "1", "f1-nombre": "Zoe", "f1-apellido": "Paz", "f1-telefono": "15 4445",
+             "f1-info": "En contactos: «Zoe Paz 💅»"}
+    respuesta = navegador.post("/clientas/importar/guardar", data=filas)
+    texto = _texto(respuesta)
+    assert respuesta.status_code == 422 and "característica" in texto
+    # Al volver con el error, cada fila sigue en su grupo y con lo que se había elegido.
+    contactos = texto.split("De la lista de contactos")[1]
+    assert 'name="f1-nombre" value="Zoe"' in contactos and 'name="f1-elegida" value="1" checked' in contactos
+    assert 'name="f0-nombre" value="Bea"' in texto.split("De la lista de contactos")[0]
+    filas["f1-telefono"] = "+54 9 11 6666-5555"
+    respuesta = navegador.post("/clientas/importar/guardar", data=filas)
+    assert respuesta.status_code == 302
+    assert {c.nombre_completo: c.telefono for c in entorno["repo"].clientas()} == {"Ana Ruiz": "5491122334455",
+                                                                                   "Zoe Paz": "5491166665555"}
+
+
+def test_la_revision_acepta_listas_largas(entorno):
+    """Con miles de contactos el formulario de la revisión pasa los 500 KB: tiene que llegar entero (Werkzeug corta
+    los campos de los formularios con archivos, no los comunes como este)."""
+    navegador = entorno["navegador"]
+    filas = {"total": "4000", "resumen": "", "csrf": _csrf(navegador)}
+    for i in range(4000):
+        filas.update({f"f{i}-contacto": "1", f"f{i}-nombre": f"Contacto {i}", f"f{i}-apellido": "De la Lista Larga",
+                      f"f{i}-telefono": "+54 9 11 6666-5555", f"f{i}-clienta_id": "", f"f{i}-ejemplo": "",
+                      f"f{i}-nota": "Revisá qué va en nombre y qué en apellido.",
+                      f"f{i}-info": "En contactos: «…»"})
+    respuesta = navegador.post("/clientas/importar/guardar", data=filas)
+    assert respuesta.request.content_length > 500_000
+    assert respuesta.status_code == 422 and "No elegiste ninguna clienta." in _texto(respuesta)
 
 
 def test_un_archivo_de_contactos_que_no_sirve_se_explica(entorno):

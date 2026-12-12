@@ -1,5 +1,24 @@
 {% extends "base.html" %}
 {% block titulo %}Importar clientas · AgenditaMia{% endblock %}
+{% macro fila_importar(f, errores) %}{% set i = f.i %}{% set err = errores.get(i) %}
+    <div class="fila-importar{% if err %} con-error{% endif %}{% if f.clienta_id %} ya-esta{% endif %}">
+      <input type="checkbox" class="elegir" name="f{{ i }}-elegida" value="1"{% if f.elegida %} checked{% endif %} aria-label="Agregar a {{ f.nombre }} {{ f.apellido }}">
+      <input type="hidden" name="f{{ i }}-clienta_id" value="{{ f.clienta_id }}">
+      {% for k in ("nota", "info", "ejemplo") %}<input type="hidden" name="f{{ i }}-{{ k }}" value="{{ f[k] }}">{% endfor %}
+      {% if f.contacto %}<input type="hidden" name="f{{ i }}-contacto" value="1">{% endif %}
+      {% if f.clienta_id %}
+      <span class="ya">{{ f.nombre }} {{ f.apellido }} <small>ya está en la lista: guardarle el teléfono</small></span>
+      <input type="hidden" name="f{{ i }}-nombre" value="{{ f.nombre }}"><input type="hidden" name="f{{ i }}-apellido" value="{{ f.apellido }}">
+      {% else %}
+      <input name="f{{ i }}-nombre" value="{{ f.nombre }}" placeholder="Nombre" aria-label="Nombre" autocomplete="off">
+      <input name="f{{ i }}-apellido" value="{{ f.apellido }}" placeholder="Sin apellido" aria-label="Apellido" autocomplete="off">
+      {% endif %}
+      <input name="f{{ i }}-telefono" value="{{ f.telefono }}" placeholder="Sin teléfono" type="tel" inputmode="tel" aria-label="Teléfono" autocomplete="off">
+      {% if f.info or f.ejemplo %}<span class="info">{{ f.info }}{% if f.ejemplo %} · «{{ f.ejemplo }}»{% endif %}</span>{% endif %}
+      {% if f.nota %}<span class="nota">{{ f.nota }}</span>{% endif %}
+      {% if err %}<span class="error-campo">{{ err }}</span>{% endif %}
+    </div>
+{%- endmacro %}
 {% block contenido %}
 <a href="{{ url_for('lista_clientas') }}" class="volver">‹ Volver a Clientas</a>
 <h1>Importar clientas del Calendar</h1>
@@ -17,7 +36,7 @@
     <label class="check"><input type="checkbox" name="futuras" value="1" checked> y los que ya están agendados, hasta dentro de {{ hasta_cuando }}</label>
     <label class="archivo">Lista de contactos <span class="opcional">(opcional: .vcf del celular o .csv de Google Contactos)</span>
       <input type="file" name="contactos" accept=".vcf,.vcard,.csv,.txt"></label>
-    <p class="ayuda">Sirve para completar el teléfono de las que no lo tienen en el turno. De la lista solo se usan las clientas que aparecen en los turnos, y el archivo no se guarda.</p>
+    <p class="ayuda">Completa el teléfono de las que no lo tienen en el turno. Los demás contactos con teléfono te los muestra aparte, sin tildar, para que elijas cuáles son clientas. El archivo no se guarda.</p>
     <button type="submit" class="boton">Buscar clientas</button>
   </form>
 </div>
@@ -29,29 +48,34 @@
   <input type="hidden" name="resumen" value="{{ resumen }}">
   <p>{{ resumen }}</p>
   {% if error %}<p class="error-campo" role="alert">{{ error }}</p>{% endif %}
+  {% set de_turnos = filas | rejectattr("contacto") | list %}
+  {% set de_contactos = filas | selectattr("contacto") | list %}
   {% if filas %}
-  <p class="ayuda">Revisá nombre, apellido y teléfono, y destildá lo que no es una clienta (por ejemplo «tengo médico»). Las que tienen algo para resolver quedaron sin tildar.</p>
-  <label class="elegir-todas"><input type="checkbox" id="elegir-todas"> Elegir todas</label>
-  <div class="filas-importar">
-    {% for f in filas %}{% set i = loop.index0 %}{% set err = errores.get(i) %}
-    <div class="fila-importar{% if err %} con-error{% endif %}{% if f.clienta_id %} ya-esta{% endif %}">
-      <input type="checkbox" class="elegir" name="f{{ i }}-elegida" value="1"{% if f.elegida %} checked{% endif %} aria-label="Agregar a {{ f.nombre }} {{ f.apellido }}">
-      <input type="hidden" name="f{{ i }}-clienta_id" value="{{ f.clienta_id }}">
-      {% for k in ("nota", "info", "ejemplo") %}<input type="hidden" name="f{{ i }}-{{ k }}" value="{{ f[k] }}">{% endfor %}
-      {% if f.clienta_id %}
-      <span class="ya">{{ f.nombre }} {{ f.apellido }} <small>ya está en la lista: guardarle el teléfono</small></span>
-      <input type="hidden" name="f{{ i }}-nombre" value="{{ f.nombre }}"><input type="hidden" name="f{{ i }}-apellido" value="{{ f.apellido }}">
-      {% else %}
-      <input name="f{{ i }}-nombre" value="{{ f.nombre }}" placeholder="Nombre" aria-label="Nombre" autocomplete="off">
-      <input name="f{{ i }}-apellido" value="{{ f.apellido }}" placeholder="Sin apellido" aria-label="Apellido" autocomplete="off">
-      {% endif %}
-      <input name="f{{ i }}-telefono" value="{{ f.telefono }}" placeholder="Sin teléfono" type="tel" inputmode="tel" aria-label="Teléfono" autocomplete="off">
-      <span class="info">{{ f.info }}{% if f.ejemplo %} · «{{ f.ejemplo }}»{% endif %}</span>
-      {% if f.nota %}<span class="nota">{{ f.nota }}</span>{% endif %}
-      {% if err %}<span class="error-campo">{{ err }}</span>{% endif %}
+  {% if de_turnos %}
+  <div class="grupo-importar">
+    <p class="ayuda">Revisá nombre, apellido y teléfono, y destildá lo que no es una clienta (por ejemplo «tengo médico»). Las que tienen algo para resolver quedaron sin tildar.</p>
+    <label class="elegir-todas"><input type="checkbox" class="elegir-grupo"> Elegir todas</label>
+    <div class="filas-importar">
+      {% for f in de_turnos %}{{ fila_importar(f, errores) }}{% endfor %}
     </div>
-    {% endfor %}
   </div>
+  {% else %}
+  <p class="vacio">No encontré clientas nuevas en esos turnos.</p>
+  {% endif %}
+  {% if de_contactos %}
+  <section class="grupo-importar contactos-sin-turnos" aria-labelledby="titulo-contactos">
+    <h2 id="titulo-contactos">De la lista de contactos <span class="cuantos">({{ de_contactos | length }})</span></h2>
+    <p class="ayuda">Tienen teléfono, pero no aparecen en los turnos y no están en la lista. Tildá los que son clientas.</p>
+    <div class="herramientas-contactos">
+      <label class="elegir-todas"><input type="checkbox" class="elegir-grupo"> <span class="texto-elegir">Elegir todos</span></label>
+      <input type="search" id="buscar-contactos" class="buscar-contactos" placeholder="Buscar por nombre o teléfono" aria-label="Buscar en los contactos" autocomplete="off">
+    </div>
+    <div class="filas-importar">
+      {% for f in de_contactos %}{{ fila_importar(f, errores) }}{% endfor %}
+    </div>
+    <p class="vacio sin-resultados" hidden>Ningún contacto coincide con la búsqueda.</p>
+  </section>
+  {% endif %}
   <div class="pie-importar">
     <button type="submit" class="boton" id="boton-importar">Agregar las elegidas</button>
     <a class="boton-secundario" href="{{ url_for('importar_clientas') }}">Buscar de nuevo</a>

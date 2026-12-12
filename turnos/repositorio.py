@@ -367,7 +367,12 @@ class Repositorio:
     def verificaciones_de_turno(
         self, turno_id: int, estados: Iterable[EstadoVerificacion] = (EstadoVerificacion.PENDIENTE,)
     ) -> list[VerificacionGuardada]:
-        return [v for v in self.verificaciones(estados) if turno_id in v.turno_ids]
+        # Solo las de ese turno (la sincronización pregunta por cada turno en cada pasada: traer todas tarda).
+        estados = [e.value for e in estados]
+        consulta = (f"SELECT * FROM verificaciones WHERE estado IN ({','.join('?' * len(estados))}) AND (turno_id = ?"
+                    " OR id IN (SELECT verificacion_id FROM verificacion_turnos WHERE turno_id = ?)) ORDER BY id")
+        filas = self.conexion.execute(consulta, [*estados, turno_id, turno_id]).fetchall()
+        return [v for v in map(self._verificacion, filas) if turno_id in v.turno_ids]
 
     def cambiar_estado_verificacion(self, verificacion_id: int, estado: EstadoVerificacion) -> None:
         self.conexion.execute("UPDATE verificaciones SET estado = ? WHERE id = ?", (estado.value, verificacion_id))
