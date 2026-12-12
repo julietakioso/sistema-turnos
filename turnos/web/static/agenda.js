@@ -659,10 +659,17 @@
     $("dt-horario").textContent = info.horario;
     $("dt-grupo").hidden = !info.grupo;
     $("dt-grupo").textContent = info.grupo ? `Turno seguido con ${info.grupo}` : "";
-    $("dt-nota").hidden = info.cancelable;
-    $("dt-nota").textContent = info.cancelable ? "" : "Ya empezó: no se cambia ni se cancela desde el sistema.";
+    $("dt-nota").hidden = !info.pasado;
+    $("dt-nota").textContent = !info.pasado ? "" : info.terminado
+      ? "Ya pasó: no se cambia, pero se puede borrar del Calendar si hace falta."
+      : "Ya empezó: no se cambia, pero se puede cancelar si no vino.";
+    $("dt-pregunta").textContent = !info.pasado ? "Se borra del Calendar y vuelve a quedar libre. ¿Seguro?"
+      : info.terminado ? "Ya pasó. Se borra del Calendar y no vuelve a quedar libre. ¿Seguro que querés borrarlo?"
+        : "Ya empezó. Se borra del Calendar y lo que queda del rato vuelve a quedar libre. ¿Seguro que querés cancelarlo?";
+    $("dt-pasado").value = info.pasado ? "1" : "";
+    $("dt-editar").hidden = info.pasado;
     $("dt-editar").href = info.editar;
-    $("dt-acciones").hidden = !info.cancelable || datos.solo_lectura;
+    $("dt-acciones").hidden = datos.solo_lectura;
     $("dt-confirmar").hidden = true;
     $("dt-confirmar").action = `/agenda/turno/${el.dataset.turno}/cancelar`;
     $("dt-si").textContent = info.grupo ? "Cancelar solo este" : "Sí, cancelar";

@@ -467,3 +467,19 @@ def test_titulo_con_texto_antes_cargado_a_mano_va_a_verificacion_con_la_clienta_
     Sincronizador(repo, entorno["cliente"], entorno["config"]).sincronizar(AHORA)
     [v] = repo.verificaciones()
     assert v.motivo == MotivoVerificacion.NOMBRE_COMPUESTO and v.clienta_sugerida_id == entorno["ana"].id
+
+
+def test_se_cancela_un_turno_que_ya_empezo_solo_confirmando_y_el_rato_vuelve_a_quedar_libre(entorno):
+    repo, cliente, config = entorno["repo"], entorno["cliente"], entorno["config"]
+    g = _agendar(entorno, h("15:00"))
+    with pytest.raises(NoSePuedeAgendar, match="confirmá"):
+        cancelar_turno(repo, cliente, turno_id=g.turno.id, ahora=h("15:10"))
+    assert repo.obtener_turno(g.turno.id).turno.estado.value == "activo"
+    cancelar_turno(repo, cliente, turno_id=g.turno.id, ahora=h("15:10"), confirmado_pasado=True)
+    assert repo.obtener_turno(g.turno.id).turno.estado.value == "cancelado"
+    assert entorno["servicio"].eventos_activos() == []
+    Sincronizador(repo, cliente, config).sincronizar(h("15:10") + timedelta(seconds=15))
+    activos = entorno["servicio"].eventos_activos()
+    libres = [(e["start"]["dateTime"][11:16], e["end"]["dateTime"][11:16])
+              for e in activos if e.get("summary") == "LIBRE" and e.get("colorId") == LARA]
+    assert ("15:00", "16:30") in libres  # el bloque en curso vuelve a estar libre

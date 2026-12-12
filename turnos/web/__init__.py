@@ -980,7 +980,9 @@ def crear_app(
                 "horario": f"{_cuando(b.inicio, b.fin)}" + (f" · {nombres[b.empleada_id]}" if b.empleada_id in nombres else ""),
                 "grupo": " y ".join(f"{nombres.get(o.turno.empleada_id, 'otra empleada')} {texto_hora(o.turno.inicio.time())}–"
                                     f"{texto_hora(o.turno.fin.time())}" for o in otros) or None,
-                "cancelable": b.inicio >= ahora(),
+                "cancelable": True,
+                "pasado": b.inicio < ahora(),
+                "terminado": b.fin <= ahora(),
                 "editar": url_for("agenda", fecha=fecha.isoformat(), editar=b.turno_id),
             }
         clientas = [{"id": c.id, "nombre": c.nombre_completo,
@@ -1151,7 +1153,8 @@ def crear_app(
         fecha = fecha_pedida(request.form.get("fecha"))
         try:
             cancelados = cancelar_turno(repositorio(), cliente_google(), turno_id=turno_id,
-                                        ahora=ahora(), con_grupo=request.form.get("grupo") == "1")
+                                        ahora=ahora(), con_grupo=request.form.get("grupo") == "1",
+                                        confirmado_pasado=request.form.get("pasado") == "1")
         except NoSePuedeAgendar as exc:
             flash(str(exc), "error")
             return redirect(url_for("agenda", fecha=fecha.isoformat(), _anchor="vista-dia"))

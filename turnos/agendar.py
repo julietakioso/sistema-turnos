@@ -742,11 +742,14 @@ def agendar_turnos_seguidos(
 
 # ==================================================================== cancelar desde la vista del día (RF7)
 def cancelar_turno(repo: Repositorio, cliente: ClienteCalendar | None, *, turno_id: int, ahora: datetime,
-                   con_grupo: bool = False) -> list[TurnoGuardado]:
+                   con_grupo: bool = False, confirmado_pasado: bool = False) -> list[TurnoGuardado]:
     """Borra el turno del Calendar y lo cancela; con ``con_grupo``, también el otro de un turno seguido.
 
     Antes de borrar vuelve a leer el evento: si alguien lo cambió en el Calendar, no lo toca (RF12).
     Los LIBRE de ese rato los vuelve a crear la sincronización.
+
+    Un turno que ya empezó (o ya pasó) solo se cancela a mano y confirmándolo (``confirmado_pasado``): «cancelan
+    sobre la hora». El sistema nunca borra turnos viejos por su cuenta (RNF9).
     """
     try:
         g = repo.obtener_turno(turno_id)
@@ -757,8 +760,8 @@ def cancelar_turno(repo: Repositorio, cliente: ClienteCalendar | None, *, turno_
     turnos = [g]
     if con_grupo and g.turno.grupo_id:
         turnos += [o for o in repo.turnos_del_grupo(g.turno.grupo_id) if o.turno.id != g.turno.id]
-    if any(t.turno.inicio < ahora for t in turnos):
-        raise NoSePuedeAgendar("Ese turno ya empezó: no se cancela desde el sistema.")
+    if any(t.turno.inicio < ahora for t in turnos) and not confirmado_pasado:
+        raise NoSePuedeAgendar("Ese turno ya empezó: confirmá que querés cancelarlo.")
     if cliente is None:
         raise NoSePuedeAgendar("No hay conexión con Google Calendar configurada.")
     for t in turnos:

@@ -665,3 +665,28 @@ def test_para_otra_persona_sin_clienta_de_la_lista_no_agenda(entorno):
     assert respuesta.status_code == 422
     assert "elegí de la lista a quien lo pidió" in _texto(respuesta)
     assert entorno["servicio"].eventos_activos() == []
+
+
+def test_se_cancela_a_mano_un_turno_que_ya_paso_solo_confirmando(entorno):
+    from turnos.modelos import Turno
+    ayer = datetime.now(TZ).replace(microsecond=0) - timedelta(days=1)
+    entorno["repo"].sincronizar_empleadas(cargar_config(entorno["ruta"]).empleadas)
+    entorno["servicio"].agregar_evento(id="viejo", summary="Ana Ruiz - Lara", colorId="4",
+                                       start={"dateTime": ayer.isoformat()},
+                                       end={"dateTime": (ayer + timedelta(hours=1)).isoformat()})
+    turno = Turno(ayer, ayer + timedelta(hours=1), clienta_id=entorno["ana"].id, empleada_id=1,
+                  evento_google_id="viejo")
+    g = entorno["repo"].insertar_turno(turno, "Ana Ruiz - Lara", "4", "sistema")
+    entorno["repo"].commit()
+    navegador, fecha = entorno["navegador"], ayer.date().isoformat()
+    texto = _texto(navegador.get(f"/agenda?fecha={fecha}"))
+    assert '"cancelable": true' in texto and '"terminado": true' in texto and '"pasado": true' in texto
+    # Sin confirmar no pasa nada
+    r = navegador.post(f"/agenda/turno/{g.turno.id}/cancelar", data={"fecha": fecha, "csrf": _csrf(navegador)})
+    assert r.status_code == 302 and entorno["repo"].obtener_turno(g.turno.id).turno.estado.value == "activo"
+    assert "Ese turno ya empezó: confirmá que querés cancelarlo." in _texto(navegador.get(r.headers["Location"]))
+    # Confirmando, se borra del Calendar
+    datos = {"fecha": fecha, "pasado": "1", "csrf": _csrf(navegador)}
+    r = navegador.post(f"/agenda/turno/{g.turno.id}/cancelar", data=datos)
+    assert r.status_code == 302 and entorno["repo"].obtener_turno(g.turno.id).turno.estado.value == "cancelado"
+    assert entorno["servicio"].eventos["viejo"]["status"] == "cancelled"
