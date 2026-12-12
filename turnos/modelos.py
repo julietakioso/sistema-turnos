@@ -437,6 +437,11 @@ class ConfigSistema:
     mensaje_cumple: str = MENSAJE_CUMPLE
     # Resumen de la semana (Nosotras → Avanzados → Resumen): su contraseña (guardada cifrada; si se borra, se crea
     # una nueva), si llega por mail cada sábado y a qué mail (vacío: el del calendario).
+    # Pasaje: el color «predeterminado» del calendario se ve como el de una empleada. Los turnos sin color que
+    # empiezan antes de ``sin_color_hasta`` se leen como de ella (``sin_color_de``, su nombre). Desde esa fecha
+    # un turno sin color va a Verificación.
+    sin_color_de: str = ""
+    sin_color_hasta: date | None = None
     clave_resumen: str = ""
     resumen_por_mail: bool = True
     mail_resumen: str = ""
