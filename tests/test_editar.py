@@ -298,3 +298,12 @@ def test_un_numero_que_no_se_pudo_leer_queda_en_el_titulo(e):
     assert (p.clienta_nombre, p.observacion) == ("Cami R", "")  # el número no va en el campo Clienta
     e.editar(g.turno.id, h("17:00"), nombre_clienta="Cami R")
     assert e.evento(evento)["summary"] == "Cami R 15 4445 5676 - Lara"
+
+
+def test_se_puede_agregar_y_sacar_el_texto_de_quien_lo_pidio(e):
+    g = e.agendar(h("15:00"))
+    e.editar(g.turno.id, h("15:00"), texto_previo="viole")
+    assert e.evento(g.turno.evento_google_id)["summary"] == "viole Ana Ruiz - Lara"
+    assert turno_para_editar(e.repo, CONFIG, g.turno.id, AHORA).texto_previo == "viole"
+    e.editar(g.turno.id, h("15:00"))
+    assert e.evento(g.turno.evento_google_id)["summary"] == "Ana Ruiz - Lara"

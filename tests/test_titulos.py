@@ -341,3 +341,35 @@ def test_separar_un_numero_que_no_es_un_telefono_valido() -> None:
     assert separar_numero("Julieta Martinez 15 4445 5676") == ("Julieta Martinez", "15 4445 5676")
     assert separar_numero("Bea Sosa (15) 4445-5676 manos") == ("Bea Sosa manos", "(15) 4445-5676")
     assert separar_numero("Ana 2 turnos") == ("Ana 2 turnos", "")  # pocas cifras: no es un teléfono
+
+
+# --- Turno que pidió otra persona: «viole Lucía Gómez» (texto libre + nombre de quien lo pidió) -------------
+
+
+@pytest.mark.parametrize(
+    ("titulo", "previo"),
+    [
+        ("viole Lucía Gómez - Elena", "viole"),
+        ("Suegra Lucia Gomez - Elena", "Suegra"),
+        ("hermana de Lucía Gómez - Elena", "hermana de"),
+    ],
+)
+def test_texto_antes_del_nombre_de_una_clienta_es_un_turno_que_pidio_ella(titulo: str, previo: str) -> None:
+    r = interpretar_evento_calendar(titulo, "1", _empleadas(), _clientas())
+    assert r.motivos_verificacion == ()
+    assert r.clienta_exacta is not None and r.clienta_exacta.id == 11 and r.texto_previo == previo
+    assert r.titulo_normalizado == f"{previo} Lucía Gómez - Elena"
+
+
+def test_sin_texto_antes_o_sin_clienta_cargada_no_es_un_pedido_de_otra() -> None:
+    sola = interpretar_evento_calendar("Lucía Gómez - Elena", "1", _empleadas(), _clientas())
+    assert sola.texto_previo is None and sola.clienta_exacta is not None
+    otra = interpretar_evento_calendar("viole Ana Rossi - Elena", "1", _empleadas(), _clientas())
+    assert otra.texto_previo is None and otra.clienta_exacta is None
+    assert MotivoVerificacion.NOMBRE_COMPUESTO in otra.motivos_verificacion
+
+
+def test_dos_clientas_con_el_mismo_nombre_no_se_adivinan() -> None:
+    clientas = [*_clientas(), Clienta(id=13, nombre="Lucía", apellido="Gómez", telefono=None)]
+    r = interpretar_evento_calendar("viole Lucía Gómez - Elena", "1", _empleadas(), clientas)
+    assert r.texto_previo is None and r.motivos_verificacion

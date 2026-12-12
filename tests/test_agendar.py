@@ -434,3 +434,37 @@ def test_sin_sesion_de_google_avisa_en_vez_de_fallar():
     assert cliente_de(None) is None
     with pytest.raises(NoSePuedeAgendar, match="volver a iniciar sesión con Google"):
         cliente_de(sin_sesion)
+
+
+# --- Turno que pidió otra persona -----------------------------------------------------------
+
+
+def test_agendar_para_otra_persona_lleva_el_texto_y_queda_ligado_a_quien_lo_pidio(entorno):
+    g = _agendar(entorno, h("15:00"), texto_previo="viole")
+    [evento] = entorno["servicio"].eventos_activos()
+    assert evento["summary"] == "viole Ana Ruiz - Lara"
+    assert g.turno.clienta_id == entorno["ana"].id  # el recordatorio va a su teléfono
+    repo, cliente, config = entorno["repo"], entorno["cliente"], entorno["config"]
+    r = Sincronizador(repo, cliente, config).sincronizar(AHORA + timedelta(seconds=15))
+    assert r.turnos_nuevos == 0 and repo.verificaciones() == []  # la sincronización lo lee igual
+
+
+def test_para_otra_persona_exige_clienta_de_la_lista_y_texto_sin_guiones(entorno):
+    with pytest.raises(NoSePuedeAgendar, match="elegí de la lista a quien lo pidió"):
+        _agendar(entorno, h("15:00"), clienta_id=None, nombre_clienta="Vero Rossi", texto_previo="viole")
+    with pytest.raises(NoSePuedeAgendar, match="sin guiones"):
+        _agendar(entorno, h("15:00"), texto_previo="vio-le")
+    with pytest.raises(NoSePuedeAgendar, match="sin números"):
+        _agendar(entorno, h("15:00"), texto_previo="viole 2")
+    assert entorno["servicio"].eventos_activos() == []
+
+
+def test_turno_cargado_a_mano_en_el_calendar_se_liga_a_quien_lo_pidio(entorno):
+    entorno["servicio"].agregar_evento(
+        summary="suegra Ana Ruiz", colorId=LARA,
+        start={"dateTime": h("15:00").isoformat()}, end={"dateTime": h("16:00").isoformat()})
+    repo = entorno["repo"]
+    r = Sincronizador(repo, entorno["cliente"], entorno["config"]).sincronizar(AHORA)
+    assert r.turnos_nuevos == 1 and repo.verificaciones() == []
+    [t] = repo.turnos_con_evento().values()
+    assert t.turno.clienta_id == entorno["ana"].id

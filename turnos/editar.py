@@ -56,6 +56,7 @@ class TurnoParaEditar:
     manual: bool  # su hora no está entre las que se ofrecen (sobreturno, fuera de su horario, encima de otro…)
     duracion_rara: bool  # no es de 15 min a 2 h (cargado a mano en el Calendar): se puede dejar así
     seguido: str | None  # Dos juntos: «Nico 11:00–12:00», que no se mueve
+    texto_previo: str = ""  # «viole»: el turno lo pidió la clienta para otra persona
 
     @property
     def fecha(self) -> date:
@@ -112,6 +113,7 @@ class _DelTitulo:
     telefono: str | None  # el que trae el título, si trae
     nombre_original: str  # el nombre tal como está en el título (con la observación pegada, si la hay)
     numero: str = ""  # un número que no se pudo leer como teléfono («15 4445 5676»): no va en el campo Clienta
+    texto_previo: str = ""  # «viole»: el turno lo pidió la clienta para otra persona
 
 
 def _del_titulo(repo: Repositorio, config: ConfigSistema, g: TurnoGuardado) -> _DelTitulo:
@@ -131,7 +133,9 @@ def _del_titulo(repo: Repositorio, config: ConfigSistema, g: TurnoGuardado) -> _
         except ClientaNoEncontradaError:
             clienta = None
     if clienta is not None:
-        return _DelTitulo(clienta, clienta.nombre_completo, observacion, interp.telefono_extraido, original)
+        previo = interp.texto_previo if interp.clienta_exacta and interp.clienta_exacta.id == clienta.id else None
+        return _DelTitulo(clienta, clienta.nombre_completo, observacion, interp.telefono_extraido, original,
+                          texto_previo=previo or "")
     nombre, numero = (original, "") if interp.telefono_extraido else separar_numero(original)
     if not observacion:
         nombre, observacion, _ = separar_observacion(nombre)
@@ -180,7 +184,7 @@ def turno_para_editar(repo: Repositorio, config: ConfigSistema, turno_id: int, a
         guardado=g, clienta_id=del_titulo.clienta.id if del_titulo.clienta else None,
         clienta_nombre=del_titulo.nombre, observacion=del_titulo.observacion,
         empleada_id=emp.id if emp else None, duracion_min=minutos, manual=manual, duracion_rara=rara,
-        seguido=_seguido(repo, config, g),
+        seguido=_seguido(repo, config, g), texto_previo=del_titulo.texto_previo,
     )
 
 
@@ -198,6 +202,7 @@ def editar_turno(
     nombre_clienta: str | None = None,
     observacion: str | None = None,
     confirmado: bool = False,
+    texto_previo: str | None = None,
 ) -> TurnoEditado:
     """Cambia el turno: en el Calendar (título, color, día y horario) y en la base.
 
@@ -208,7 +213,7 @@ def editar_turno(
     if duracion_min != _minutos(g) and not _duracion_valida(duracion_min):
         raise NoSePuedeAgendar("Elegí una duración de 15 min a 2 h.")
     emp = _empleada(config, empleada_id)
-    para = para_quien(repo, clienta_id, nombre_clienta)
+    para = para_quien(repo, clienta_id, nombre_clienta, texto_previo)
     servicio = limpiar_observacion(observacion)
     fin = inicio + timedelta(minutes=duracion_min)
     cambio_lugar = (inicio, fin, emp.id) != (t.inicio, t.fin, t.empleada_id)

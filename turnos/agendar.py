@@ -338,9 +338,44 @@ class ParaQuien:
         return self.clienta.id if self.clienta else None
 
 
-def para_quien(repo: Repositorio, clienta_id: int | None, nombre: str | None) -> ParaQuien:
+def limpiar_texto_previo(texto: str | None) -> str:
+    """Lo que va antes del nombre de quien pidió el turno («viole», «suegra»): sin guiones ni números."""
+    limpio = " ".join((texto or "").split())
+    if re.search(r"[-–—]", limpio):
+        raise NoSePuedeAgendar("Lo que va antes del nombre va sin guiones: en el Calendar el guion separa "
+                               "las partes del título.")
+    if re.search(r"\d", limpio):
+        raise NoSePuedeAgendar("Lo que va antes del nombre va sin números.")
+    if len(limpio) > MAX_TEXTO_PREVIO:
+        raise NoSePuedeAgendar(f"Lo que va antes del nombre es muy largo: como mucho {MAX_TEXTO_PREVIO} letras.")
+    return limpio
+
+
+MAX_TEXTO_PREVIO = 40
+
+
+def para_quien(repo: Repositorio, clienta_id: int | None, nombre: str | None,
+               texto_previo: str | None = None) -> ParaQuien:
     """Con ``clienta_id``, esa clienta. Si no, el nombre escrito: si es justo el de una clienta de la
-    lista, es ella; si no está, el turno se agenda igual con ese nombre (RF1)."""
+    lista, es ella; si no está, el turno se agenda igual con ese nombre (RF1).
+
+    Con ``texto_previo`` («viole», «suegra») el turno lo pidió esa clienta para otra persona: el título lleva
+    el texto y después su nombre, y el turno queda ligado a ella (el recordatorio va a su teléfono). Hace falta
+    que sea una clienta de la lista."""
+    para = _para_quien(repo, clienta_id, nombre)
+    previo = limpiar_texto_previo(texto_previo)
+    if not previo:
+        return para
+    if para.clienta is None:
+        raise NoSePuedeAgendar("Para un turno que pidió otra persona, elegí de la lista a quien lo pidió "
+                               "(o cargala con «+»): el recordatorio va a su teléfono.")
+    if len(para.clienta.nombre_completo.split()) < 2:
+        raise NoSePuedeAgendar("A quien pidió el turno le falta el apellido en Clientas: con nombre y apellido "
+                               "el sistema la reconoce en el Calendar.")
+    return ParaQuien(para.clienta, f"{previo} {para.clienta.nombre_completo}")
+
+
+def _para_quien(repo: Repositorio, clienta_id: int | None, nombre: str | None) -> ParaQuien:
     if clienta_id:
         try:
             clienta = obtener_clienta(repo.conexion, clienta_id)
@@ -513,6 +548,7 @@ def agendar_turno(
     confirmado: bool = False,
     servicio: str | None = None,
     nombre_clienta: str | None = None,
+    texto_previo: str | None = None,
 ) -> TurnoGuardado:
     """Agenda un turno: lo crea en Google Calendar y lo guarda (RF1). Devuelve el turno guardado.
 
@@ -523,7 +559,7 @@ def agendar_turno(
     except ValueError as exc:
         raise NoSePuedeAgendar("Elegí una duración de 15 min a 2 h.") from exc
     emp = _empleada(config, empleada_id)
-    para = para_quien(repo, clienta_id, nombre_clienta)
+    para = para_quien(repo, clienta_id, nombre_clienta, texto_previo)
     fin = inicio + timedelta(minutes=duracion_min)
     servicio = limpiar_observacion(servicio)
     titulo_del_turno(config, emp, para.nombre, servicio)  # que la sincronización lo lea igual
@@ -659,6 +695,7 @@ def agendar_turnos_seguidos(
     confirmado: bool = False,
     servicio: str | None = None,
     nombre_clienta: str | None = None,
+    texto_previo: str | None = None,
 ) -> tuple[TurnoGuardado, TurnoGuardado]:
     """Agenda dos turnos seguidos de la misma clienta con dos empleadas, con un código de grupo (RF6).
 
@@ -673,7 +710,7 @@ def agendar_turnos_seguidos(
         except ValueError as exc:
             raise NoSePuedeAgendar("Elegí la duración de cada turno (de 15 min a 2 h).") from exc
     emp_a, emp_b = _empleada(config, empleada_a), _empleada(config, empleada_b)
-    para = para_quien(repo, clienta_id, nombre_clienta)
+    para = para_quien(repo, clienta_id, nombre_clienta, texto_previo)
     servicio = limpiar_observacion(servicio)
     for emp in (emp_a, emp_b):
         titulo_del_turno(config, emp, para.nombre, servicio)

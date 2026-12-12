@@ -425,7 +425,8 @@ def test_tocar_un_turno_lleva_a_cambiarlo_con_lo_que_tiene(entorno):
     datos = _datos_de_la_pagina(texto)
     assert datos["editando"] == g.turno.id
     assert datos["seleccion"] == {"clienta_id": str(entorno["ana"].id), "clienta_nombre": "Ana Ruiz", "servicio": "manos",
-                                  "empleada": "1", "dur": "60", "inicio": "10:00", "manual": "", "modo": "uno"}
+                                  "texto_previo": "", "empleada": "1", "dur": "60", "inicio": "10:00",
+                                  "manual": "", "modo": "uno"}
 
 
 def test_guardar_los_cambios_del_turno(entorno):
@@ -642,3 +643,25 @@ def test_los_libre_van_siempre_hasta_dentro_de_dos_meses(entorno):
                                               "abre_6": "9", "cierra_6": "13", "ultimo_6": "12"})
     guardado = json.loads(entorno["ruta"].read_text(encoding="utf-8"))
     assert "semanas_libre_adelante" not in guardado and "semanas_de_libre" not in guardado
+
+
+def test_agendar_un_turno_que_pidio_otra_persona(entorno):
+    texto = _texto(entorno["navegador"].get(f"/agenda?fecha={FECHA.isoformat()}"))
+    assert 'name="texto_previo"' in texto and "Lo pidió otra persona" in texto
+    respuesta = _agendar(entorno, texto_previo="viole")
+    assert respuesta.status_code == 302
+    [evento] = entorno["servicio"].eventos_activos()
+    assert evento["summary"] == "viole Ana Ruiz - Lara"
+    [g] = entorno["repo"].turnos_con_evento().values()
+    assert g.turno.clienta_id == entorno["ana"].id
+    assert "Turno agendado: viole Ana Ruiz con Lara" in _texto(entorno["navegador"].get(respuesta.headers["Location"]))
+    # Al tocar «Editar» se precarga el texto, y se puede sacar
+    texto = _texto(entorno["navegador"].get(f"/agenda?fecha={FECHA.isoformat()}&editar={g.turno.id}"))
+    assert 'value="viole"' in texto and "<details class=\"otra-persona\" open>" in texto
+
+
+def test_para_otra_persona_sin_clienta_de_la_lista_no_agenda(entorno):
+    respuesta = _agendar(entorno, texto_previo="viole", clienta_id="", clienta_nombre="Vero Rossi")
+    assert respuesta.status_code == 422
+    assert "elegí de la lista a quien lo pidió" in _texto(respuesta)
+    assert entorno["servicio"].eventos_activos() == []
