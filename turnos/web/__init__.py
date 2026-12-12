@@ -199,7 +199,7 @@ from turnos.recordatorios import (
     texto_del_dia,
 )
 from turnos.repositorio import Repositorio
-from turnos.sesion_google import DURACION_EN_PRUEBA, ErrorGoogle
+from turnos.sesion_google import ErrorGoogle
 from turnos.sesion_web import LoginGoogle, aviso_de_sesion
 from turnos.sincronizacion import MOTIVOS_TEXTO
 from turnos.telefonos import (
@@ -589,7 +589,7 @@ def crear_app(
         recien = iniciada is not None and ahora - iniciada < timedelta(minutes=5)
         falta = estado.error == AVISO_SESION and not (en_curso == "listo" and recien)  # la sincronización ya la toma
         aviso = aviso_de_sesion(iniciada=iniciada, ahora=ahora, falta_sesion=falta, ultima_pasada=estado.ultima,
-                                faltan_permisos=login_google.faltan_permisos())
+                                faltan_permisos=login_google.faltan_permisos(), vence=login_google.vence())
         if aviso is None:
             return None
         if aviso.tipo == "falta":
@@ -634,9 +634,12 @@ def crear_app(
         datos: dict[str, object] = {"estado": estado.estado, "mensaje": estado.mensaje}
         iniciada = login_google.iniciada()
         if estado.estado == "listo" and iniciada is not None:
-            vence = (iniciada + DURACION_EN_PRUEBA).astimezone(config.zona_horaria)
-            datos["mensaje"] = (f"Listo: la sesión de Google quedó renovada. En modo Prueba dura 7 días: vence "
-                                f"{_dia_y_hora(vence, ahora().date())}.")
+            vence = login_google.vence()
+            if vence is None:
+                datos["mensaje"] = "Listo: la sesión de Google quedó renovada. La app está publicada: no vence."
+            else:
+                datos["mensaje"] = (f"Listo: la sesión de Google quedó renovada. En modo Prueba dura 7 días: vence "
+                                    f"{_dia_y_hora(vence.astimezone(config.zona_horaria), ahora().date())}.")
         return jsonify(datos)
 
     # ---------------------------------------------------------------- para el programa de escritorio

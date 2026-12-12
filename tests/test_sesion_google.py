@@ -4,6 +4,7 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from google.auth.exceptions import RefreshError, TransportError
@@ -195,6 +196,7 @@ class _FlujoFalso:
     refresh_token: str | None = "renovacion-nueva"
     error: Exception | None = None
     ultimo_pedido: dict = {}
+    respuesta: dict = {}  # lo que contesta Google al dar el permiso (con refresh_token_expires_in si vence)
 
     def __init__(self, scopes):
         self.scopes = scopes
@@ -211,6 +213,7 @@ class _FlujoFalso:
             webbrowser.get(kwargs["browser"]).open("https://accounts.google.com/o/oauth2/auth?prueba=1")
         if self.error is not None:
             raise self.error
+        self.oauth2session = SimpleNamespace(token=dict(self.respuesta))
         return Credentials(
             token="acceso-nuevo",
             refresh_token=self.refresh_token,
@@ -382,3 +385,32 @@ def test_permisos_que_faltan_en_el_token_guardado(rutas) -> None:
     assert sesion_google.permisos_que_faltan(rutas) == []
     rutas.token.write_text("[]", encoding="utf-8")
     assert sesion_google.permisos_que_faltan(rutas) == []
+
+
+# --- Cuándo vence: lo dice Google al dar el permiso (solo si vence, como en modo Prueba) ---------------------
+
+
+def test_en_modo_prueba_google_dice_cuando_vence(rutas, flujo_falso) -> None:
+    _escribir_client_secret(rutas.client_secret)
+    flujo_falso.respuesta = {"refresh_token": "renovacion-nueva", "refresh_token_expires_in": 604799}
+    iniciar_sesion(rutas, abrir_navegador=False)
+    iniciada = sesion_google.inicio_de_sesion(rutas)
+    assert sesion_google.vencimiento_de_sesion(rutas) == iniciada + timedelta(seconds=604799)
+
+
+def test_con_la_app_publicada_no_vence(rutas, flujo_falso) -> None:
+    _escribir_client_secret(rutas.client_secret)
+    flujo_falso.respuesta = {"refresh_token": "renovacion-nueva", "expires_in": 3599}
+    iniciar_sesion(rutas, abrir_navegador=False)
+    assert sesion_google.inicio_de_sesion(rutas) is not None
+    assert sesion_google.vencimiento_de_sesion(rutas) is None
+
+
+def test_una_sesion_anotada_antes_vence_a_los_7_dias(rutas) -> None:
+    momento = datetime(2026, 12, 6, 19, 40, tzinfo=timezone.utc)
+    ruta = rutas.token.parent / sesion_google.NOMBRE_SESION
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    ruta.write_text(json.dumps({"iniciada": momento.isoformat()}), encoding="utf-8")  # como se guardaba antes
+    assert sesion_google.vencimiento_de_sesion(rutas) == momento + timedelta(days=7)
+    sin_sesion = RutasCredenciales(rutas.client_secret, rutas.token.parent / "otra" / "token.json")
+    assert sesion_google.vencimiento_de_sesion(sin_sesion) is None

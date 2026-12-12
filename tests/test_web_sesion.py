@@ -135,7 +135,7 @@ def test_renovar_desde_la_pantalla(navegador, login, google, tmp_path):
     datos = navegador.get("/google/sesion").get_json()
     assert datos["estado"] == "listo"
     assert re.fullmatch(r"Listo: la sesión de Google quedó renovada\. En modo Prueba dura 7 días: vence "
-                        r"el [a-zé]{3} \d{1,2}/\d{1,2} a las \d{1,2}:\d\d\.", datos["mensaje"])
+                        r"el [a-záéíóú]{3} \d{1,2}/\d{1,2} a las \d{1,2}:\d\d\.", datos["mensaje"])
     assert repo.leer_estado(CLAVE_SESION_NUEVA) is not None  # la sincronización deja el cliente viejo
     assert repo.leer_estado(CLAVE_PEDIDO) is not None  # y pasa enseguida
     assert _aviso(navegador) is None  # el error viejo de la sincronización ya no se muestra
@@ -174,3 +174,18 @@ def test_sin_google_no_hay_aviso_ni_boton(tmp_path, rutas):
     assert _aviso(navegador) is None
     assert navegador.post("/google/iniciar-sesion", data={"csrf": _csrf(navegador)}).status_code == 404
     assert navegador.get("/google/sesion").status_code == 404
+
+
+def test_con_la_app_publicada_no_avisa_aunque_pasen_seis_dias(navegador, rutas):
+    anotar_inicio_de_sesion(rutas, datetime.now(timezone.utc) - timedelta(days=6), vigencia=None)
+    assert _aviso(navegador, "/agenda") is None
+
+
+def test_al_renovar_con_la_app_publicada_dice_que_no_vence(navegador, login, google, tmp_path):
+    google.vigencia = None  # Google no dijo cuándo vence: la app está publicada
+    navegador.post("/google/iniciar-sesion", data={"csrf": _csrf(navegador)})
+    google.terminar.set()
+    _esperar(login, "listo")
+    assert navegador.get("/google/sesion").get_json()["mensaje"] == (
+        "Listo: la sesión de Google quedó renovada. La app está publicada: no vence.")
+    assert _aviso(navegador, "/agenda") is None
