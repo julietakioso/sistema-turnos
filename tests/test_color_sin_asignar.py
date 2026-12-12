@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from turnos.base_datos import conectar
-from turnos.calendario_google import ClienteCalendar
+from turnos.calendario_google import ClienteCalendar, _color_sin_asignar_de
 from turnos.clientas import guardar_clienta
 from turnos.config import ConfigError, cargar_config_desde_dict, config_a_dict
 from turnos.modelos import MotivoVerificacion
@@ -83,3 +83,20 @@ def test_la_configuracion_se_valida_y_se_guarda():
                         ({"sin_color_de": "Lara", "sin_color_hasta": "febrero"}, "AAAA-MM-DD")]:
         with pytest.raises(ConfigError, match=texto):
             cargar_config_desde_dict(_datos(**malo))
+
+
+def test_al_configurarlo_despues_los_pendientes_sin_color_se_cierran_solos(servicio_falso, tmp_path):
+    """Mirando en solo lectura aparecen como «sin color»; al agregar sin_color_de en config.json se resuelven."""
+    _evento(servicio_falso, "Ana Ruiz", date(2026, 12, 9))
+    config = cargar_config_desde_dict(_datos())
+    conexion = conectar(tmp_path / "t.db")
+    repo = Repositorio(conexion, TZ)
+    guardar_clienta(conexion, nombre="Ana", apellido="Ruiz", telefono=None)
+    Sincronizador(repo, ClienteCalendar(servicio_falso, "cal-prueba", TZ), config).sincronizar(AHORA)
+    assert [v.motivo for v in repo.verificaciones()] == [MotivoVerificacion.SIN_COLOR]
+    config = cargar_config_desde_dict(_datos(sin_color_de="Lara", sin_color_hasta="2027-02-01"))
+    cliente = ClienteCalendar(servicio_falso, "cal-prueba", TZ, color_sin_asignar=_color_sin_asignar_de(config))
+    Sincronizador(repo, cliente, config).sincronizar(AHORA + timedelta(seconds=15))
+    assert repo.verificaciones() == []
+    [g] = repo.turnos_con_evento().values()
+    assert g.turno.empleada_id == 1

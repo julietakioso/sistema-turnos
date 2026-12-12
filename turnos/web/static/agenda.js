@@ -43,6 +43,7 @@
     if ($("clienta_id").value) p.set("clienta_id", $("clienta_id").value);
     else if (campo.value.trim()) p.set("clienta_nombre", campo.value.trim());
     if ($("servicio").value.trim()) p.set("servicio", $("servicio").value.trim());
+    if ($("texto_previo").value.trim()) p.set("texto_previo", $("texto_previo").value.trim());
     if (estado.modo === "dos") {
       p.set("modo", "dos");
       ["a", "da", "b", "db"].forEach((k) => { if (estado[k]) p.set(k, estado[k]); });
@@ -645,8 +646,16 @@
     const el = linea.querySelector(".evento.seleccionado");
     if (el) ubicarDetalle(el);
   });
-  $("dt-si").addEventListener("click", () => { $("dt-con-grupo").value = ""; });
-  $("dt-si-grupo").addEventListener("click", () => { $("dt-con-grupo").value = "1"; });
+  // Si el turno (o, con «Cancelar los dos», el otro) ya empezó, se manda confirmado: ya se preguntó «¿Seguro?».
+  $("dt-si").addEventListener("click", () => {
+    $("dt-con-grupo").value = "";
+    $("dt-pasado").value = $("dt-confirmar").dataset.pasado || "";
+  });
+  $("dt-si-grupo").addEventListener("click", () => {
+    const d = $("dt-confirmar").dataset;
+    $("dt-con-grupo").value = "1";
+    $("dt-pasado").value = d.pasado || d.grupoPasado ? "1" : "";
+  });
   let cancelando = false;
   $("dt-confirmar").addEventListener("submit", (ev) => { if (cancelando) ev.preventDefault(); cancelando = true; });
 
@@ -667,6 +676,8 @@
       : info.terminado ? "Ya pasó. Se borra del Calendar y no vuelve a quedar libre. ¿Seguro que querés borrarlo?"
         : "Ya empezó. Se borra del Calendar y lo que queda del rato vuelve a quedar libre. ¿Seguro que querés cancelarlo?";
     $("dt-pasado").value = info.pasado ? "1" : "";
+    $("dt-confirmar").dataset.pasado = info.pasado ? "1" : "";
+    $("dt-confirmar").dataset.grupoPasado = info.grupo_pasado ? "1" : "";
     $("dt-editar").hidden = info.terminado;
     $("dt-editar").href = info.editar;
     $("dt-acciones").hidden = datos.solo_lectura;

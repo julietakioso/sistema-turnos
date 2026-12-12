@@ -39,7 +39,7 @@ from google.auth.exceptions import RefreshError, TransportError
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
-from turnos.modelos import ConfigSistema, Empleada
+from turnos.modelos import ConfigSistema, Empleada, empleada_por_nombre
 from turnos.sesion_google import (
     ErrorGoogle,
     ErrorTemporalGoogleError,
@@ -328,11 +328,10 @@ def _color_sin_asignar_de(config: ConfigSistema) -> tuple[str, datetime] | None:
     """El color de la empleada a la que se le atribuyen los turnos sin color (config.json), con su fecha límite."""
     if not config.sin_color_de or config.sin_color_hasta is None:
         return None
-    for emp in config.empleadas:
-        if emp.nombre.strip().lower() == config.sin_color_de.strip().lower():
-            limite = datetime.combine(config.sin_color_hasta, time(0), tzinfo=config.zona_horaria)
-            return emp.color_id, limite
-    return None
+    emp = empleada_por_nombre(config.sin_color_de, config.empleadas)
+    if emp is None:
+        return None
+    return emp.color_id, datetime.combine(config.sin_color_hasta, time(0), tzinfo=config.zona_horaria)
 
 
 class ClienteCalendar:

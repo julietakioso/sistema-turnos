@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from turnos.base_datos import conectar
-from turnos.calendario_google import ColorGoogle, EtiquetaColor
+from turnos.calendario_google import ColorGoogle, EtiquetaColor, _color_sin_asignar_de
 from turnos.config import cargar_config, cargar_config_desde_dict, config_a_dict
 from turnos.empleadas import (
     BajaNoPermitidaError,
@@ -349,3 +349,34 @@ def test_colores_de_sus_turnos_mira_solo_el_nombre_del_final(ruta, repo):
     assert colores_de_sus_turnos(repo, juli) == [("cacao", 2)]
     _turno(repo, 2, "verde", dias=5, titulo="Sofía Paz - Nati")  # su nombre de antes también cuenta
     assert colores_de_sus_turnos(repo, cargar_config(ruta).empleadas[1]) == [("cacao", 2), ("verde", 1)]
+
+
+# --- Pasaje de los turnos sin color (sin_color_de): un cambio de nombre o una baja no rompen la config ----------
+
+
+def _con_sin_color(ruta, nombre="Lara"):
+    datos = json.loads(ruta.read_text(encoding="utf-8"))
+    datos.update({"sin_color_de": nombre, "sin_color_hasta": "2027-02-01"})
+    ruta.write_text(json.dumps(datos), encoding="utf-8")
+
+
+def test_si_le_cambian_el_nombre_a_la_del_pasaje_sigue_siendo_ella(ruta, repo):
+    _con_sin_color(ruta, "LÁRA")  # sin importar tildes ni mayúsculas
+    guardar_empleada(ruta, repo, empleada_id=1, nombre="Larita", color=LARA, bloque="90",
+                     horarios={2: [("15:00", "19:30")]}, ahora=AHORA)
+    config = cargar_config(ruta)
+    assert config.sin_color_de == "Larita" and _color_sin_asignar_de(config)[0] == LARA
+
+
+def test_si_se_borra_la_del_pasaje_el_pasaje_se_saca_y_la_baja_anda(ruta, repo):
+    _con_sin_color(ruta)
+    borrar_empleada(ruta, repo, 1, AHORA)
+    config = cargar_config(ruta)
+    assert (config.sin_color_de, config.sin_color_hasta) == ("", None)
+    assert "sin_color_de" not in json.loads(ruta.read_text(encoding="utf-8"))
+
+
+def test_borrar_a_otra_no_toca_el_pasaje(ruta, repo):
+    _con_sin_color(ruta)
+    borrar_empleada(ruta, repo, 2, AHORA)
+    assert cargar_config(ruta).sin_color_de == "Lara"

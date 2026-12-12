@@ -32,6 +32,7 @@ from datetime import date, datetime, time, timedelta
 from itertools import combinations
 
 from turnos.agenda import (
+    antes_del_ultimo,
     calcular_bloques_libre_dia,
     detectar_turnos_afectados_por_bloqueo,
     diff_bloques_libre,
@@ -67,6 +68,7 @@ from turnos.repositorio import (
 from turnos.titulos import (
     ResultadoInterpretacion,
     TipoEventoCalendar,
+    clienta_que_lo_pidio,
     es_titulo_libre,
     interpretar_evento_calendar,
     normalizar_texto_busqueda,
@@ -448,11 +450,10 @@ class Sincronizador:
                 empleada_conflicto_id=interp.empleada_conflicto.id if interp.empleada_conflicto else None,
             )
         if cambio_titulo:
-            nuevo = replace(
-                nuevo,
-                clienta_id=interp.clienta_exacta.id if interp.clienta_exacta else None,
-                servicio=interp.servicio,
-            )
+            clienta_id = interp.clienta_exacta.id if interp.clienta_exacta else None
+            if clienta_id is None and self._es_de_quien_lo_pidio(t.clienta_id, interp):
+                clienta_id = t.clienta_id  # «viole Vero Rossi»: sigue siendo de quien lo pidió
+            nuevo = replace(nuevo, clienta_id=clienta_id, servicio=interp.servicio)
         if cambio_horario and t.empleada_id is not None and t.inicio < self._ahora < t.fin:
             self.repo.registrar_liberado(t.empleada_id, t.inicio, t.fin)  # lo movieron sobre la hora
         guardado = self.repo.actualizar_turno(nuevo, ev.titulo, ev.color, ORIGEN_CALENDAR)
@@ -565,7 +566,7 @@ class Sincronizador:
 
     def _cerrar_pendientes_de_titulo(self, g: TurnoGuardado, interp: ResultadoInterpretacion) -> list[VerificacionGuardada]:
         """Cierra los pendientes del título que ya no aplican y devuelve los que tenía el turno."""
-        motivos = set(interp.motivos_verificacion)
+        motivos = set(self._motivos_del_titulo(g, interp))
         pendientes = self.repo.verificaciones_de_turno(g.turno.id)
         for v in pendientes:
             if v.motivo in MOTIVOS_DE_TITULO and v.motivo not in motivos:
@@ -578,9 +579,22 @@ class Sincronizador:
         pendientes = self._cerrar_pendientes_de_titulo(g, interp)
         ya = {v.motivo for v in pendientes}
         sugerida = interp.clientas_sugeridas[0].id if interp.clientas_sugeridas else None
-        for motivo in interp.motivos_verificacion:
+        for motivo in self._motivos_del_titulo(g, interp):
             if motivo not in ya:
                 self._crear_verificacion(motivo, g, interp.titulo_original, clienta_sugerida_id=sugerida)
+
+    @staticmethod
+    def _es_de_quien_lo_pidio(clienta_id: int | None, interp: ResultadoInterpretacion) -> bool:
+        pidio = clienta_que_lo_pidio(interp)
+        return clienta_id is not None and pidio is not None and pidio.id == clienta_id
+
+    def _motivos_del_titulo(self, g: TurnoGuardado, interp: ResultadoInterpretacion) -> tuple[MotivoVerificacion, ...]:
+        """Los pendientes que pide el título. «viole Vero Rossi» en un turno que ya es de Vero (lo agendó el sistema
+        con «Lo pidió otra persona», o se confirmó en Verificación) no vuelve a preguntar por la clienta."""
+        if self._es_de_quien_lo_pidio(g.turno.clienta_id, interp):
+            de_clienta = {MotivoVerificacion.NOMBRE_COMPUESTO, MotivoVerificacion.NOMBRE_DESCONOCIDO}
+            return tuple(m for m in interp.motivos_verificacion if m not in de_clienta)
+        return interp.motivos_verificacion
 
     def _crear_verificacion(self, motivo: MotivoVerificacion, g: TurnoGuardado, titulo: str, *,
                             clienta_sugerida_id: int | None = None, firma: str | None = None,
@@ -762,20 +776,28 @@ class Sincronizador:
                         extras_vigentes.add(g.bloque.evento_google_id)
                 ocupados_por_extras = [Bloqueo(p.inicio, p.fin, empleada_id=emp.id) for g in extras
                                        for p in partes_fuera_de_franja(emp, g.bloque.inicio, g.bloque.fin, self.tz)]
-                esperados = calcular_bloques_libre_dia(emp, fecha, turnos_dia, bloqueos_dia + ocupados_por_extras,
+                guardados = [g for g in guardados if g not in extras]
+                # Cancelaron (o movieron) sobre la hora un turno que ya empezó: su rato vuelve a ser LIBRE. Ese rato
+                # y los LIBRE que ya empezaron ocupan lugar: los de después arrancan cuando terminan y no se pisan.
+                ratos = self._ratos_que_vuelven(emp, fecha, sobrantes, turnos_dia, bloqueos_dia, ultimo)
+                en_curso = [g.bloque for g in guardados if g.bloque.inicio < self._ahora < g.bloque.fin]
+                ocupados_ahora = [Bloqueo(i.inicio, i.fin, empleada_id=emp.id) for i in (*ratos, *en_curso)]
+                esperados = calcular_bloques_libre_dia(emp, fecha, turnos_dia,
+                                                       bloqueos_dia + ocupados_por_extras + ocupados_ahora,
                                                        self.tz, ahora=self._ahora,
                                                        fecha_implementacion=self.config.fecha_implementacion,
                                                        ultimo_inicio=ultimo)
-                guardados = [g for g in guardados if g not in extras]
                 por_id = {g.bloque.id: g for g in guardados}
                 diff = diff_bloques_libre([g.bloque for g in guardados], esperados, self._ahora)
                 for b in diff.borrar:
                     self._borrar_libre(por_id[b.id], puede)
                 for intervalo in diff.crear:
                     self._crear_libre(emp.id, intervalo, puede)
-                for empleada_id, rato in sobrantes:
-                    if empleada_id == emp.id and rato.inicio.astimezone(self.tz).date() == fecha:
-                        self._liberar_lo_que_queda(emp, rato, turnos_dia, bloqueos_dia, guardados, puede)
+                creados: list[Intervalo] = []
+                for rato in ratos:
+                    if not any(o.inicio < rato.fin and rato.inicio < o.fin for o in (*en_curso, *creados)):
+                        self._crear_libre(emp.id, rato, puede)
+                        creados.append(rato)
                 for b in diff.conservar:
                     g = por_id[b.id]
                     if not g.del_sistema:  # está en su horario: desde ahora lo mantiene el sistema
@@ -801,20 +823,28 @@ class Sincronizador:
         ratos += [(e, Intervalo(i, f)) for e, i, f in self.repo.liberados_en_curso(self._ahora)]
         return [(e, r) for e, r in ratos if r.fin - self._ahora >= RESTO_MINIMO_LIBRE]
 
-    def _liberar_lo_que_queda(self, emp: Empleada, t: Intervalo, turnos_dia: list[Turno], bloqueos_dia: list[Bloqueo],
-                              guardados: list[LibreGuardado], puede: bool) -> None:
-        """Si cancelaron o movieron un turno que ya empezó, su rato vuelve a quedar libre (el bloque entero, que ya
-        está en curso: el resto del día lo acomoda el cálculo de siempre, que no crea bloques ya empezados). Solo
-        en su horario, y si nada más ocupa ese rato."""
-        if verificar_fuera_de_franja(emp, t.inicio, t.fin, self.tz):
-            return
-        if any(o.inicio < t.fin and t.inicio < o.fin and o.afecta_a_empleada(emp.id) for o in turnos_dia):
-            return
-        if any(b.inicio < t.fin and t.inicio < b.fin and b.empleada_id in (None, emp.id) for b in bloqueos_dia):
-            return
-        if any(g.bloque.inicio < t.fin and t.inicio < g.bloque.fin for g in guardados):
-            return  # ya hay un LIBRE en ese rato
-        self._crear_libre(emp.id, t, puede)
+    def _ratos_que_vuelven(self, emp: Empleada, fecha: date, sobrantes: list[tuple[int, Intervalo]],
+                           turnos_dia: list[Turno], bloqueos_dia: list[Bloqueo],
+                           ultimo: time | None) -> list[Intervalo]:
+        """Los ratos de esa empleada y ese día que vuelven a ser LIBRE: el bloque entero del turno que se canceló o se
+        movió (ya está en curso, y el cálculo de siempre no arma bloques ya empezados). Solo en su horario, sin
+        otro turno ni bloqueo encima y sin pasar del último horario del día (más tarde es sobreturno)."""
+        ratos: list[Intervalo] = []
+        for empleada_id, r in sobrantes:
+            if empleada_id != emp.id or r.inicio.astimezone(self.tz).date() != fecha:
+                continue
+            if verificar_fuera_de_franja(emp, r.inicio, r.fin, self.tz):
+                continue
+            if not antes_del_ultimo(r.inicio, ultimo, self.tz):
+                continue  # era un sobreturno
+            if any(o.inicio < r.fin and r.inicio < o.fin and o.afecta_a_empleada(emp.id) for o in turnos_dia):
+                continue
+            if any(b.inicio < r.fin and r.inicio < b.fin and b.empleada_id in (None, emp.id) for b in bloqueos_dia):
+                continue
+            if any(o.inicio < r.fin and r.inicio < o.fin for o in ratos):
+                continue  # dos ratos que se pisan (por ejemplo, un turno que se movió dos veces): queda el primero
+            ratos.append(r)
+        return ratos
 
     def _libre_del_sistema(self, g: LibreGuardado) -> bool:
         """Un LIBRE de los que arma el sistema en su horario: si cambió el horario y quedó afuera, se borra."""

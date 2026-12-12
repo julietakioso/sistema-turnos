@@ -983,6 +983,7 @@ def crear_app(
                 "cancelable": True,
                 "pasado": b.inicio < ahora(),
                 "terminado": b.fin <= ahora(),
+                "grupo_pasado": any(o.turno.inicio < ahora() for o in otros),  # Dos juntos: el otro ya empezó
                 "editar": url_for("agenda", fecha=fecha.isoformat(), editar=b.turno_id),
             }
         clientas = [{"id": c.id, "nombre": c.nombre_completo,

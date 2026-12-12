@@ -323,3 +323,16 @@ def test_uno_que_ya_empezo_se_pasa_a_mas_tarde_y_su_rato_vuelve_a_quedar_libre(e
     g2 = e.agendar(h("16:30", date(2026, 12, 2)), dur=60)
     e.editar(g2.turno.id, h("16:30"), ahora=h("16:40"), observacion="manos")
     assert e.evento(g2.turno.evento_google_id)["summary"] == "Ana Ruiz - manos - Lara"
+
+
+def test_uno_que_ya_empezo_puede_cambiar_de_duracion_o_de_empleada_sin_mover_el_inicio(e):
+    g = e.agendar(h("15:00"), dur=60)
+    ahora = h("15:10")
+    r = e.editar(g.turno.id, h("15:00"), dur=90, ahora=ahora)  # se va a quedar más: termina 16:30
+    assert r.despues.turno.fin == h("16:30")
+    r = e.editar(g.turno.id, h("15:00"), dur=90, empleada=2, ahora=ahora, confirmado=True)  # la atiende Nati
+    assert r.despues.turno.empleada_id == 2
+    with pytest.raises(NoSePuedeAgendar, match="terminaría antes de ahora"):
+        e.editar(g.turno.id, h("15:00"), dur=15, empleada=2, ahora=h("15:20"), confirmado=True)
+    with pytest.raises(NoSePuedeAgendar, match="Ese horario ya pasó"):
+        e.editar(g.turno.id, h("14:30"), dur=90, empleada=2, ahora=ahora, confirmado=True)

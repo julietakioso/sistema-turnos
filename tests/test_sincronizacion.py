@@ -659,3 +659,29 @@ def test_si_mueven_en_el_calendar_un_turno_que_ya_empezo_su_rato_vuelve_a_quedar
     assert ("LIBRE", "16:30", "18:00", LARA) in entorno.activos("LIBRE")
     [t] = entorno.turnos()
     assert t.turno.inicio == h("19:00")
+
+
+def _libres_de(entorno, color: str) -> list[tuple[str, str]]:
+    return sorted((ini, fin) for titulo, ini, fin, c in entorno.activos("LIBRE") if c == color)
+
+
+def test_el_rato_que_vuelve_a_quedar_libre_no_se_pisa_con_los_libre_que_siguen(entorno):
+    """Nati arma bloques de 1 h: si cancelan su turno de 1 h 30 ya empezado, los LIBRE que siguen arrancan cuando
+    termina ese rato, no a la hora en punto (si no, quedaría 15:00–16:30 encimado con 16:00–17:00)."""
+    turno = entorno.evento("Ana Ruiz", h("15:00"), h("16:30"), color=NATI)
+    entorno.sync()
+    assert _libres_de(entorno, NATI) == [("14:00", "15:00"), ("16:30", "17:30"), ("17:30", "18:30")]
+    entorno.borrar(turno)
+    for segundos in (0, 15, 30):  # y en las pasadas siguientes no cambia nada
+        entorno.sync(h("15:10") + timedelta(seconds=segundos))
+        libres = _libres_de(entorno, NATI)
+        assert libres == [("14:00", "15:00"), ("15:00", "16:30"), ("16:30", "17:30"), ("17:30", "18:30")]
+    assert all(a[1] <= b[0] for a, b in zip(libres, libres[1:], strict=False))  # ninguno se pisa con el siguiente
+
+
+def test_un_sobreturno_cancelado_no_vuelve_como_libre(entorno):
+    turno = entorno.evento("Ana Ruiz", h("18:40"), h("19:30"), color=LARA)  # después del último horario (18:30)
+    entorno.sync()
+    entorno.borrar(turno)
+    r = entorno.sync(h("18:50"))
+    assert r.turnos_cancelados == 1 and ("LIBRE", "18:40", "19:30", LARA) not in entorno.activos("LIBRE")

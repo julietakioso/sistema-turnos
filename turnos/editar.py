@@ -218,8 +218,12 @@ def editar_turno(
     servicio = limpiar_observacion(observacion)
     fin = inicio + timedelta(minutes=duracion_min)
     cambio_lugar = (inicio, fin, emp.id) != (t.inicio, t.fin, t.empleada_id)
-    if cambio_lugar and inicio < ahora - timedelta(minutes=5):
+    # Uno que ya empezó puede quedar a la misma hora de inicio (cambiarle la duración o la empleada); moverlo, solo
+    # a un horario que no haya pasado.
+    if cambio_lugar and inicio != t.inicio and inicio < ahora - timedelta(minutes=5):
         raise NoSePuedeAgendar("Ese horario ya pasó.")
+    if fin <= ahora and t.inicio < ahora:
+        raise NoSePuedeAgendar("Así terminaría antes de ahora: elegí una duración más larga.")
 
     antes = _del_titulo(repo, config, g)
     if t.clienta_id is not None:

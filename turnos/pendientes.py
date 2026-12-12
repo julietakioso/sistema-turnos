@@ -152,6 +152,7 @@ def elegir_empleada(repo: Repositorio, cliente: ClienteCalendar | None, config: 
         repo, cliente, config, turno_id=g.turno.id, empleada_id=empleada_id, inicio=g.turno.inicio,
         duracion_min=p.duracion_min, ahora=ahora, clienta_id=p.clienta_id,
         nombre_clienta=None if p.clienta_id else p.clienta_nombre, observacion=p.observacion, confirmado=confirmado,
+        texto_previo=p.texto_previo,
     )
 
 

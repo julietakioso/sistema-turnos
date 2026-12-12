@@ -519,3 +519,31 @@ def test_un_numero_sin_caracteristica_va_al_telefono_y_pide_corregirlo(e):
     assert "característica" in error.value.errores["telefono"]
     r = e.agregar(v, nombre="Julieta", apellido="Martinez", telefono="11 4445 5676")
     assert r.clienta.telefono == "5491144455676"
+
+
+def test_confirmar_a_quien_lo_pidio_conserva_el_texto_de_antes(e):
+    """«viole Ana Ruiz» escrito a mano va a Verificación con Ana sugerida; al confirmarla, el título no pierde «viole»
+    y el turno queda de Ana (sin volver a preguntar, aunque después le cambien algo en el Calendar)."""
+    ana = guardar_clienta(e.repo.conexion, nombre="Ana", apellido="Ruiz", telefono=None)
+    evento = e.evento("viole Ana Ruiz", h("15:00"), h("16:30"))
+    e.sync()
+    v = e.pendiente(MotivoVerificacion.NOMBRE_COMPUESTO)
+    assert v.clienta_sugerida_id == ana.id
+    e.vincular(v, ana.id)
+    assert e.titulo(evento) == "viole Ana Ruiz - Lara" and e.repo.verificaciones() == []
+    assert e.sync(AHORA + timedelta(seconds=15)).verificaciones_nuevas == 0
+    # Le agregan la observación a mano en el Calendar: sigue siendo de Ana y no vuelve a Verificación.
+    e.servicio.eventos[evento]["summary"] = "viole Ana Ruiz - manos - Lara"
+    e.servicio._sellar(e.servicio.eventos[evento])
+    assert e.sync(AHORA + timedelta(seconds=30)).verificaciones_nuevas == 0
+    [g] = e.repo.turnos_con_evento().values()
+    assert g.turno.clienta_id == ana.id and g.turno.servicio == "manos"
+
+
+def test_si_es_otra_clienta_el_titulo_queda_con_su_nombre(e):
+    guardar_clienta(e.repo.conexion, nombre="Ana", apellido="Ruiz", telefono=None)
+    bea = guardar_clienta(e.repo.conexion, nombre="Bea", apellido="Sosa", telefono=None)
+    evento = e.evento("debe mil Ana Ruiz", h("15:00"), h("16:30"))
+    e.sync()
+    e.vincular(e.pendiente(MotivoVerificacion.NOMBRE_COMPUESTO), bea.id)
+    assert e.titulo(evento) == "Bea Sosa - Lara"

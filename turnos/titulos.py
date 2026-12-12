@@ -79,6 +79,11 @@ def separar_texto_previo(nombre: str, clientas: Sequence[Clienta]) -> tuple[str,
     return " ".join(palabras[: len(palabras) - mejor[0]]), mejor[1]
 
 
+def clienta_que_lo_pidio(interp: ResultadoInterpretacion) -> Clienta | None:
+    """«viole Vero Rossi»: la clienta del final, que pidió el turno para otra persona (si el título la trae así)."""
+    return interp.clientas_sugeridas[0] if interp.texto_previo and interp.clientas_sugeridas else None
+
+
 def es_titulo_libre(
     titulo: str,
     empleadas: Sequence[Empleada] = (),

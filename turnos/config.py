@@ -31,6 +31,7 @@ from turnos.modelos import (
     FranjaHoraria,
     HorarioLocal,
     clave_de_nombre,
+    empleada_por_nombre,
 )
 
 DIAS_SEMANA: dict[str, int] = {
@@ -423,7 +424,7 @@ def _parsear_sin_color(data: dict[str, Any], empleadas: list[Empleada]) -> tuple
         return "", None
     if not isinstance(nombre, str) or not isinstance(hasta, str) or not nombre.strip() or not hasta.strip():
         raise ConfigError("sin_color_de (nombre de una empleada) y sin_color_hasta (AAAA-MM-DD) van juntos.")
-    if clave_de_nombre(nombre) not in {clave_de_nombre(e.nombre) for e in empleadas}:
+    if empleada_por_nombre(nombre, empleadas) is None:
         raise ConfigError(f"sin_color_de: no hay una empleada que se llame {nombre!r}.")
     try:
         fecha = date.fromisoformat(hasta.strip())

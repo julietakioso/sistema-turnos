@@ -86,6 +86,7 @@ class VerificacionGuardada:
 
 CLAVE_LIBERADOS = "liberados_en_curso"  # ratos de turnos ya empezados que se movieron (LIBRE al instante)
 
+
 class Repositorio:
     """Acceso a la base local. No hace commit: lo decide quien la usa (una sincronización entera
     o cada escritura en el Calendar), para que un corte deje la base en un estado coherente."""
@@ -401,9 +402,10 @@ class Repositorio:
 
     def liberados_en_curso(self, ahora: datetime) -> list[tuple[int, datetime, datetime]]:
         """Los ratos anotados con ``registrar_liberado`` que todavía no terminaron (los vencidos se descartan)."""
-        vigentes = [(int(e), de_texto(i, self.tz), de_texto(f, self.tz)) for e, i, f in self._liberados()
+        anotados = self._liberados()
+        vigentes = [(int(e), de_texto(i, self.tz), de_texto(f, self.tz)) for e, i, f in anotados
                     if de_texto(f, self.tz) > ahora]
-        if len(vigentes) != len(self._liberados()):
+        if len(vigentes) != len(anotados):
             self.guardar_estado(CLAVE_LIBERADOS, json.dumps([[e, a_texto(i), a_texto(f)] for e, i, f in vigentes]))
         return vigentes
 

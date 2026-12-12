@@ -31,6 +31,7 @@ from turnos.proceso_sync import pedir_sincronizacion
 from turnos.repositorio import LibreGuardado, Repositorio, TurnoGuardado, VerificacionGuardada
 from turnos.telefonos import buscar_duplicado_telefono, separar_telefono_para_formulario
 from turnos.titulos import (
+    clienta_que_lo_pidio,
     interpretar_evento_calendar,
     normalizar_texto_busqueda,
     separar_nombre_apellido,
@@ -154,9 +155,19 @@ def _empleada_clara(repo: Repositorio, config: ConfigSistema, g: TurnoGuardado):
 
 def _titulo_con_clienta(repo: Repositorio, config: ConfigSistema, g: TurnoGuardado, clienta: Clienta,
                         observacion: str | None) -> str | None:
-    """Título estándar con el nombre de la clienta, o None si la empleada del turno no está clara."""
+    """Título estándar con el nombre de la clienta, o None si la empleada del turno no está clara.
+
+    Si el título era «viole Vero Rossi» y se confirma que es de Vero (lo pidió para otra persona), queda el texto
+    de antes: «viole Vero Rossi - Empleada»."""
     emp = _empleada_clara(repo, config, g)
-    return titulo_del_turno(config, emp, clienta.nombre_completo, observacion) if emp else None
+    if emp is None:
+        return None
+    interp = interpretar_evento_calendar(g.titulo, g.color, config.empleadas, repo.clientas())
+    pidio = clienta_que_lo_pidio(interp)
+    nombre = clienta.nombre_completo
+    if pidio is not None and pidio.id == clienta.id:
+        nombre = f"{interp.texto_previo} {nombre}"
+    return titulo_del_turno(config, emp, nombre, observacion)
 
 
 def _cambiar_titulo(cliente: ClienteCalendar | None, g: TurnoGuardado, titulo: str) -> TurnoGuardado:

@@ -435,13 +435,27 @@ class ConfigSistema:
     mensaje_volver: str = MENSAJE_VOLVER
     regalo_cumple: str = REGALO_CUMPLE
     mensaje_cumple: str = MENSAJE_CUMPLE
-    # Resumen de la semana (Nosotras → Avanzados → Resumen): su contraseña (guardada cifrada; si se borra, se crea
-    # una nueva), si llega por mail cada sábado y a qué mail (vacío: el del calendario).
     # Pasaje: el color «predeterminado» del calendario se ve como el de una empleada. Los turnos sin color que
     # empiezan antes de ``sin_color_hasta`` se leen como de ella (``sin_color_de``, su nombre). Desde esa fecha
     # un turno sin color va a Verificación.
     sin_color_de: str = ""
     sin_color_hasta: date | None = None
+    # Resumen de la semana (Nosotras → Avanzados → Resumen): su contraseña (guardada cifrada; si se borra, se crea
+    # una nueva), si llega por mail cada sábado y a qué mail (vacío: el del calendario).
     clave_resumen: str = ""
     resumen_por_mail: bool = True
     mail_resumen: str = ""
+
+
+def empleada_por_nombre(nombre: str, empleadas: Sequence[Empleada]) -> Empleada | None:
+    """La empleada que se llama así (sin importar tildes ni mayúsculas) o, si no hay, la que se llamaba así antes."""
+    clave = clave_de_nombre(nombre)
+    if not clave:
+        return None
+    for e in empleadas:
+        if clave_de_nombre(e.nombre) == clave:
+            return e
+    for e in empleadas:
+        if any(clave_de_nombre(n) == clave for n in e.nombres_anteriores):
+            return e
+    return None
