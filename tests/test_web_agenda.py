@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -711,3 +713,10 @@ def test_un_turno_que_ya_empezo_se_edita_desde_la_pantalla(entorno):
         "inicio": f"{inicio:%H:%M}", "manual": "1", "confirmar": "1", "csrf": _csrf(navegador)})
     assert r.status_code == 302
     assert entorno["repo"].obtener_turno(g.turno.id).turno.fin == inicio + timedelta(minutes=90)
+
+
+def test_el_filtro_por_empleada_tambien_oculta_los_turnos_cortos():
+    """Un turno de menos de 45 min lleva .corto (display: flex), que le ganaba a .oculto: con el filtro de una
+    empleada se seguían viendo los turnos cortos y los huecos de las demás."""
+    css = (Path(__file__).resolve().parents[1] / "turnos" / "web" / "static" / "estilos.css").read_text(encoding="utf-8")
+    assert re.search(r"\.evento\.oculto\s*\{\s*display:\s*none\s*!important", css)
