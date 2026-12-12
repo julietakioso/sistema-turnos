@@ -18,8 +18,9 @@ AHORA = datetime(2026, 12, 6, 19, 40, tzinfo=timezone.utc)
 class GoogleFalso:
     """Hace de iniciar_sesion: pasa la dirección y espera a que la prueba diga cómo termina."""
 
-    def __init__(self, momento: datetime = AHORA) -> None:
+    def __init__(self, momento: datetime = AHORA, vigencia: timedelta | None = timedelta(days=7)) -> None:
         self.momento = momento
+        self.vigencia = vigencia  # None: la app de Google está publicada y la sesión no vence
         self.llamadas = 0
         self.terminar = threading.Event()
         self.error: Exception | None = None
@@ -34,7 +35,7 @@ class GoogleFalso:
         assert self.terminar.wait(5), "la prueba no terminó el inicio de sesión"
         if self.error is not None:
             raise self.error
-        anotar_inicio_de_sesion(rutas, self.momento)
+        anotar_inicio_de_sesion(rutas, self.momento, vigencia=self.vigencia)
 
 
 @pytest.fixture
@@ -139,3 +140,16 @@ def test_aviso_de_permisos_nuevos() -> None:
                            faltan_permisos=True) == AvisoSesion("permisos")
     assert aviso_de_sesion(iniciada=reciente, ahora=AHORA, falta_sesion=True, ultima_pasada=None,
                            faltan_permisos=True) == AvisoSesion("falta")  # primero lo que frena al Calendar
+
+
+
+def test_con_la_app_publicada_no_avisa_que_vence() -> None:
+    iniciada = AHORA - timedelta(days=6)  # en modo Prueba ya estaría por vencer
+    assert aviso_de_sesion(iniciada=iniciada, ahora=AHORA, falta_sesion=False, ultima_pasada=None,
+                           vence=None) is None
+    vence = iniciada + timedelta(days=7)  # lo que dijo Google al dar el permiso
+    assert aviso_de_sesion(iniciada=iniciada, ahora=AHORA, falta_sesion=False, ultima_pasada=None,
+                           vence=vence) == AvisoSesion("por_vencer", vence)
+    # Que falte iniciar sesión o falten permisos se avisa igual.
+    assert aviso_de_sesion(iniciada=iniciada, ahora=AHORA, falta_sesion=True, ultima_pasada=None,
+                           vence=None) == AvisoSesion("falta")

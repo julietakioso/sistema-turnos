@@ -5,7 +5,8 @@ primera vez se abre el navegador para elegir la cuenta y aceptar los permisos, e
 guardado en ``credenciales/token.json`` (ignorado por Git) y después se renueva solo. Con la
 app en modo Producción no vence; en modo Prueba Google lo invalida a los 7 días y
 cargar_credenciales pide volver a iniciar sesión con un mensaje claro. Para avisar antes, se anota
-cuándo se inició sesión (``credenciales/sesion.json``).
+cuándo se inició sesión y cuándo vence (``credenciales/sesion.json``): Google lo dice al dar el permiso
+(``refresh_token_expires_in``, solo si vence). Si no lo dice, la app está publicada y no se avisa.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import tempfile
 import urllib.parse
 import urllib.request
 import webbrowser
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -304,8 +305,21 @@ def iniciar_sesion(
             "Google no devolvió el permiso para renovar la sesión sola. Volvé a iniciar sesión."
         )
     guardar_token(credenciales, rutas.token, scopes_otorgados=otorgados)
-    anotar_inicio_de_sesion(rutas)
+    anotar_inicio_de_sesion(rutas, vigencia=vigencia_del_permiso(flujo))
     return credenciales
+
+
+def vigencia_del_permiso(flujo: Any) -> timedelta | None:
+    """Cuánto dura el permiso que acaba de dar Google, según su respuesta (``refresh_token_expires_in``). Solo
+    viene cuando vence, como en modo Prueba (7 días); si no viene, la app está publicada y la sesión no vence."""
+    respuesta = getattr(getattr(flujo, "oauth2session", None), "token", None)
+    if not isinstance(respuesta, Mapping):
+        return None
+    try:
+        segundos = int(respuesta.get("refresh_token_expires_in"))
+    except (TypeError, ValueError):
+        return None
+    return timedelta(seconds=segundos) if segundos > 0 else None
 
 
 def permisos_que_faltan(rutas: RutasCredenciales, scopes: Sequence[str] = SCOPES_INICIO) -> list[str]:
@@ -325,9 +339,28 @@ def _ruta_sesion(rutas: RutasCredenciales) -> Path:
     return rutas.token.parent / NOMBRE_SESION
 
 
-def anotar_inicio_de_sesion(rutas: RutasCredenciales, momento: datetime | None = None) -> None:
+def anotar_inicio_de_sesion(rutas: RutasCredenciales, momento: datetime | None = None, *,
+                            vigencia: timedelta | None = DURACION_EN_PRUEBA) -> None:
+    """Anota cuándo se inició sesión y cuándo vence (``vigencia`` None: no vence, la app está publicada)."""
     momento = momento or datetime.now(timezone.utc)
-    _escribir_archivo_privado(_ruta_sesion(rutas), json.dumps({"iniciada": momento.isoformat()}) + "\n")
+    vence = (momento + vigencia).isoformat() if vigencia else None
+    _escribir_archivo_privado(_ruta_sesion(rutas), json.dumps({"iniciada": momento.isoformat(), "vence": vence}) + "\n")
+
+
+def vencimiento_de_sesion(rutas: RutasCredenciales) -> datetime | None:
+    """Cuándo vence la sesión de Google: lo que dijo Google al iniciarla. None si no vence (app publicada) o si no
+    se sabe cuándo se inició. Una sesión anotada antes de guardar el vencimiento vence a los 7 días (modo Prueba)."""
+    try:
+        datos = json.loads(_ruta_sesion(rutas).read_text(encoding="utf-8"))
+        if "vence" not in datos:
+            inicio = inicio_de_sesion(rutas)
+            return inicio + DURACION_EN_PRUEBA if inicio else None
+        if datos["vence"] is None:
+            return None
+        momento = datetime.fromisoformat(datos["vence"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return momento if momento.tzinfo else momento.replace(tzinfo=timezone.utc)
 
 
 def inicio_de_sesion(rutas: RutasCredenciales) -> datetime | None:

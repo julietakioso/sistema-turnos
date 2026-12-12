@@ -20,6 +20,7 @@ from turnos.sesion_google import (
     iniciar_sesion,
     inicio_de_sesion,
     permisos_que_faltan,
+    vencimiento_de_sesion,
 )
 
 ESPERA_DIRECCION = 15.0  # lo que la pantalla espera a tener la dirección de Google
@@ -93,6 +94,10 @@ class LoginGoogle:
     def iniciada(self) -> datetime | None:
         return inicio_de_sesion(self.rutas)
 
+    def vence(self) -> datetime | None:
+        """Cuándo vence la sesión (None: no vence, porque la app de Google está publicada, o no se sabe)."""
+        return vencimiento_de_sesion(self.rutas)
+
     def faltan_permisos(self) -> bool:
         """El token guardado es de antes de algún permiso nuevo (mails, hoja de clientas)."""
         return bool(permisos_que_faltan(self.rutas))
@@ -104,13 +109,18 @@ class AvisoSesion:
     vence: datetime | None = None
 
 
+_SEGUN_EL_INICIO = object()  # sin dato de Google: vence a los 7 días (modo Prueba)
+
+
 def aviso_de_sesion(*, iniciada: datetime | None, ahora: datetime, falta_sesion: bool,
-                    ultima_pasada: datetime | None, faltan_permisos: bool = False) -> AvisoSesion | None:
+                    ultima_pasada: datetime | None, faltan_permisos: bool = False,
+                    vence: datetime | None | object = _SEGUN_EL_INICIO) -> AvisoSesion | None:
     """Qué avisar arriba de la pantalla: que falta iniciar sesión, que hay permisos nuevos para aceptar, o que
     vence pronto (modo Prueba: 7 días).
 
-    Si después del vencimiento la sincronización sigue andando, la app de Google está en Producción
-    (la sesión no vence) y no se avisa más.
+    ``vence`` es lo que dijo Google al iniciar sesión: None si no vence (la app está publicada) y no se avisa. Sin
+    ese dato (una sesión de antes), vence a los 7 días; si después de eso la sincronización sigue andando, la app
+    está en Producción y no se avisa más.
     """
     if falta_sesion:
         return AvisoSesion("falta")
@@ -118,7 +128,10 @@ def aviso_de_sesion(*, iniciada: datetime | None, ahora: datetime, falta_sesion:
         return AvisoSesion("permisos")
     if iniciada is None:
         return None
-    vence = iniciada + DURACION_EN_PRUEBA
+    if vence is _SEGUN_EL_INICIO:
+        vence = iniciada + DURACION_EN_PRUEBA
+    if not isinstance(vence, datetime):
+        return None  # la app de Google está publicada: la sesión no vence
     if ultima_pasada is not None and ultima_pasada > vence + MARGEN_SIN_VENCER:
         return None
     if ahora >= vence:
