@@ -394,7 +394,7 @@ class DiaCerrado:
 # Mensaje de los recordatorios por WhatsApp (RF21): {nombre} de la clienta, {dia} («mañana miércoles 9/12» o
 # «el lunes 14/12») y {hora} de su primer turno. Se cambia en Nosotras → Avanzados.
 MENSAJE_RECORDATORIO = "¡Hola, {nombre}! Te recordamos tu turno para {dia} a las {hora}. ¡Te esperamos!"
-MAX_MENSAJE_RECORDATORIO = 500
+MAX_MENSAJE_RECORDATORIO = 1000
 
 # Invitar a volver (Clientas): el mensaje por WhatsApp para las que hace más de un mes que no vienen y no tienen
 # turno, con {nombre} de la clienta y el {descuento} («10%» o «$5.000»). Los dos se cambian en esa pantalla.

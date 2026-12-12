@@ -22,6 +22,10 @@ MARCAS = ("nombre", "dia", "hora")
 GUARDAR_DIAS = 60  # lo ya mandado se guarda dos meses; después no hace falta
 BUSCAR_DIAS = 14  # «el próximo día con turnos» se busca hasta dos semanas adelante
 _MARCA = re.compile(r"\{([^{}]*)\}")
+# Chrome y Edge en Windows no abren la app de WhatsApp con un link de más de 2048 caracteres (y las tildes, los
+# emojis, los espacios y los renglones ocupan varios en el link). Se deja un margen para el nombre y el teléfono.
+MAX_LINK_WHATSAPP = 2000
+_EJEMPLO_MARCA = "x" * 40  # lo que se pone en cada marca para medir: un nombre, un día o un regalo bien largos
 
 
 class MensajeInvalidoError(ValueError):
@@ -173,6 +177,11 @@ def leer_mensaje(texto: str, marcas: tuple[str, ...] = MARCAS) -> str:
     if len(limpio) > MAX_MENSAJE_RECORDATORIO:
         raise MensajeInvalidoError(
             f"Es muy largo: puede tener hasta {MAX_MENSAJE_RECORDATORIO} letras (tiene {len(limpio)})."
+        )
+    if len(generar_link_whatsapp("5491100000000", _MARCA.sub(_EJEMPLO_MARCA, limpio))) > MAX_LINK_WHATSAPP:
+        raise MensajeInvalidoError(
+            "Es muy largo para que WhatsApp lo abra desde el sistema: las tildes, los emojis y los renglones ocupan "
+            "más. Acortalo un poco o sacale algunos emojis."
         )
     raras = [f"{{{m}}}" for m in dict.fromkeys(_MARCA.findall(limpio)) if _clave_de_marca(m) not in marcas]
     if raras:
