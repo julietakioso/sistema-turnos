@@ -767,7 +767,20 @@ form[data-esperando] .boton[disabled], .ingreso.enviando .boton[disabled] { back
 .fila-importar.con-error { border-color: var(--error); background: var(--error-suave); }
 .fila-importar:has(input.elegir:not(:checked)) { opacity: 0.7; }
 .pie-importar { display: flex; flex-wrap: wrap; gap: 8px; }
+.grupo-importar { display: grid; gap: 8px; }
+/* Los contactos del celular sin turnos: aparte, con buscador (pueden ser cientos). */
+.contactos-sin-turnos { margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--borde); }
+.contactos-sin-turnos h2 { font-size: 1.1rem; margin: 0; }
+.contactos-sin-turnos h2 .cuantos { font-weight: 600; color: var(--texto-suave); }
+.contactos-sin-turnos .ayuda { margin: 0; }
+.herramientas-contactos { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
+.buscar-contactos { font: inherit; flex: 1 1 240px; max-width: 420px; min-height: 44px; padding: 0.45rem 0.8rem; border: 1px solid var(--borde); border-radius: 10px; background: var(--superficie); }
+.buscar-contactos:focus-visible { outline: 2px solid var(--acento); outline-offset: 1px; }
+.contactos-sin-turnos .sin-resultados { margin: 0; }
+/* Con una lista larga, el botón para agregar queda siempre a mano, abajo. */
+.revision .pie-importar { position: sticky; bottom: 0; z-index: 2; margin: 0 -1.5rem -1.5rem; padding: 12px 1.5rem; background: var(--superficie); border-top: 1px solid var(--borde); border-radius: 0 0 var(--radio) var(--radio); }
 @media (max-width: 600px) {
+  .revision .pie-importar { margin: 0 -1.1rem -1.1rem; padding: 12px 1.1rem; }
   .fila-importar { grid-template-columns: 22px minmax(0, 1fr) minmax(0, 1fr); }
   .fila-importar input[type="tel"] { grid-column: 2 / -1; }
   .fila-importar .ya { grid-column: 2 / -1; }

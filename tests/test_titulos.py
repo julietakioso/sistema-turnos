@@ -7,9 +7,11 @@ import pytest
 from turnos.modelos import Clienta, Empleada, FranjaHoraria, MotivoVerificacion
 from turnos.titulos import (
     TipoEventoCalendar,
+    buscar_clientas_parecidas,
     es_titulo_libre,
     formatear_titulo_estandar,
     interpretar_evento_calendar,
+    normalizar_texto_busqueda,
     separar_nombre_apellido,
 )
 
@@ -374,3 +376,56 @@ def test_dos_clientas_con_el_mismo_nombre_no_se_adivinan() -> None:
     clientas = [*_clientas(), Clienta(id=13, nombre="Lucía", apellido="Gómez", telefono=None)]
     r = interpretar_evento_calendar("viole Lucía Gómez - Elena", "1", _empleadas(), clientas)
     assert r.texto_previo is None and r.motivos_verificacion
+
+
+def _parecidas_comparando_todas(nombre_buscado, clientas, limite=5, umbral_minimo=0.45):  # noqa: ANN001, ANN202
+    """Como era buscar_clientas_parecidas antes de acelerarla: compara con todas, una por una."""
+    from difflib import SequenceMatcher
+
+    objetivo = normalizar_texto_busqueda(nombre_buscado)
+    if not objetivo:
+        return None, ()
+    exactas, puntuadas = [], []
+    tokens_objetivo = set(objetivo.split())
+    for clienta in clientas:
+        candidato = normalizar_texto_busqueda(clienta.nombre_completo)
+        if candidato == objetivo:
+            exactas.append(clienta)
+            continue
+        ratio = SequenceMatcher(None, objetivo, candidato).ratio()
+        tokens_cand = set(candidato.split())
+        if tokens_objetivo and tokens_cand:
+            solapamiento = len(tokens_objetivo & tokens_cand) / max(len(tokens_objetivo), len(tokens_cand))
+            puntaje = max(ratio, 0.55 * ratio + 0.45 * solapamiento)
+        else:
+            puntaje = ratio
+        if puntaje >= umbral_minimo:
+            puntuadas.append((puntaje, clienta))
+    if len(exactas) == 1:
+        return exactas[0], (exactas[0],)
+    if len(exactas) > 1:
+        return None, tuple(exactas[:limite])
+    puntuadas.sort(key=lambda item: (-item[0], normalizar_texto_busqueda(item[1].nombre_completo)))
+    return None, tuple(c for _, c in puntuadas[:limite])
+
+
+def test_buscar_parecidas_da_lo_mismo_que_comparar_con_todas():
+    """La búsqueda se saltea las que no pueden quedar entre las parecidas (para que la sincronización no tarde con
+    cientos de clientas), pero el resultado tiene que ser exactamente el mismo."""
+    import random
+
+    rnd = random.Random(7)
+    nombres = ["Ana", "Ána", "Bea", "Caro", "Carolina", "Dana", "Juli", "Julieta", "Lu", "Lucía", "Mica", "Micaela",
+               "Pau", "Paula", "Sofi", "Sofía", "Vero", "Verónica", "Zoe", "María José", "Ana Laura"]
+    apellidos = ["Ruiz", "Ríos", "Rossi", "Gómez", "Gomez", "Paz", "Pazos", "Kioso", "Kiosso", "Fernández",
+                 "Fernandez", "de la Fuente", "", "Sosa", "Sossa", "Pérez", "Peralta"]
+    for vuelta in range(300):
+        clientas = [Clienta(id=i, nombre=rnd.choice(nombres), apellido=rnd.choice(apellidos))
+                    for i in range(rnd.randint(0, 60))]
+        buscado = f"{rnd.choice(nombres)} {rnd.choice(apellidos)}".strip()
+        if vuelta % 5 == 0:
+            buscado = buscado.upper()
+        limite = rnd.choice([1, 3, 5, 5, 5, 8])
+        umbral = rnd.choice([0.45, 0.45, 0.6, 0.85])
+        esperado = _parecidas_comparando_todas(buscado, clientas, limite, umbral)
+        assert buscar_clientas_parecidas(buscado, clientas, limite, umbral) == esperado, (buscado, limite, umbral)

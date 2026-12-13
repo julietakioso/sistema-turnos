@@ -256,3 +256,114 @@ def test_un_turno_que_pidio_una_clienta_para_otra_persona_no_propone_una_clienta
     b = buscar_en_calendar(repo, ClienteCalendar(servicio_falso, "cal-prueba", TZ), CONFIG, ahora=AHORA)
     assert [(c.nombre, c.apellido) for c in b.candidatas] == [("Bea", "Sosa")]
     conexion.close()
+
+
+# --- Contactos sin turnos ------------------------------------------------------------------------
+
+
+def _vcf(*contactos: tuple[str, str | None]) -> bytes:
+    """Una lista como la que se exporta de iCloud (vCard 3.0, con «item1.TEL»)."""
+    partes = []
+    for nombre, telefono in contactos:
+        tel = f"item1.TEL;type=pref:{telefono}\n" if telefono else "EMAIL:proveedor@ejemplo.com\n"
+        partes.append(f"BEGIN:VCARD\nVERSION:3.0\nPRODID:-//Apple Inc.//iPhone OS 18.1//EN\nFN:{nombre}\n{tel}"
+                      "END:VCARD\n")
+    return "".join(partes).encode("utf-8")
+
+
+def test_los_contactos_sin_turnos_van_aparte_sin_tildar(e):
+    guardar_clienta(e["conexion"], nombre="Bea", apellido="Sosa", telefono="1155667788")
+    guardar_clienta(e["conexion"], nombre="Caro", apellido="Gómez", telefono=None)
+    guardar_clienta(e["conexion"], nombre="Jorgelina", apellido="Kioso", telefono=None)
+    ev = e["evento"]
+    ev("Ana Ruiz - Lara", date(2026, 11, 27))
+    ev("Dana Paz 1133334444 - Lara", date(2026, 11, 26))
+    ev("Mica - Lara", date(2026, 11, 25))
+    contactos = leer_contactos("iCloud vCards.vcf", _vcf(
+        ("Ana Ruiz uñas", "11 2233 4455"),  # es Ana Ruiz, de los turnos: completa su teléfono arriba
+        ("Dana Paz", "11 3333 4444"),  # su teléfono está en el turno
+        ("Bea Sosa (clienta)", "+54 9 11 5566-7788"),  # su teléfono ya es de Bea, de la lista
+        ("Caro Gómez", "11 9999 0000"),  # ya está en la lista (sin teléfono)
+        ("Mica Ferreyra", "11 4444 1111"),
+        ("Mica Torres", "11 4444 2222"),
+        ("Jorgelina Kiosso", "11 7777 8888"),  # ¿Jorgelina Kioso, de la lista, escrita distinto?
+        ("Zoe Paz", "11 6666 5555"),
+        ("Zoe Paz", "11 6666 5555"),  # repetida en la lista: una sola vez
+        ("Zoe Pazos", "11 6666 5555"),  # otro nombre con el mismo teléfono
+        ("Vero 💅", "11 1212 3434"),
+        ("Esmaltes Proveedor", None),  # sin teléfono no sirve
+        ("Lu de la Fuente", "11 2323 4545"),
+        ("Sofi Benítez cejas", "11 8989 7878"),
+    ))
+
+    b = _buscar(e, contactos=contactos)
+    arriba = {(c.nombre, c.apellido): c for c in b.candidatas}
+    assert set(arriba) == {("Ana", "Ruiz"), ("Dana", "Paz"), ("Mica", "")}
+    assert (arriba[("Ana", "Ruiz")].telefono, arriba[("Ana", "Ruiz")].origen) == ("+54 9 11 2233-4455", "contactos")
+    assert arriba[("Mica", "")].telefono == "" and "2 contactos" in arriba[("Mica", "")].nota
+
+    assert [(c.nombre, c.apellido, c.telefono) for c in b.sin_turnos] == [
+        ("Jorgelina", "Kiosso", "+54 9 11 7777-8888"),
+        ("Lu de", "la Fuente", "+54 9 11 2323-4545"),  # con cuatro palabras se avisa que lo revise
+        ("Mica", "Ferreyra", "+54 9 11 4444-1111"),
+        ("Mica", "Torres", "+54 9 11 4444-2222"),
+        ("Sofi", "Benítez", "+54 9 11 8989-7878"),
+        ("Vero", "", "+54 9 11 1212-3434"),
+        ("Zoe", "Paz", "+54 9 11 6666-5555"),
+        ("Zoe", "Pazos", "+54 9 11 6666-5555"),
+    ]
+    assert not any(c.elegida for c in b.sin_turnos)
+    assert all(c.sin_turnos and c.origen == "contactos" for c in b.sin_turnos)
+    assert b.sin_turnos_afuera == 0 and b.contactos == 14
+    fila = {(c.nombre, c.apellido): c for c in b.sin_turnos}
+    assert "Se parece a Jorgelina Kioso, que ya está en la lista" in fila[("Jorgelina", "Kiosso")].nota
+    assert "nombre y qué en apellido" in fila[("Lu de", "la Fuente")].nota
+    assert "Puede ser Mica, de los turnos" in fila[("Mica", "Ferreyra")].nota
+    assert fila[("Zoe", "Paz")].nota == "" and fila[("Zoe", "Pazos")].nota == "Mismo teléfono que Zoe Paz."
+    assert fila[("Vero", "")].en_contactos == "Vero 💅"
+    assert fila[("Sofi", "Benítez")].en_contactos == "Sofi Benítez cejas"
+    assert fila[("Zoe", "Paz")].en_contactos == ""
+    assert e["servicio"].llamadas_de("insert") == [] and e["servicio"].llamadas_de("patch") == []
+
+
+def test_sin_lista_de_contactos_no_hay_contactos_sin_turnos(e):
+    e["evento"]("Ana Ruiz - Lara", date(2026, 11, 27))
+    b = _buscar(e)
+    assert [c.nombre for c in b.candidatas] == ["Ana"] and b.sin_turnos == [] and b.sin_turnos_afuera == 0
+
+
+def test_una_lista_enorme_entra_hasta_el_maximo_de_filas(e, monkeypatch):
+    import turnos.importar as importar
+
+    monkeypatch.setattr(importar, "MAX_FILAS_IMPORTAR", 3)
+    e["evento"]("Ana Ruiz - Lara", date(2026, 11, 27))
+    contactos = leer_contactos("contactos.vcf", _vcf(*[(f"Clienta {letra}", f"11 5000 000{i}")
+                                                       for i, letra in enumerate("ABCDE")]))
+    b = _buscar(e, contactos=contactos)
+    assert len(b.candidatas) == 1 and [c.apellido for c in b.sin_turnos] == ["A", "B"] and b.sin_turnos_afuera == 3
+
+
+def test_agrega_los_contactos_elegidos(e):
+    nuevas, telefonos = guardar_importacion(e["conexion"], {3: Fila("Zoe", "Paz", "+54 9 11 6666-5555")})
+    assert (nuevas, telefonos) == (1, 0)
+    assert [(c.nombre_completo, c.telefono) for c in listar_clientas(e["conexion"])] == [("Zoe Paz", "5491166665555")]
+
+
+def test_se_parecen_da_lo_mismo_que_difflib():
+    """Las cotas se calculan sin armar el comparador (por rapidez), pero el resultado es el mismo de siempre."""
+    import random
+    from difflib import SequenceMatcher
+
+    from turnos.importar import PARECIDO, _se_parecen
+
+    rnd = random.Random(5)
+    nombres = ["jorgelina kioso", "jorgelina kiosso", "pau rios", "paula rios", "ana ruiz", "ana rios", "sofi benitez",
+               "sofia benitez", "bea sosa", "bea sossa", "maria jose perez", "", "lu"]
+    for _ in range(3000):
+        a, b = rnd.choice(nombres), rnd.choice(nombres)
+        if rnd.random() < 0.5 and b:  # una letra de más, de menos o cambiada
+            i = rnd.randrange(len(b))
+            b = b[:i] + rnd.choice(["", "s", "a", "e", b[i] * 2]) + b[i + 1:]
+        m = SequenceMatcher(None, a, b)
+        esperado = m.real_quick_ratio() >= PARECIDO and m.quick_ratio() >= PARECIDO and m.ratio() >= PARECIDO
+        assert _se_parecen(a, b) == esperado, (a, b)

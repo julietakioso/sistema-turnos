@@ -92,6 +92,7 @@ from turnos.config import (
 )
 from turnos.editar import TurnoEditado, TurnoParaEditar, editar_turno, turno_para_editar
 from turnos.importar import (
+    MAX_FILAS_IMPORTAR,
     MAX_MESES_ATRAS,
     MESES_ATRAS,
     ArchivoDeContactosError,
@@ -1449,6 +1450,10 @@ def crear_app(
         return f"{_DIAS_SEMANA[d.weekday()]} {d.day}/{d.month}" if d else ""
 
     def _fila_importar(c: Candidata) -> dict:
+        if c.sin_turnos:  # de la lista de contactos, sin turnos: va aparte
+            return {"nombre": c.nombre, "apellido": c.apellido, "telefono": c.telefono, "elegida": c.elegida,
+                    "clienta_id": "", "nota": c.nota, "ejemplo": "", "contacto": True,
+                    "info": f"En contactos: «{c.en_contactos}»" if c.en_contactos else ""}
         partes = [f"{c.turnos} turno{'s' if c.turnos != 1 else ''}"]
         if c.ultimo:
             partes.append(f"vino el {_dia_corto(c.ultimo)}")
@@ -1457,7 +1462,8 @@ def crear_app(
         if c.origen:
             partes.append("teléfono del turno" if c.origen == "turno" else "teléfono de la lista de contactos")
         return {"nombre": c.nombre, "apellido": c.apellido, "telefono": c.telefono, "elegida": c.elegida,
-                "clienta_id": c.clienta_id or "", "nota": c.nota, "info": ", ".join(partes), "ejemplo": c.ejemplo}
+                "clienta_id": c.clienta_id or "", "nota": c.nota, "info": ", ".join(partes), "ejemplo": c.ejemplo,
+                "contacto": False}
 
     def _resumen_importar(b: Busqueda) -> str:
         nuevas = sum(1 for c in b.candidatas if not c.clienta_id)
@@ -1473,11 +1479,18 @@ def crear_app(
             texto += "."
         if b.contactos:
             texto += f" La lista de contactos tiene {b.contactos}."
+        if b.sin_turnos:
+            texto += " Los que tienen teléfono y no están en los turnos ni en la lista van abajo, sin tildar."
+        if b.sin_turnos_afuera:
+            texto += (f" Son muchos: van los primeros {len(b.sin_turnos)} por nombre ({b.sin_turnos_afuera} no"
+                      " entraron; después de agregar, buscá de nuevo).")
         return texto
 
     def _mostrar_importar(**datos):  # noqa: ANN202
         cfg = config_vigente()
         datos.setdefault("errores", {})
+        for i, fila in enumerate(datos.get("filas") or []):
+            fila["i"] = i  # el número de fila del formulario (las de los turnos y después los contactos)
         return render_template("clientas_importar.html", pestana_activa="clientas", meses=MESES_ATRAS,
                                opciones_meses=range(1, MAX_MESES_ATRAS + 1),
                                hasta_cuando=texto_semanas(cfg.semanas_libre_adelante), **datos)
@@ -1508,16 +1521,17 @@ def crear_app(
         except NoSePuedeAgendar as exc:
             return _mostrar_importar(paso="buscar", error=str(exc)), 503
         return _mostrar_importar(paso="revisar", resumen=_resumen_importar(busqueda),
-                                 filas=[_fila_importar(c) for c in busqueda.candidatas])
+                                 filas=[_fila_importar(c) for c in (*busqueda.candidatas, *busqueda.sin_turnos)])
 
     @app.post("/clientas/importar/guardar")
     def importar_clientas_guardar():  # noqa: ANN202
         f = request.form
         filas, elegidas = [], {}
-        for i in range(min(f.get("total", type=int) or 0, 3000)):
+        for i in range(min(f.get("total", type=int) or 0, MAX_FILAS_IMPORTAR)):
             fila = {k: f.get(f"f{i}-{k}", "") for k in ("nombre", "apellido", "telefono", "clienta_id", "nota", "info",
                                                          "ejemplo")}
             fila["elegida"] = f.get(f"f{i}-elegida") == "1"
+            fila["contacto"] = f.get(f"f{i}-contacto") == "1"
             filas.append(fila)
             if fila["elegida"]:
                 cid = str(fila["clienta_id"])
