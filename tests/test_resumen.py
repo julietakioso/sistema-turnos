@@ -199,29 +199,29 @@ def test_la_tendencia_no_va_antes_de_que_se_usara_el_sistema(repo):
 
 
 # ---------------------------------------------------------------- el mail de cada sábado
-def test_el_resumen_sale_cuando_termina_el_ultimo_turno_del_sabado(repo):
-    """Así llega mientras la PC sigue prendida: antes esperaba 2 horas y ya la habían apagado."""
+def test_el_resumen_sale_45_minutos_despues_del_ultimo_turno_del_sabado(repo):
+    """Así llega mientras la PC sigue prendida: antes esperaba 2 horas desde que empezaba y ya la habían apagado."""
     sabado = date(2026, 12, 12)
     assert momento_del_resumen(repo, sabado) == _momento(sabado, "17:00")  # sin turnos
     _turno(repo, sabado, "14:00", "15:00")
     _turno(repo, sabado, "15:00", "16:00", empleada=2)
     _turno(repo, sabado, "19:00", "20:00", estado=EstadoTurno.CANCELADO)  # cancelado: no cuenta
     _turno(repo, date(2026, 12, 13), "10:00", "11:00")  # el domingo no cuenta
-    assert momento_del_resumen(repo, sabado) == _momento(sabado, "16:00")
+    assert momento_del_resumen(repo, sabado) == _momento(sabado, "16:45")
     _turno(repo, sabado, "15:30", "18:00")  # uno largo: espera a que termine
-    assert momento_del_resumen(repo, sabado) == _momento(sabado, "18:00")
+    assert momento_del_resumen(repo, sabado) == _momento(sabado, "18:45")
 
 
 def test_cada_sabado_una_vez_y_si_la_pc_estaba_apagada_sale_al_prenderla(repo):
     _turno(repo, date(2026, 12, 12), "15:00", "16:00")
     assert mandar_si_toca(repo, CONFIG, _momento(date(2026, 12, 10), "10:00")) is None  # la primera vez solo mira
     assert leer_mandado(repo)["sabado"] == "2026-12-05" and not sin_mandar(repo)
-    assert mandar_si_toca(repo, CONFIG, _momento(date(2026, 12, 12), "15:59")) is None  # el turno no terminó
-    correo_id = mandar_si_toca(repo, CONFIG, _momento(date(2026, 12, 12), "16:00"))
+    assert mandar_si_toca(repo, CONFIG, _momento(date(2026, 12, 12), "16:44")) is None  # terminó a las 16
+    correo_id = mandar_si_toca(repo, CONFIG, _momento(date(2026, 12, 12), "16:45"))
     c = obtener(repo, correo_id)
     assert c.asunto == "Resumen de la semana (7/12 al 12/12)" and c.destino is None
     assert c.adjunto_nombre == "Resumen semana 07-12 al 12-12-2026.pdf" and c.adjunto.startswith(b"%PDF-1.4")
-    assert "• 1 turno (" in c.cuerpo and "cada sábado, cuando termina el último turno" in c.cuerpo
+    assert "• 1 turno (" in c.cuerpo and "cada sábado, 45 minutos después del último turno" in c.cuerpo
     assert "Así fue la semana" in c.cuerpo  # ya terminó: no «va»
     assert mandar_si_toca(repo, CONFIG, _momento(date(2026, 12, 12), "17:30")) is None  # ya salió
     # El sábado 19 la PC estuvo apagada: sale el lunes, apenas se prende (solo el de esa semana).

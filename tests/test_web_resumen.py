@@ -245,7 +245,7 @@ def test_opciones_del_mail(navegador, ruta_config):
     config = cargar_config(ruta_config)
     assert (config.resumen_por_mail, config.mail_resumen) == (True, "")
     assert "resumen_por_mail" not in ruta_config.read_text(encoding="utf-8")  # lo de siempre no se escribe
-    assert "Cada sábado, cuando termina el último turno, el de la semana llega solo a" in _texto(
+    assert "Cada sábado, 45 minutos después del último turno, el de la semana llega solo a" in _texto(
         navegador.get("/nosotras/resumen"))
 
 

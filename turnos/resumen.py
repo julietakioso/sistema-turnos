@@ -2,8 +2,8 @@
 
 Sale de lo que anota el sistema: los turnos, las clientas que se agregaron a la lista, los mensajes de Invitar a
 volver (y si después volvieron, con qué descuento) y los saludos de cumpleaños. La semana va de lunes a sábado: el
-domingo no cuenta para nada (tampoco en el mes). El sábado, cuando termina el último turno (sin turnos, a las 17),
-llega por mail con el PDF.
+domingo no cuenta para nada (tampoco en el mes). El sábado, 45 minutos después de que termina el último turno (sin
+turnos, a las 17), llega por mail con el PDF.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto
          "noviembre", "diciembre")
 SABADO, DOMINGO = 5, 6
 HORA_SIN_TURNOS = time(17)  # si el sábado no hubo turnos
+DESPUES_DEL_ULTIMO = timedelta(minutes=45)  # el resumen sale 45 minutos después de que termina el último turno
 CLAVE_MANDADO = "resumen_mandado"  # en estado_sync: el último sábado que ya se mandó (o se dio por visto)
 SIN_EMPLEADA = "Sin empleada"
 COLOR_SIN_DATO = "#a38a97"  # el gris de la agenda para un color que no se conoce
@@ -449,13 +450,14 @@ def lista_de_nombres(nombres: list[str], maximo: int = 40) -> str:
 
 # ---------------------------------------------------------------- el mail de cada sábado
 def momento_del_resumen(repo: Repositorio, sabado: date) -> datetime:
-    """El sábado, cuando termina el último turno: ya terminaron todas y la PC sigue prendida (si se apaga antes,
-    sale apenas se prende). Si el último se corre o se agrega otro, espera a ese. Sin turnos ese sábado, a las 17."""
+    """El sábado, 45 minutos después de que termina el último turno: ya terminaron todas y la PC sigue prendida
+    (si se apaga antes, sale apenas se prende). Si el último se corre o se agrega otro, espera a ese. Sin turnos ese
+    sábado, a las 17."""
     desde = datetime.combine(sabado, time(0), tzinfo=repo.tz)
     turnos = [g.turno for g in repo.turnos_entre(desde, desde + timedelta(days=1)) if g.turno.inicio >= desde]
     if not turnos:
         return datetime.combine(sabado, HORA_SIN_TURNOS, tzinfo=repo.tz)
-    return max(t.fin for t in turnos)
+    return max(t.fin for t in turnos) + DESPUES_DEL_ULTIMO
 
 
 def ultimo_sabado(hoy: date) -> date:
@@ -547,7 +549,7 @@ def cuerpo_del_mail(r: Resumen, *, automatico: bool = True) -> str:
     lista = "\n".join(f"• {x}" for x in renglones)
     titulo = p.titulo[0].lower() + p.titulo[1:]
     cual = f"la {titulo}" if p.tipo == "semana" else titulo
-    pie = ("Este mail lo manda AgenditaMia cada sábado, cuando termina el último turno. Se apaga en Nosotras → "
+    pie = ("Este mail lo manda AgenditaMia cada sábado, 45 minutos después del último turno. Se apaga en Nosotras → "
            "Avanzados → Resumen." if automatico else "Lo mandaron a mano desde AgenditaMia (Nosotras → Avanzados → "
            "Resumen).")
     verbo = "va" if r.en_curso else "fue"
