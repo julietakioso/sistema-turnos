@@ -169,6 +169,8 @@ def test_muestra_la_semana_y_el_mes_y_se_navega(navegador, tmp_path, ruta_config
     repo = Repositorio(conectar(tmp_path / "turnos.db"), TZ)
     repo.sincronizar_empleadas(cargar_config(ruta_config).empleadas)
     ana = guardar_clienta(repo.conexion, nombre="Ana", apellido="Pérez", telefono=None)
+    # Nueva de esta semana aunque la prueba corra un domingo (el domingo no cuenta: sería de ninguna).
+    repo.conexion.execute("UPDATE clientas SET fecha_alta = ? WHERE id = ?", (semana_de(hoy).desde.isoformat(), ana.id))
     inicio = datetime.combine(semana_de(hoy).desde, time(10), tzinfo=TZ)
     repo.insertar_turno(Turno(inicio=inicio, fin=inicio + timedelta(hours=1), empleada_id=1, clienta_id=ana.id),
                         "Turno", None, ORIGEN_CALENDAR)
@@ -243,6 +245,8 @@ def test_opciones_del_mail(navegador, ruta_config):
     config = cargar_config(ruta_config)
     assert (config.resumen_por_mail, config.mail_resumen) == (True, "")
     assert "resumen_por_mail" not in ruta_config.read_text(encoding="utf-8")  # lo de siempre no se escribe
+    assert "Cada sábado, cuando termina el último turno, el de la semana llega solo a" in _texto(
+        navegador.get("/nosotras/resumen"))
 
 
 def test_invitar_a_volver_anota_con_que_descuento(navegador, tmp_path):

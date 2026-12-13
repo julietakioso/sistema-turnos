@@ -309,7 +309,7 @@ class ProcesoSync:
             self._tomar_turno(repo)
 
     def _armar_resumen(self, repo: Repositorio) -> None:
-        """El sábado, 2 horas después del último turno: el resumen de la semana va a la cola de mails (sale
+        """El sábado, cuando termina el último turno: el resumen de la semana va a la cola de mails (sale
         enseguida, en ``_mandar_correos``). Nunca frena la sincronización."""
         if self.simular or self.fabrica_correo is None:
             return

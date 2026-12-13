@@ -210,7 +210,7 @@
       <button type="submit" class="boton">Mandarlo por mail</button>
     </form>
   </div>
-  <p class="texto-suave mail-semanal">{% if por_mail %}Cada sábado, 2 horas después del último turno, el de la semana llega solo a <b>{{ destino or 'la cuenta de Google del sistema' }}</b>, con el PDF.{% else %}El de cada semana no llega por mail: está apagado.{% endif %}</p>
+  <p class="texto-suave mail-semanal">{% if por_mail %}Cada sábado, cuando termina el último turno, el de la semana llega solo a <b>{{ destino or 'la cuenta de Google del sistema' }}</b>, con el PDF.{% else %}El de cada semana no llega por mail: está apagado.{% endif %}</p>
   {% if mail_semanal %}<p class="estado-mail-resumen {{ mail_semanal.tipo }}">{{ mail_semanal.texto }}</p>{% endif %}
   <details class="opciones-resumen"{% if errores_opciones or errores_clave %} open{% endif %}>
     <summary>Opciones del mail y la contraseña</summary>
