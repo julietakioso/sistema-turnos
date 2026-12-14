@@ -51,6 +51,9 @@ from turnos.config import ConfigSistema, empleadas_de_ejemplo
 from turnos.local import DIAS_PLURAL, cierres_del_local, ultimo_inicio_del_dia
 from turnos.modelos import BloqueLibre, Bloqueo, Empleada, EstadoTurno, EstadoVerificacion, Intervalo, MotivoVerificacion, Turno
 from turnos.repositorio import (
+    DECISION_CLIENTA,
+    DECISION_DEJAR,
+    DECISION_IGNORAR,
     ORIGEN_CALENDAR,
     ORIGEN_SISTEMA,
     PROP_CLIENTA,
@@ -59,6 +62,7 @@ from turnos.repositorio import (
     RESTO_DE_LIBRE_EXTRA,
     PROP_ORIGEN,
     BloqueoGuardado,
+    DecisionSoloLectura,
     LibreGuardado,
     Repositorio,
     TurnoGuardado,
@@ -87,6 +91,14 @@ MOTIVOS_DE_TITULO = frozenset({
     MotivoVerificacion.CONFLICTO_EMPLEADA,
     MotivoVerificacion.SIN_COLOR,
     MotivoVerificacion.TITULO_INVALIDO,
+    MotivoVerificacion.TELEFONO_EXISTENTE,
+    MotivoVerificacion.TELEFONO_NUEVO,
+})
+
+# Los de la clienta del turno (los mismos que resuelve Verificación con «Agregar clienta», «Es otra clienta»…).
+MOTIVOS_DE_LA_CLIENTA = frozenset({
+    MotivoVerificacion.NOMBRE_DESCONOCIDO,
+    MotivoVerificacion.NOMBRE_COMPUESTO,
     MotivoVerificacion.TELEFONO_EXISTENTE,
     MotivoVerificacion.TELEFONO_NUEVO,
 })
@@ -187,6 +199,8 @@ class Sincronizador:
         self._equivalencias = self._leer_equivalencias()
         self.empleadas = [self._con_equivalentes(e) for e in config.empleadas]
         self._por_id = {e.id: e for e in self.empleadas}
+        self._decisiones: dict[str, DecisionSoloLectura] = {}
+        self._ids_clientas: set[int] = set()
 
     @property
     def escribe_en_calendar(self) -> bool:
@@ -215,6 +229,8 @@ class Sincronizador:
             eventos = [e for e in self.cliente.listar_eventos(ahora, self._hasta) if self._relevante(e)]
             self._r.eventos_leidos = len(eventos)
             self._clientas = self.repo.clientas()
+            self._ids_clientas = {c.id for c in self._clientas}
+            self._decisiones = self.repo.decisiones_solo_lectura(ahora)
             self._turnos = self.repo.turnos_con_evento()
             self._con_pendientes_de_titulo = {
                 i for v in self.repo.verificaciones() if v.motivo in MOTIVOS_DE_TITULO for i in v.turno_ids
@@ -406,6 +422,13 @@ class Sincronizador:
         propia = ev.propiedades.get(PROP_CLIENTA, "")
         if del_sistema and propia.isdigit() and int(propia) in {c.id for c in self._clientas}:
             clienta_id = int(propia)
+        servicio, estado = interp.servicio, EstadoTurno.ACTIVO
+        # Lo que se eligió en Verificación en solo lectura (antes del Pase al local), si el título sigue igual.
+        decision = None if del_sistema else self._decision(ev.id, ev.titulo)
+        if decision is not None and decision.tipo == DECISION_CLIENTA:
+            clienta_id, servicio = decision.clienta_id, decision.servicio
+        elif decision is not None and decision.tipo == DECISION_IGNORAR:
+            estado = EstadoTurno.IGNORADO
         turno = Turno(
             inicio=ev.inicio,
             fin=ev.fin,
@@ -413,13 +436,17 @@ class Sincronizador:
             empleada_id=interp.empleada.id if interp.empleada else None,
             empleada_conflicto_id=interp.empleada_conflicto.id if interp.empleada_conflicto else None,
             evento_google_id=ev.id,
-            servicio=interp.servicio,
+            servicio=servicio,
+            estado=estado,
             grupo_id=(ev.propiedades.get(PROP_GRUPO) or None) if del_sistema else None,
         )
         guardado = self.repo.insertar_turno(turno, ev.titulo, ev.color, ORIGEN_SISTEMA if del_sistema else ORIGEN_CALENDAR)
         self._turnos[ev.id] = guardado
         self._r.turnos_nuevos += 1
         self._accion(f"{'LIBRE ocupado' if sobre_libre else 'Turno nuevo'}: {_describir_evento(ev)}")
+        if estado == EstadoTurno.IGNORADO:  # se ignoró en Verificación: no ocupa a nadie ni pide revisión
+            self._fechas_revisar.add(ev.inicio.date())
+            return
         if not del_sistema:
             # Los que agenda el sistema ya salen bien; si la clienta no estaba en la lista, el pendiente
             # lo crea el sistema al agendar (en Dos juntos, uno solo para los dos turnos).
@@ -590,11 +617,25 @@ class Sincronizador:
 
     def _motivos_del_titulo(self, g: TurnoGuardado, interp: ResultadoInterpretacion) -> tuple[MotivoVerificacion, ...]:
         """Los pendientes que pide el título. «viole Vero Rossi» en un turno que ya es de Vero (lo agendó el sistema
-        con «Lo pidió otra persona», o se confirmó en Verificación) no vuelve a preguntar por la clienta."""
+        con «Lo pidió otra persona», o se confirmó en Verificación) no vuelve a preguntar por la clienta. Tampoco
+        uno cuya clienta se eligió (o se dejó así) en Verificación en solo lectura, si el título sigue igual."""
         if self._es_de_quien_lo_pidio(g.turno.clienta_id, interp):
             de_clienta = {MotivoVerificacion.NOMBRE_COMPUESTO, MotivoVerificacion.NOMBRE_DESCONOCIDO}
             return tuple(m for m in interp.motivos_verificacion if m not in de_clienta)
+        decision = self._decision(g.turno.evento_google_id, g.titulo)
+        if decision is not None and decision.tipo in (DECISION_CLIENTA, DECISION_DEJAR):
+            return tuple(m for m in interp.motivos_verificacion if m not in MOTIVOS_DE_LA_CLIENTA)
         return interp.motivos_verificacion
+
+    def _decision(self, evento_id: str | None, titulo: str | None) -> DecisionSoloLectura | None:
+        """Lo que se eligió en Verificación en solo lectura para ese evento, si el título sigue siendo el de entonces
+        (y la clienta sigue en la lista)."""
+        decision = self._decisiones.get(evento_id or "")
+        if decision is None or decision.titulo != titulo:
+            return None
+        if decision.tipo == DECISION_CLIENTA and decision.clienta_id not in self._ids_clientas:
+            return None
+        return decision
 
     def _crear_verificacion(self, motivo: MotivoVerificacion, g: TurnoGuardado, titulo: str, *,
                             clienta_sugerida_id: int | None = None, firma: str | None = None,

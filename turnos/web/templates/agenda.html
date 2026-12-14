@@ -207,6 +207,7 @@
     {% for categoria, mensaje in get_flashed_messages(with_categories=true) if categoria.startswith('verif') %}
       <div class="mensaje {{ 'error' if categoria == 'verif-error' else 'exito' }}" role="status">{{ mensaje }}</div>
     {% endfor %}
+    {% if solo_lectura and pendientes %}<p class="verif-nota">Está en solo lectura: lo que elijas acá queda en el sistema sin tocar el Calendar, y se recuerda para el Pase al local.</p>{% endif %}
     {% for p in pendientes %}
       {% set err_v = error_verif if error_verif and error_verif.id == p.id else none %}
       {% set err = err_v if err_v and err_v.panel == 'nueva' else none %}
@@ -216,7 +217,7 @@
         <b>{{ p.titulo }}</b>
         {% if p.cuando %}<span class="verif-horario">{{ p.cuando }}{% if p.empleada %} · {{ p.empleada }}{% endif %}</span>{% endif %}
         {% if p.fecha %}<a class="ver-en-dia" href="{{ url_for('agenda', fecha=p.fecha, resaltar=p.turno_id, _anchor='vista-dia') }}">Ver en el día</a>{% endif %}
-        {% if p.clienta and not solo_lectura %}
+        {% if p.clienta %}
           {% set c = p.clienta %}
           {% if c.duena %}<p class="verif-nota">El teléfono del turno es de <b>{{ c.duena.nombre }}</b>.</p>{% endif %}
           {% if c.misma %}<p class="verif-nota"><b>{{ c.misma.nombre }}</b> ya está en la lista {{ ('con el ' ~ c.misma.telefono) if c.misma.telefono else 'sin teléfono' }}, y el turno trae el {{ c.telefono_titulo }}. ¿Es ella?</p>{% endif %}
@@ -234,7 +235,7 @@
             <button type="button" class="{{ 'boton-secundario' if c.misma else 'boton' }} chico" data-abrir="nueva" aria-expanded="{{ 'true' if err else 'false' }}"{% if c.misma %} title="Es otra persona que se llama igual"{% endif %}>Agregar clienta</button>
             <button type="button" class="boton-secundario chico" data-abrir="otra" aria-expanded="false">Es otra clienta</button>
             <button type="button" class="boton-secundario chico" data-abrir="dejar" aria-expanded="false" title="Es una clienta que no vamos a cargar">Dejar así</button>
-            {% if p.bloqueo %}<button type="button" class="boton-secundario chico" data-abrir="bloqueo" aria-expanded="{{ 'true' if err_b else 'false' }}" title="No es una clienta: alguien no está">Es un bloqueo</button>{% endif %}
+            {% if p.bloqueo and not solo_lectura %}<button type="button" class="boton-secundario chico" data-abrir="bloqueo" aria-expanded="{{ 'true' if err_b else 'false' }}" title="No es una clienta: alguien no está">Es un bloqueo</button>{% endif %}
             <button type="button" class="boton-texto chico" data-abrir="ignorar" aria-expanded="false" title="No ocupa a nadie (por ejemplo, un cumpleaños)">Ignorar</button>
           </div>
 
@@ -247,7 +248,7 @@
               <label>Nombre<input name="nombre" value="{{ err.datos.nombre if err else c.nombre }}" autocomplete="off"{% if err and err.errores.nombre %} aria-invalid="true"{% endif %}></label>
               <label>Apellido <span class="opcional">(opcional)</span><input name="apellido" value="{{ err.datos.apellido if err else c.apellido }}" autocomplete="off"{% if err and err.errores.apellido %} aria-invalid="true"{% endif %}></label>
               <label class="ancho">Teléfono <span class="opcional">(opcional, para el recordatorio)</span><input name="telefono" type="tel" inputmode="tel" placeholder="11 2233-4455" value="{{ err.datos.telefono if err else c.telefono }}" autocomplete="off"{% if err and err.errores.telefono %} aria-invalid="true"{% endif %}></label>
-              <label class="ancho">Observación del turno <span class="opcional">(opcional, va en el título)</span><input name="observacion" maxlength="60" placeholder="Por ejemplo «manos»" value="{{ err.datos.observacion if err else c.observacion }}" autocomplete="off"{% if err and err.errores.observacion %} aria-invalid="true"{% endif %}></label>
+              <label class="ancho">Observación del turno <span class="opcional">({{ 'opcional' if solo_lectura else 'opcional, va en el título' }})</span><input name="observacion" maxlength="60" placeholder="Por ejemplo «manos»" value="{{ err.datos.observacion if err else c.observacion }}" autocomplete="off"{% if err and err.errores.observacion %} aria-invalid="true"{% endif %}></label>
             </div>
             {% if err %}{% for texto in err.errores.values() %}<p class="error-campo">{{ texto }}</p>{% endfor %}{% endif %}
             <div class="verif-botones">
@@ -267,7 +268,7 @@
           <form class="verif-panel" data-panel="otra" method="post" action="{{ url_for('verificacion_clienta', verificacion_id=p.id) }}" hidden>
             <input type="hidden" name="csrf" value="{{ token_csrf }}">
             <input type="hidden" name="volver" value="">
-            <label class="campo-obs">Observación del turno <span class="opcional">(opcional, va en el título)</span><input name="observacion" maxlength="60" placeholder="Por ejemplo «manos»" value="{{ c.observacion_otra }}" autocomplete="off"></label>
+            <label class="campo-obs">Observación del turno <span class="opcional">({{ 'opcional' if solo_lectura else 'opcional, va en el título' }})</span><input name="observacion" maxlength="60" placeholder="Por ejemplo «manos»" value="{{ c.observacion_otra }}" autocomplete="off"></label>
             {% if c.sugeridas %}
             <span class="rotulo">¿Es alguna de estas?</span>
             <div class="lista-opciones">
@@ -276,7 +277,7 @@
             {% endif %}
             <input class="buscar-clienta" placeholder="Buscar por nombre o teléfono" aria-label="Buscar la clienta" autocomplete="off">
             <div class="lista-opciones resultados-clienta" aria-live="polite"></div>
-            <p class="ayuda">Al elegirla, el turno queda a su nombre{% if p.cuando %} y en el Calendar se corrige el título{% endif %}.{% if c.telefono_titulo %} Si no tiene teléfono, se le guarda el del turno ({{ c.telefono_titulo }}).{% endif %}</p>
+            <p class="ayuda">Al elegirla, el turno queda a su nombre{% if p.cuando and not solo_lectura %} y en el Calendar se corrige el título{% endif %}.{% if c.telefono_titulo %} Si no tiene teléfono, se le guarda el del turno ({{ c.telefono_titulo }}).{% endif %}</p>
             <div class="verif-botones"><button type="button" class="boton-secundario chico" data-cerrar>Cancelar</button></div>
           </form>
 
@@ -354,8 +355,7 @@
           </form>
           {% endfor %}{% endif %}
         {% endif %}
-        {% if not solo_lectura %}
-          {% if p.bloqueo %}
+        {% if p.bloqueo and not solo_lectura %}
           {% set b = err_b.datos if err_b else p.bloqueo %}
           <form class="verif-panel form-bloqueo" data-panel="bloqueo" method="post" action="{{ url_for('verificacion_bloqueo', verificacion_id=p.id) }}"{% if not err_b %} hidden{% endif %}>
             <input type="hidden" name="csrf" value="{{ token_csrf }}">
@@ -386,9 +386,8 @@
               <button type="button" class="boton-secundario chico" data-cerrar>Cancelar</button>
             </div>
           </form>
-          {% endif %}
-
-          {% if p.clienta or p.ignorar %}
+        {% endif %}
+        {% if p.clienta or (p.ignorar and not solo_lectura) %}
           <form class="verif-panel" data-panel="ignorar" method="post" action="{{ url_for('verificacion_ignorar', verificacion_id=p.id) }}" hidden>
             <input type="hidden" name="csrf" value="{{ token_csrf }}">
             <input type="hidden" name="volver" value="">
@@ -398,7 +397,6 @@
               <button type="button" class="boton-secundario chico" data-cerrar>No</button>
             </div>
           </form>
-          {% endif %}
         {% endif %}
         {% if p.libre and not solo_lectura %}
           <p class="verif-nota">{{ p.empleada or 'La empleada' }} normalmente no trabaja a esa hora: ¿va a estar?</p>

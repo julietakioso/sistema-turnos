@@ -3,7 +3,8 @@
 1. **Solo lectura:** el sistema lee el Calendar y registra, pero no escribe nada. La pantalla cuenta los días.
 2. **Fijar la fecha de implementación:** hace una copia de la base, reinicia lo que el sistema fue anotando
    mientras miraba (turnos, LIBRE, bloqueos, verificaciones, recordatorios e invitaciones a volver; las clientas y
-   las empleadas se quedan) y guarda la fecha en ``config.json``.
+   las empleadas se quedan, y lo resuelto en Verificación también: ``decisiones_solo_lectura``) y guarda la fecha en
+   ``config.json``.
 3. **Migrar y habilitar la escritura:** pasa los LIBRE repetidos a LIBRE sueltos (RF8), crea los del sistema y
    saca el modo solo lectura. Corre en segundo plano con la sincronización pausada.
 

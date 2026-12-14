@@ -1264,10 +1264,14 @@ def crear_app(
     def _que_turno(g) -> str:  # noqa: ANN001
         return f"turno del {_cuando(g.turno.inicio, g.turno.fin)}"
 
+    _EN_SOLO_LECTURA = (" Como está en solo lectura, el Calendar no se toca: el sistema lo recuerda para el Pase al"
+                        " local.")
+
     def _extras(r) -> str:  # noqa: ANN001
         texto = " El turno seguido también quedó a su nombre." if r.seguidos else ""
         texto += f" En el Calendar ahora dice «{r.turno.titulo}»." if r.titulo_cambiado else ""
-        return texto + (" Se guardó el teléfono del turno en su ficha." if r.telefono_guardado else "")
+        texto += " Se guardó el teléfono del turno en su ficha." if r.telefono_guardado else ""
+        return texto + (_EN_SOLO_LECTURA if r.solo_lectura else "")
 
     @app.post("/verificacion/<int:verificacion_id>/clienta")
     def verificacion_clienta(verificacion_id: int):  # noqa: ANN202
@@ -1309,12 +1313,13 @@ def crear_app(
     @app.post("/verificacion/<int:verificacion_id>/dejar")
     def verificacion_dejar(verificacion_id: int):  # noqa: ANN202
         try:
-            g = dejar_asi(repositorio(), verificacion_id=verificacion_id, ahora=ahora())
+            solo_lectura = config_vigente().modo_solo_lectura
+            g = dejar_asi(repositorio(), verificacion_id=verificacion_id, ahora=ahora(), solo_lectura=solo_lectura)
         except NoSePuedeResolver as exc:
             flash(str(exc), "verif-error")
             return redirect(volver_a_la_agenda())
-        flash(f"Listo: «{g.titulo}» ({_cuando(g.turno.inicio, g.turno.fin)}) queda como turno, sin cargar a la clienta.",
-              "verif-exito")
+        flash(f"Listo: «{g.titulo}» ({_cuando(g.turno.inicio, g.turno.fin)}) queda como turno, sin cargar a la clienta."
+              + (" El sistema lo recuerda para el Pase al local." if solo_lectura else ""), "verif-exito")
         return redirect(volver_a_la_agenda())
 
     @app.post("/verificacion/<int:verificacion_id>/bloqueo")
@@ -1399,12 +1404,13 @@ def crear_app(
     @app.post("/verificacion/<int:verificacion_id>/ignorar")
     def verificacion_ignorar(verificacion_id: int):  # noqa: ANN202
         try:
-            g = ignorar_turno(repositorio(), verificacion_id=verificacion_id, ahora=ahora())
+            solo_lectura = config_vigente().modo_solo_lectura
+            g = ignorar_turno(repositorio(), verificacion_id=verificacion_id, ahora=ahora(), solo_lectura=solo_lectura)
         except NoSePuedeResolver as exc:
             flash(str(exc), "verif-error")
             return redirect(volver_a_la_agenda())
-        flash(f"Listo: «{g.titulo}» ({_cuando(g.turno.inicio, g.turno.fin)}) quedó ignorado: ya no ocupa el horario.",
-              "verif-exito")
+        flash(f"Listo: «{g.titulo}» ({_cuando(g.turno.inicio, g.turno.fin)}) quedó ignorado: ya no ocupa el horario."
+              + (" El sistema lo recuerda para el Pase al local." if solo_lectura else ""), "verif-exito")
         return redirect(volver_a_la_agenda())
 
     @app.post("/verificacion/<int:verificacion_id>/libre-si")

@@ -149,6 +149,19 @@ CREATE TABLE IF NOT EXISTS correos (
     ultimo_error TEXT
 );
 
+-- Lo que se resolvió en Verificación con el sistema en solo lectura (14/12/2026): como el Calendar no se toca, se
+-- recuerda por evento, con el título de ese momento. Queda al fijar la fecha del Pase al local (que reinicia turnos y
+-- verificaciones): el turno que se vuelve a leer con el mismo título no vuelve a Verificación.
+CREATE TABLE IF NOT EXISTS decisiones_solo_lectura (
+    evento_google_id TEXT PRIMARY KEY,
+    titulo TEXT NOT NULL,          -- el título cuando se decidió: si lo cambian, ya no vale
+    tipo TEXT NOT NULL,            -- 'clienta', 'dejar' o 'ignorar'
+    clienta_id INTEGER REFERENCES clientas(id) ON DELETE CASCADE,
+    servicio TEXT,
+    hasta TEXT NOT NULL,           -- UTC, cuándo termina el turno: después ya no hace falta
+    creada TEXT NOT NULL           -- UTC
+);
+
 -- Datos sueltos de la sincronización: última vez que anduvo, último error, etc.
 CREATE TABLE IF NOT EXISTS estado_sync (
     clave TEXT PRIMARY KEY,

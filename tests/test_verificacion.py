@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -13,6 +14,7 @@ from turnos.calendario_google import ClienteCalendar
 from turnos.clientas import DatosClientaInvalidosError, guardar_clienta, obtener_clienta
 from turnos.config import cargar_config_desde_dict
 from turnos.modelos import EstadoTurno, EstadoVerificacion, MotivoVerificacion
+from turnos.pase import TABLAS_A_REINICIAR
 from turnos.proceso_sync import CLAVE_PEDIDO
 from turnos.repositorio import Repositorio
 from turnos.sincronizacion import Sincronizador
@@ -20,6 +22,7 @@ from turnos.verificacion import (
     NoSePuedeResolver,
     agregar_clienta,
     clienta_del_pendiente,
+    dejar_asi,
     ignorar_turno,
     vincular_clienta,
 )
@@ -547,3 +550,112 @@ def test_si_es_otra_clienta_el_titulo_queda_con_su_nombre(e):
     e.sync()
     e.vincular(e.pendiente(MotivoVerificacion.NOMBRE_COMPUESTO), bea.id)
     assert e.titulo(evento) == "Bea Sosa - Lara"
+
+
+# --- En solo lectura (antes del Pase al local) ---------------------------------------------------------------------
+
+CONFIG_LECTURA = replace(CONFIG, modo_solo_lectura=True)
+
+
+class EnLectura(Entorno):
+    """El sistema en solo lectura: Verificación no toca el Calendar y lo que se elige se recuerda para el Pase."""
+
+    def __init__(self, conexion, servicio) -> None:  # noqa: ANN001
+        super().__init__(conexion, servicio)
+        self.cliente = ClienteCalendar(servicio, "cal-prueba", TZ, solo_lectura=True)
+
+    def sync(self, ahora: datetime = AHORA, config=CONFIG_LECTURA):  # noqa: ANN001, ANN201
+        return Sincronizador(self.repo, self.cliente if config.modo_solo_lectura else
+                             ClienteCalendar(self.servicio, "cal-prueba", TZ), config).sincronizar(ahora)
+
+    def vincular(self, v, clienta_id: int, ahora: datetime = AHORA):  # noqa: ANN001, ANN201
+        return vincular_clienta(self.repo, self.cliente, CONFIG_LECTURA, verificacion_id=v.id, clienta_id=clienta_id,
+                                ahora=ahora)
+
+    def agregar(self, v, ahora: datetime = AHORA, **datos: Any):  # noqa: ANN001, ANN201
+        return agregar_clienta(self.repo, self.cliente, CONFIG_LECTURA, verificacion_id=v.id, ahora=ahora,
+                               **{"telefono": "", **datos})
+
+    def fijar_la_fecha(self) -> None:
+        """Lo que hace «Fijar la fecha» del Pase al local: reinicia lo que el sistema anotó mientras miraba."""
+        for tabla in TABLAS_A_REINICIAR:
+            self.repo.conexion.execute(f"DELETE FROM {tabla}")  # noqa: S608
+        self.repo.commit()
+
+
+@pytest.fixture
+def lectura(tmp_path, servicio_falso):
+    conexion = conectar(tmp_path / "turnos.db")
+    yield EnLectura(conexion, servicio_falso)
+    conexion.close()
+
+
+def test_en_solo_lectura_se_agrega_la_clienta_sin_tocar_el_calendar(lectura):
+    e = lectura
+    evento = e.evento("Vero R - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    v = e.pendiente()
+    r = e.agregar(v, nombre="Verónica", apellido="Rossi", telefono="11 2233-4455", observacion="manos")
+    assert r.solo_lectura and not r.titulo_cambiado
+    assert e.titulo(evento) == "Vero R - Lara" and e.servicio.llamadas_de("patch") == []
+    assert r.turno.turno.clienta_id == r.clienta.id and r.turno.turno.servicio == "manos"
+    assert e.repo.verificaciones() == [] and e.sync(AHORA + timedelta(seconds=15)).verificaciones_nuevas == 0
+
+    # Al fijar la fecha del Pase se reinician turnos y verificaciones: el turno vuelve a leerse con su clienta.
+    e.fijar_la_fecha()
+    assert e.sync(AHORA + timedelta(seconds=30)).verificaciones_nuevas == 0
+    [g] = e.repo.turnos_entre(h("00:00"), h("23:59"))
+    assert (g.turno.clienta_id, g.turno.servicio, g.titulo) == (r.clienta.id, "manos", "Vero R - Lara")
+    # Ya con escritura tampoco vuelve, y el Calendar sigue como lo escribieron.
+    assert e.sync(AHORA + timedelta(seconds=45), config=CONFIG).verificaciones_nuevas == 0
+    assert e.titulo(evento) == "Vero R - Lara" and e.repo.verificaciones() == []
+
+
+def test_en_solo_lectura_elegir_otra_clienta_y_si_cambia_el_titulo_vuelve_a_preguntar(lectura):
+    e = lectura
+    ana = guardar_clienta(e.repo.conexion, nombre="Ana", apellido="Ruiz", telefono=None)
+    evento = e.evento("Anita 11 2233 4455 - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    r = e.vincular(e.pendiente(), ana.id)
+    assert r.solo_lectura and r.turno.turno.clienta_id == ana.id and e.titulo(evento) == "Anita 11 2233 4455 - Lara"
+    assert r.telefono_guardado and obtener_clienta(e.repo.conexion, ana.id).telefono == "5491122334455"
+
+    # Lo cambiaron en el Calendar: lo elegido era para el título de antes.
+    e.servicio.eventos[evento]["summary"] = "Anita - Uñas - Lara"
+    e.servicio._sellar(e.servicio.eventos[evento])
+    e.fijar_la_fecha()
+    e.sync(AHORA + timedelta(seconds=15))
+    assert e.pendiente().titulo_original == "Anita - Uñas - Lara"
+
+
+def test_en_solo_lectura_dejar_asi_e_ignorar_tambien_se_recuerdan(lectura):
+    e = lectura
+    calle = e.evento("Señora Calle - Lara", h("15:00"), h("16:00"))
+    cumple = e.evento("Cumple Tía Marta - Nati", h("16:00"), h("17:00"), color=NATI)
+    e.sync()
+    por_evento = {e.repo.obtener_turno(v.turno_ids[0]).turno.evento_google_id: v for v in e.repo.verificaciones()}
+    dejar_asi(e.repo, verificacion_id=por_evento[calle].id, ahora=AHORA, solo_lectura=True)
+    ignorar_turno(e.repo, verificacion_id=por_evento[cumple].id, ahora=AHORA, solo_lectura=True)
+    assert e.repo.verificaciones() == []
+
+    e.fijar_la_fecha()
+    assert e.sync(AHORA + timedelta(seconds=15)).verificaciones_nuevas == 0
+    turnos = {g.turno.evento_google_id: g.turno for g in e.repo.turnos_entre(h("00:00"), h("23:59"),
+                                                                             estados=tuple(EstadoTurno))}
+    assert turnos[calle].estado == EstadoTurno.ACTIVO and turnos[calle].clienta_id is None
+    assert turnos[cumple].estado == EstadoTurno.IGNORADO
+
+
+def test_con_escritura_no_se_recuerda_nada_y_lo_viejo_se_borra(lectura):
+    e = lectura
+    e.evento("Vero R - Lara", h("15:00"), h("16:30"))
+    e.sync()
+    e.agregar(e.pendiente(), nombre="Verónica", apellido="Rossi")
+    assert list(e.repo.decisiones_solo_lectura(AHORA)) != []
+    assert e.repo.decisiones_solo_lectura(h("16:31")) == {}  # el turno ya terminó: no hace falta
+
+    escritura = Entorno(e.repo.conexion, e.servicio)
+    escritura.evento("Bea S - Lara", h("17:00"), h("18:00"))
+    escritura.sync()
+    escritura.agregar(escritura.pendiente(), nombre="Beatriz", apellido="Sosa")
+    assert e.repo.decisiones_solo_lectura(AHORA) == {}

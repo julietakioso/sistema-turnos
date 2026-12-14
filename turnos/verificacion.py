@@ -8,6 +8,10 @@ pasarlo a bloqueo («tengo médico», «no estoy») o ignorarlo si no ocupa a na
 Al elegir la clienta, el título del Calendar pasa al formato estándar con su nombre (RF14): el nombre
 solo se cambia cuando alguien lo confirma acá (RF16). Los turnos que ya empezaron no se tocan en el
 Calendar (RF12): solo quedan vinculados en la base.
+
+En solo lectura (14/12/2026) también se puede agregar o elegir la clienta, dejarlo así o ignorarlo: queda en el
+sistema sin tocar el Calendar, y se recuerda por evento (``decisiones_solo_lectura``) para que, al fijar la fecha del
+Pase al local, esos turnos no vuelvan a Verificación mientras el título siga igual.
 """
 
 from __future__ import annotations
@@ -28,7 +32,15 @@ from turnos.clientas import (
 )
 from turnos.modelos import Clienta, ConfigSistema, EstadoTurno, EstadoVerificacion, MotivoVerificacion
 from turnos.proceso_sync import pedir_sincronizacion
-from turnos.repositorio import LibreGuardado, Repositorio, TurnoGuardado, VerificacionGuardada
+from turnos.repositorio import (
+    DECISION_CLIENTA,
+    DECISION_DEJAR,
+    DECISION_IGNORAR,
+    LibreGuardado,
+    Repositorio,
+    TurnoGuardado,
+    VerificacionGuardada,
+)
 from turnos.telefonos import buscar_duplicado_telefono, separar_telefono_para_formulario
 from turnos.titulos import (
     clienta_que_lo_pidio,
@@ -214,6 +226,7 @@ class Vinculado:
     titulo_cambiado: bool
     telefono_guardado: bool
     seguidos: int = 0  # en Dos juntos, cuántos turnos más quedaron a su nombre
+    solo_lectura: bool = False  # quedó en el sistema sin tocar el Calendar (y se recuerda para el Pase)
 
 
 def vincular_clienta(repo: Repositorio, cliente: ClienteCalendar | None, config: ConfigSistema, *,
@@ -225,6 +238,7 @@ def vincular_clienta(repo: Repositorio, cliente: ClienteCalendar | None, config:
     Con ``completar_telefono``, si la clienta no tiene teléfono y el título traía uno, se le guarda; con
     ``reemplazar_telefono`` («Es ella: cambiarle el teléfono»), aunque tuviera otro.
     ``observacion`` («manos») queda en el turno y en el título; None deja la que tenía.
+    En solo lectura el título no se cambia: queda vinculado en la base y se recuerda para el Pase.
     """
     v, g = _pendiente_de_clienta(repo, verificacion_id)
     try:
@@ -244,9 +258,10 @@ def vincular_clienta(repo: Repositorio, cliente: ClienteCalendar | None, config:
     titulos = {t.turno.id: _titulo_con_clienta(repo, config, t, clienta, servicios[t.turno.id]) for t in turnos}
     listos: list[TurnoGuardado] = []
     cambiado = False
+    solo_lectura = config.modo_solo_lectura
     for i, t in enumerate(turnos):
         titulo = titulos[t.turno.id]
-        if titulo and titulo != t.titulo and t.turno.inicio >= ahora and t.turno.evento_google_id:
+        if not solo_lectura and titulo and titulo != t.titulo and t.turno.inicio >= ahora and t.turno.evento_google_id:
             t = _cambiar_titulo(cliente, t, titulo)  # primero el Calendar: si falla, no cambia nada en la base
             cambiado = cambiado or i == 0
         listos.append(t)
@@ -256,12 +271,15 @@ def vincular_clienta(repo: Repositorio, cliente: ClienteCalendar | None, config:
         for p in repo.verificaciones_de_turno(t.turno.id):
             if p.motivo in MOTIVOS_DE_CLIENTA:
                 repo.cambiar_estado_verificacion(p.id, EstadoVerificacion.RESUELTA)
+        if solo_lectura:
+            repo.guardar_decision_solo_lectura(t, DECISION_CLIENTA, ahora, clienta_id=clienta.id,
+                                               servicio=servicios[t.turno.id])
     telefono = completar_telefono and _completar_telefono(repo, clienta, datos.telefono_titulo if datos else None,
                                                           reemplazar=reemplazar_telefono)
     repo.commit()
     pedir_sincronizacion(repo, ahora)
     return Vinculado(repo.obtener_turno(g.turno.id), obtener_clienta(repo.conexion, clienta.id), cambiado, telefono,
-                     len(seguidos))
+                     len(seguidos), solo_lectura)
 
 
 def agregar_clienta(repo: Repositorio, cliente: ClienteCalendar | None, config: ConfigSistema, *,
@@ -292,10 +310,11 @@ def agregar_clienta(repo: Repositorio, cliente: ClienteCalendar | None, config: 
                                 "Después elegila con «Es otra clienta».") from exc
 
 
-def ignorar_turno(repo: Repositorio, *, verificacion_id: int, ahora: datetime) -> TurnoGuardado:
+def ignorar_turno(repo: Repositorio, *, verificacion_id: int, ahora: datetime,
+                  solo_lectura: bool = False) -> TurnoGuardado:
     """No es el turno de una clienta (por ejemplo, una nota): deja de ocupar el horario y de pedir revisión.
 
-    El evento queda en el Calendar como está (RF16).
+    El evento queda en el Calendar como está (RF16). En solo lectura se recuerda para el Pase.
     """
     v = next((x for x in repo.verificaciones() if x.id == verificacion_id), None)
     if v is None:
@@ -306,20 +325,25 @@ def ignorar_turno(repo: Repositorio, *, verificacion_id: int, ahora: datetime) -
     g = repo.actualizar_turno(replace(g.turno, estado=EstadoTurno.IGNORADO), g.titulo, g.color, g.origen)
     for p in repo.verificaciones_de_turno(g.turno.id):
         repo.cambiar_estado_verificacion(p.id, EstadoVerificacion.IGNORADA)
+    if solo_lectura:
+        repo.guardar_decision_solo_lectura(g, DECISION_IGNORAR, ahora)
     repo.commit()
     pedir_sincronizacion(repo, ahora)  # para que acomode los LIBRE de ese rato
     return g
 
 
-def dejar_asi(repo: Repositorio, *, verificacion_id: int, ahora: datetime) -> TurnoGuardado:
+def dejar_asi(repo: Repositorio, *, verificacion_id: int, ahora: datetime, solo_lectura: bool = False) -> TurnoGuardado:
     """Es una clienta que no se va a cargar (por ejemplo «señora de la calle»): el turno queda como está.
 
     Sigue ocupando el horario; el pendiente no vuelve salvo que alguien cambie el evento en el Calendar.
+    En solo lectura se recuerda para el Pase.
     """
     _, g = _pendiente_de_clienta(repo, verificacion_id)
     for p in repo.verificaciones_de_turno(g.turno.id):
         if p.motivo in MOTIVOS_DE_CLIENTA:
             repo.cambiar_estado_verificacion(p.id, EstadoVerificacion.RESUELTA)
+    if solo_lectura:
+        repo.guardar_decision_solo_lectura(g, DECISION_DEJAR, ahora)
     repo.commit()
     return g
 

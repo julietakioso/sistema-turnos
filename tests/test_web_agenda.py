@@ -286,6 +286,33 @@ def test_agregar_la_clienta_desde_el_panel(entorno):
     assert '"inicio": "10:00"' in texto  # volvió con lo que estaba elegido arriba
 
 
+def test_en_solo_lectura_se_puede_agregar_la_clienta_desde_el_panel(entorno):
+    """En solo lectura, Verificación deja cargar la clienta (y elegir otra, dejar así o ignorar) sin tocar el
+    Calendar; «Es un bloqueo» no, porque cambia el Calendar."""
+    v, evento = _pendiente(entorno, titulo="Bea S - Lara")
+    otro, _ = _pendiente(entorno, titulo="Señora Calle - Lara", dia=FECHA + timedelta(days=1))
+    entorno["ruta"].write_text(json.dumps({**CONFIG, "modo_solo_lectura": True}), encoding="utf-8")
+    navegador = entorno["navegador"]
+    texto = _texto(navegador.get("/agenda"))
+    assert "Agregar clienta" in texto and "Es otra clienta" in texto and "Dejar así" in texto and "Ignorar" in texto
+    assert "se recuerda para el Pase al local" in texto and "Es un bloqueo" not in texto
+    assert "(opcional, va en el título)" not in texto and f'action="/verificacion/{v.id}/ignorar"' in texto
+
+    respuesta = navegador.post(f"/verificacion/{v.id}/clienta-nueva", data={
+        "nombre": "Beatriz", "apellido": "Sosa", "telefono": "11 5566 7788", "pais": "AR", "observacion": "manos",
+        "volver": _volver(), "csrf": _csrf(navegador)})
+    assert respuesta.status_code == 302
+    assert entorno["servicio"].eventos[evento]["summary"] == "Bea S - Lara"  # el Calendar no se tocó
+    texto = _texto(navegador.get(respuesta.headers["Location"]))
+    assert "Se agregó a Beatriz Sosa y el turno del" in texto and "el sistema lo recuerda para el Pase" in texto
+    respuesta = navegador.post(f"/verificacion/{otro.id}/dejar", data={"volver": _volver(), "csrf": _csrf(navegador)})
+    assert "El sistema lo recuerda para el Pase al local." in _texto(navegador.get(respuesta.headers["Location"]))
+    assert set(entorno["repo"].decisiones_solo_lectura(datetime.now(TZ))) == {
+        evento, *[g.turno.evento_google_id for g in entorno["repo"].turnos_entre(
+            datetime.combine(FECHA + timedelta(days=1), time(0), tzinfo=TZ),
+            datetime.combine(FECHA + timedelta(days=2), time(0), tzinfo=TZ))]}
+
+
 def test_con_errores_vuelve_con_lo_escrito(entorno):
     v, _ = _pendiente(entorno)
     navegador = entorno["navegador"]
