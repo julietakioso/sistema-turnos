@@ -85,6 +85,18 @@ class VerificacionGuardada:
 
 
 CLAVE_LIBERADOS = "liberados_en_curso"  # ratos de turnos ya empezados que se movieron (LIBRE al instante)
+# Lo que se eligió en Verificación en solo lectura (ver decisiones_solo_lectura en base_datos.py).
+DECISION_CLIENTA = "clienta"  # el turno es de esta clienta
+DECISION_DEJAR = "dejar"  # «Dejar así»: una clienta que no se carga
+DECISION_IGNORAR = "ignorar"  # no ocupa a nadie
+
+
+@dataclass(frozen=True)
+class DecisionSoloLectura:
+    titulo: str  # el del evento cuando se decidió
+    tipo: str
+    clienta_id: int | None = None
+    servicio: str | None = None
 
 
 class Repositorio:
@@ -413,6 +425,23 @@ class Repositorio:
         if len(vigentes) != len(anotados):
             self.guardar_estado(CLAVE_LIBERADOS, json.dumps([[e, a_texto(i), a_texto(f)] for e, i, f in vigentes]))
         return vigentes
+
+    def guardar_decision_solo_lectura(self, g: TurnoGuardado, tipo: str, ahora: datetime, *,
+                                      clienta_id: int | None = None, servicio: str | None = None) -> None:
+        """Recuerda lo que se eligió en Verificación para este evento, con su título de ahora."""
+        if not g.turno.evento_google_id:
+            return
+        self.conexion.execute(
+            """INSERT OR REPLACE INTO decisiones_solo_lectura (evento_google_id, titulo, tipo, clienta_id, servicio,
+                                                              hasta, creada) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (g.turno.evento_google_id, g.titulo, tipo, clienta_id, servicio, a_texto(g.turno.fin), a_texto(ahora)),
+        )
+
+    def decisiones_solo_lectura(self, ahora: datetime) -> dict[str, DecisionSoloLectura]:
+        """Las de turnos que todavía no terminaron, por evento (las viejas se borran)."""
+        self.conexion.execute("DELETE FROM decisiones_solo_lectura WHERE hasta < ?", (a_texto(ahora),))
+        return {f["evento_google_id"]: DecisionSoloLectura(f["titulo"], f["tipo"], f["clienta_id"], f["servicio"])
+                for f in self.conexion.execute("SELECT * FROM decisiones_solo_lectura")}
 
     def leer_estado(self, clave: str) -> str | None:
         fila = self.conexion.execute("SELECT valor FROM estado_sync WHERE clave = ?", (clave,)).fetchone()
