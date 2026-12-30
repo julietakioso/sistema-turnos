@@ -3,6 +3,7 @@
 Proyecto de Julieta Martinez Kioso
 
 Cambios respecto de la v1.3:
+- **Documentación separada** (29/12/2026): el `README.md` pasa a ser la presentación del proyecto; el uso de cada pantalla va en `docs/MANUAL.md` y las etapas y pendientes, en `docs/DESARROLLO.md`.
 - Turnos que se superponen cargados desde el celular en Google Calendar: se aceptan, pero la sincronización los manda al panel de verificación como **un solo pendiente con los turnos juntos**. Aplica cuando son de la misma clienta (con la misma empleada o con otra) y cuando son de la misma empleada con clientas distintas. Opciones: `Dejar así`, `Cambiar turno` (eligiendo cuál) o cancelar uno con confirmación.
 - El aviso al agendar desde el sistema un turno que se superpone con otro se puede ignorar y aclara si los turnos **arrancan a la misma hora** o **se pisan unos minutos** (indicando cuántos).
 - Clienta nueva al agendar: desde el campo `Clienta` de la Agenda se puede dar de alta a una clienta que no existe (opción `+ Nueva clienta`), con un formulario chico que no pierde la fecha, la empleada ni el horario elegidos (RF1).

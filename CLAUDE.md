@@ -22,8 +22,9 @@ Google Calendar del local (cada empleada es un color de evento) y usa Sheets y G
 con el mensaje escrito. Corre en la PC del local como programa (`turnos/escritorio.py`): ventana propia maximizada,
 un solo botón en la barra de tareas, se abre al prender la PC y se reinicia solo después de un `git pull`.
 
-Todo el detalle: `README.md` (qué hace cada pantalla, instalación, uso) y `Requisitos_Sistema_de_Turnos_v1.4.md`
-(requisitos RF/RNF y cambios).
+Todo el detalle: `docs/MANUAL.md` (qué hace cada pantalla, instalación, uso), `docs/DESARROLLO.md` (etapas, qué se hizo
+y qué falta) y `Requisitos_Sistema_de_Turnos_v1.4.md` (requisitos RF/RNF y cambios). El `README.md` es la presentación
+del proyecto: corto, con capturas de datos inventados (`docs/capturas/`) y sin decir nada que no sea cierto.
 
 ## Dónde está cada cosa
 
@@ -47,7 +48,7 @@ Todo el detalle: `README.md` (qué hace cada pantalla, instalación, uso) y `Req
 - `python -m pip install -r requirements-dev.txt` y `python -m pytest -q`: todo en verde.
 - `ruff check --select F,E,W,B,I --line-length 120`: sin errores nuevos (hay algunos viejos).
 - Si cambia una pantalla, mirarla de verdad (capturas con Playwright), también a 390 px de ancho (celu).
-- README y Requisitos al día con lo que cambió.
+- Manual, notas de desarrollo y Requisitos al día con lo que cambió; el README, solo si cambia algo de lo que cuenta.
 
 ## Cómo se ve y cómo habla
 
